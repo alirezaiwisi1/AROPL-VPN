@@ -115,8 +115,8 @@ class DesktopBridge {
       }) ??
       false;
 
-  /// Opens an http or https [url] in the default browser through the
-  /// shell (Windows only; the runner refuses other schemes).
+  /// Opens an http or https [url] in the default browser; native runners
+  /// refuse other schemes.
   static Future<void> openUrl(String url) =>
       _channel.invokeMethod('openUrl', url);
 

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart' as wf;
-import 'package:webview_windows/webview_windows.dart' as ww;
 
 import '../app_settings.dart';
 import '../core/android_core.dart';
@@ -17,16 +17,33 @@ import 'signin_dialog.dart';
 import 'widgets.dart';
 
 /// Whether this platform has the in-app browser for the browser sign-in
-/// (WebView2 on Windows, the system WebView on Android, WKWebView on
-/// macOS).
-bool get browserSignInSupported =>
-    Platform.isWindows || Platform.isAndroid || Platform.isMacOS;
+/// (the system WebView on Android, WKWebView on macOS). Windows uses the
+/// credential form until WebView2 exposes cancellable navigation and a
+/// verifiable message source.
+bool get browserSignInSupported => Platform.isAndroid || Platform.isMacOS;
 
-/// The Windows browser views share one WebView2 environment, made once per
-/// run of the app with the sign-in proxy it is given then; the core is
-/// asked for that proxy's port again each time ([CoreApi.openSignInProxy]).
-bool _windowsEnvironmentReady = false;
-int _windowsProxyPort = 0;
+const String _fxaOrigin = 'https://accounts.firefox.com';
+
+/// FxA can change routes, but sign-in stays on this exact HTTPS origin.
+bool isTrustedFxaUrl(String value) {
+  final uri = Uri.tryParse(value);
+  return uri != null &&
+      uri.scheme == 'https' &&
+      uri.host == 'accounts.firefox.com' &&
+      uri.port == 443 &&
+      uri.userInfo.isEmpty;
+}
+
+bool _isSafeExternalUrl(Uri uri) =>
+    (uri.scheme == 'http' || uri.scheme == 'https') &&
+    uri.host.isNotEmpty &&
+    uri.userInfo.isEmpty;
+
+String _newBridgeNonce() {
+  final random = math.Random.secure();
+  return base64UrlEncode(List<int>.generate(32, (_) => random.nextInt(256)))
+      .replaceAll('=', '');
+}
 
 /// Adds an account the way the settings say: through the browser page
 /// where that works, else with the email and password form.
@@ -105,10 +122,15 @@ Future<bool> _setViewProxy(String? address) async {
 /// core waits until Mozilla reports the session confirmed, and the page
 /// stays open for the code meanwhile.
 class FxaWebChannel {
-  FxaWebChannel({required this.reply, required this.onSession});
+  FxaWebChannel({
+    required this.reply,
+    required this.onSession,
+    required this.nonce,
+  });
 
   final void Function(String js) reply;
   final void Function(String email, String sessionToken) onSession;
+  final String nonce;
 
   String _token = '';
 
@@ -118,16 +140,18 @@ class FxaWebChannel {
   /// the page's WebChannel messages to [handle]; [post] is a statement
   /// sending its argument `o` (an object) to Dart. It defines
   /// `window.__armanReply` for [reply].
-  static String hookJs(String post) =>
+  static String hookJs(String post, {required String nonce}) =>
       '''
 (function () {
+  if (window.top !== window || location.origin !== ${jsonEncode(_fxaOrigin)}) return;
   if (window.__armanHooked) return;
   window.__armanHooked = true;
+  var nonce = ${jsonEncode(nonce)};
   var send = function (o) { try { $post } catch (e) {} };
   var onChannel = function (e) {
     var d = e.detail;
     if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { return; } }
-    if (d && d.message) send({ kind: 'webchannel', detail: d });
+    if (d && d.message) send({ kind: 'webchannel', origin: location.origin, isMainFrame: window.top === window, nonce: nonce, detail: d });
   };
   window.addEventListener('WebChannelMessageToChrome', onChannel);
   document.addEventListener('WebChannelMessageToChrome', onChannel);
@@ -151,6 +175,11 @@ class FxaWebChannel {
       }
     }
     if (m is! Map || m['kind'] != 'webchannel') return;
+    if (m['origin'] != _fxaOrigin ||
+        m['isMainFrame'] != true ||
+        m['nonce'] != nonce) {
+      return;
+    }
     _webchannel(m['detail']);
   }
 
@@ -209,14 +238,13 @@ class BrowserSignInPage extends StatefulWidget {
 }
 
 class _BrowserSignInPageState extends State<BrowserSignInPage> {
+  late final String _nonce = _newBridgeNonce();
   late final FxaWebChannel _channel = FxaWebChannel(
     reply: _runJs,
     onSession: _gotSession,
+    nonce: _nonce,
   );
 
-  ww.WebviewController? _windows;
-  StreamSubscription<Object?>? _messages;
-  // Android and macOS: webview_flutter's view.
   wf.WebViewController? _view;
   String? _error;
   bool _loading = true;
@@ -240,23 +268,25 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
   void dispose() {
     // Closed before the core finished: that sign-in ends too.
     _stopFollowing(cancel: true);
-    _messages?.cancel();
-    _windows?.dispose();
     if (_viewProxySet) _setViewProxy(null).ignore();
     if (_proxyOpen) widget.core.api?.closeSignInProxy().ignore();
     super.dispose();
   }
 
   Future<void> _init() async {
+    if (!browserSignInSupported) {
+      if (mounted) {
+        setState(
+          () => _error = AppLocalizations.of(context).browserSignInBroken,
+        );
+      }
+      return;
+    }
     final proxy = await _openProxy();
     try {
-      if (Platform.isWindows) {
-        await _initWindows(proxy);
-      } else {
-        await _initView(proxy);
-      }
+      await _initView(proxy);
     } on Exception catch (e) {
-      // No WebView2 runtime, or the webview failed to start.
+      // The system web view is unavailable or failed to start.
       if (mounted) setState(() => _error = '$e');
     }
   }
@@ -271,7 +301,7 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
     final api = widget.core.api;
     if (api == null) return null;
     try {
-      final address = await api.openSignInProxy(port: _windowsProxyPort);
+      final address = await api.openSignInProxy();
       if (!mounted) {
         // Closed meanwhile: dispose did not know to close it.
         api.closeSignInProxy().ignore();
@@ -282,43 +312,6 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
     } on Exception {
       return null;
     }
-  }
-
-  Future<void> _initWindows(String? proxy) async {
-    if (!_windowsEnvironmentReady) {
-      _windowsEnvironmentReady = true;
-      try {
-        await ww.WebviewController.initializeEnvironment(
-          additionalArguments: proxy == null ? null : '--proxy-server=$proxy',
-        );
-        if (proxy != null) {
-          _windowsProxyPort =
-              int.tryParse(proxy.substring(proxy.lastIndexOf(':') + 1)) ?? 0;
-        }
-      } on PlatformException {
-        // Made already (a hot restart): it keeps what it was made with.
-      }
-    }
-    final c = ww.WebviewController();
-    await c.initialize();
-    await c.setBackgroundColor(Colors.white);
-    await c.setPopupWindowPolicy(ww.WebviewPopupWindowPolicy.sameWindow);
-    await c.setUserAgent(_userAgent);
-    await c.addScriptToExecuteOnDocumentCreated(
-      FxaWebChannel.hookJs('window.chrome.webview.postMessage(o);'),
-    );
-    _messages = c.webMessage.listen(_channel.handle);
-    c.loadingState.listen((s) {
-      if (mounted && s == ww.LoadingState.navigationCompleted) {
-        setState(() => _loading = false);
-      }
-    });
-    await c.loadUrl(_loginUrl(widget.email));
-    if (!mounted) {
-      await c.dispose();
-      return;
-    }
-    setState(() => _windows = c);
   }
 
   Future<void> _initView(String? proxy) async {
@@ -334,6 +327,7 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
     }
     final hook = FxaWebChannel.hookJs(
       'ArmanFxa.postMessage(JSON.stringify(o));',
+      nonce: _nonce,
     );
     late final wf.WebViewController c;
     c = wf.WebViewController()
@@ -345,11 +339,33 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
       )
       ..setNavigationDelegate(
         wf.NavigationDelegate(
+          onNavigationRequest: (request) {
+            final uri = Uri.tryParse(request.url);
+            if (request.isMainFrame) {
+              if (uri != null && isTrustedFxaUrl(request.url)) {
+                return wf.NavigationDecision.navigate;
+              }
+              if (uri != null && _isSafeExternalUrl(uri)) {
+                _openExternal(uri).ignore();
+              }
+              return wf.NavigationDecision.prevent;
+            }
+            // FxA may use HTTPS challenge frames; they cannot reach the
+            // native bridge, which requires the top frame's private nonce.
+            return uri != null &&
+                    uri.scheme == 'https' &&
+                    uri.host.isNotEmpty &&
+                    uri.userInfo.isEmpty
+                ? wf.NavigationDecision.navigate
+                : wf.NavigationDecision.prevent;
+          },
           // Injected twice: early, and again for pages whose start was
           // missed; the hook installs itself only once.
-          onPageStarted: (_) => c.runJavaScript(hook),
-          onPageFinished: (_) {
-            c.runJavaScript(hook);
+          onPageStarted: (url) {
+            if (isTrustedFxaUrl(url)) c.runJavaScript(hook);
+          },
+          onPageFinished: (url) {
+            if (isTrustedFxaUrl(url)) c.runJavaScript(hook);
             if (mounted) setState(() => _loading = false);
           },
         ),
@@ -358,9 +374,23 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
     setState(() => _view = c);
   }
 
-  void _runJs(String js) {
-    _windows?.executeScript(js);
-    _view?.runJavaScript(js);
+  void _runJs(String js) => _view?.runJavaScript(js);
+
+  Future<void> _openExternal(Uri uri) async {
+    if (!_isSafeExternalUrl(uri)) return;
+    try {
+      if (Platform.isAndroid) {
+        if (!await AndroidCore.openUrl(uri.toString()) && mounted) {
+          setState(
+            () => _error = AppLocalizations.of(context).browserSignInBroken,
+          );
+        }
+      } else if (Platform.isMacOS) {
+        await DesktopBridge.openUrl(uri.toString());
+      }
+    } on Exception catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
   }
 
   /// The page signed in with a session: the core follows it from here. It
@@ -450,11 +480,7 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final view = _windows != null
-        ? ww.Webview(_windows!)
-        : _view != null
-        ? wf.WebViewWidget(controller: _view!)
-        : null;
+    final view = _view != null ? wf.WebViewWidget(controller: _view!) : null;
     return Scaffold(
       // No way to the form up here: two sign-in offers at once mislead.
       // The form stays only on the error screen, for when the browser

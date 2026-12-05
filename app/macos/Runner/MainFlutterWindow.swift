@@ -32,7 +32,8 @@ class MainFlutterWindow: NSWindow {
 /// "app/desktop"), as windows/runner/desktop_bridge.cpp and
 /// linux/runner/desktop_bridge.cc are elsewhere: the window's close button,
 /// the menu bar icon and its menu, notifications, starting at sign-in
-/// (a LaunchAgent), and the browser sign-in's web view proxy. While the
+/// (a LaunchAgent), the browser sign-in's web view proxy, and external
+/// browser. While the
 /// window is hidden the app lives in the menu bar only, without a Dock
 /// icon.
 class DesktopBridge: NSObject, NSWindowDelegate, UNUserNotificationCenterDelegate {
@@ -90,6 +91,26 @@ class DesktopBridge: NSObject, NSWindowDelegate, UNUserNotificationCenterDelegat
       notify(title: args["title"] as? String ?? "", body: args["body"] as? String ?? "")
     case "setAutostart":
       setAutostart(args["enabled"] as? Bool ?? false)
+    case "openUrl":
+      guard let raw = call.arguments as? String,
+        let parts = URLComponents(string: raw),
+        let scheme = parts.scheme?.lowercased(),
+        ["http", "https"].contains(scheme),
+        let host = parts.host, !host.isEmpty,
+        parts.user == nil, parts.password == nil,
+        let url = parts.url
+      else {
+        result(FlutterError(
+          code: "bad_url", message: "only http and https links are opened", details: nil))
+        return
+      }
+      guard NSWorkspace.shared.open(url) else {
+        result(FlutterError(
+          code: "open_failed", message: "the system could not open the link", details: nil))
+        return
+      }
+      result(nil)
+      return
     case "show":
       show()
     case "hide":

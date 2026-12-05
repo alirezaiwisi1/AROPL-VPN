@@ -8,11 +8,15 @@ void main() {
     late List<String> replies;
     late List<(String, String)> sessions;
     late FxaWebChannel channel;
+    const nonce = 'test-only-bridge-nonce';
 
     // A message as the injected script posts it: WebView2 hands over a
     // map, Android's channel a JSON string.
     Map<String, Object?> message(String command, [Object? data]) => {
       'kind': 'webchannel',
+      'origin': 'https://accounts.firefox.com',
+      'isMainFrame': true,
+      'nonce': nonce,
       'detail': {
         'id': 'account_updates',
         'message': {'messageId': 'm1', 'command': command, 'data': data},
@@ -28,6 +32,7 @@ void main() {
       channel = FxaWebChannel(
         reply: replies.add,
         onSession: (email, token) => sessions.add((email, token)),
+        nonce: nonce,
       );
     });
 
@@ -76,6 +81,53 @@ void main() {
       channel.handle('not json');
       channel.handle({'kind': 'other'});
       expect(sessions, isEmpty);
+    });
+
+    test(
+      'rejects messages from another origin, a subframe, or wrong nonce',
+      () {
+        final login = message('fxaccounts:login', {
+          'email': 'new@example.com',
+          'sessionToken': first,
+        });
+        for (final spoof in [
+          {...login, 'origin': 'https://accounts.firefox.com.attacker.test'},
+          {...login, 'isMainFrame': false},
+          {...login, 'nonce': 'wrong'},
+        ]) {
+          channel.handle(spoof);
+        }
+        expect(sessions, isEmpty);
+      },
+    );
+
+    test('injects its bridge only into the trusted top-level origin', () {
+      final hook = FxaWebChannel.hookJs(
+        'ArmanFxa.postMessage(JSON.stringify(o));',
+        nonce: nonce,
+      );
+      expect(hook, contains('window.top !== window'));
+      expect(hook, contains('https://accounts.firefox.com'));
+      expect(hook, contains(nonce));
+    });
+  });
+
+  group('FxA navigation origin', () {
+    test('allows only HTTPS on the exact accounts.firefox.com origin', () {
+      expect(isTrustedFxaUrl('https://accounts.firefox.com/'), isTrue);
+      expect(
+        isTrustedFxaUrl('https://accounts.firefox.com/signin?context=sync'),
+        isTrue,
+      );
+      for (final url in [
+        'http://accounts.firefox.com/',
+        'https://accounts.firefox.com.attacker.test/',
+        'https://attacker.accounts.firefox.com/',
+        'https://accounts.firefox.com:444/',
+        'https://user@accounts.firefox.com/',
+      ]) {
+        expect(isTrustedFxaUrl(url), isFalse, reason: url);
+      }
     });
   });
 }
