@@ -92,7 +92,7 @@ For **Android, Windows, macOS, and Linux**; completely free, with no ads.
 - **Android:** **Universal** installs on every phone, over any earlier AROPL VPN, and the app's own updates keep it universal. (The smaller per-processor APKs in the release are for the in-app update of older versions; once Universal is installed, Android refuses them.)
 - **Windows:** **Setup** is a normal installer; **Portable** needs no install and runs from any folder.
 - **Linux:** **App** for a Linux desktop (with a graphical environment); **Core** for a server (without a graphical environment, with a web panel).
-- **A server, in Docker:** the core image from the same release tag. See [Docker](#docker).
+- **A server, in Docker:** see the [Docker guide](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/blob/main/docs/DOCKER.md) in AROPL-VPN-Desktop.
 
 ## 💻 Install and update on Linux and macOS
 
@@ -149,19 +149,6 @@ $ sudo arman-vpn
 ## OpenWrt routers
 
 To install on an OpenWrt router, see the [OpenWrt guide](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/blob/main/docs/OPENWRT.md).
-
-## Docker
-
-The Linux core (the proxy and the web panel) is also a container image. A release tag `vX.Y.Z`, the same tag as the downloads above, publishes `ghcr.io/<owner>/<repository>:<version>`, plus the `v` form, the major and minor, and `latest`. The owner and repository are the GitHub repository that runs the workflow. The example uses the upstream name.
-
-```bash
-docker run -d --name arman-vpn --restart unless-stopped \
-  -p 10820:10820 -p 127.0.0.1:10810:10810 \
-  -v arman-vpn:/var/lib/arman-vpn \
-  ghcr.io/alirezaiwisi1/AROPL-VPN:latest
-```
-
-The first start prints a panel login and a proxy login. Accounts and settings stay in the `arman-vpn` volume. See the [Docker guide](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/blob/main/docs/DOCKER.md).
 
 ## Known limitations
 
