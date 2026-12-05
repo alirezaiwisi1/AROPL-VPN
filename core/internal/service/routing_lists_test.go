@@ -106,3 +106,15 @@ func TestRoutingAsksForAFreshListWhenATagIsMissing(t *testing.T) {
 		t.Fatal("a working list must not ask for a download")
 	}
 }
+
+// A change to the WARP rules alone rebuilds the router, like Direct and Block.
+func TestRoutingChangedSeesWarpRules(t *testing.T) {
+	a := config.Routing{Warp: []string{"domain:telegram.org"}}
+	b := config.Routing{Warp: []string{"domain:telegram.org", "ip:91.108.4.0/22"}}
+	if !routingChanged(a, b) {
+		t.Fatal("a new WARP rule must count as a routing change")
+	}
+	if routingChanged(a, a) {
+		t.Fatal("the same rules are no change")
+	}
+}

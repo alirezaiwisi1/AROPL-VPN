@@ -269,7 +269,7 @@ static void notify(DesktopBridge* self, const gchar* title, const gchar* body) {
       self->bus, "org.freedesktop.Notifications",
       "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
       "Notify",
-      g_variant_new("(susssasa{sv}i)", "Arman VPN", self->notification,
+      g_variant_new("(susssasa{sv}i)", "AROPL VPN", self->notification,
                     self->app_icon.c_str(), title, body, &actions, &hints, -1),
       G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, on_notified,
       self);

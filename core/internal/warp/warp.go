@@ -482,6 +482,12 @@ func (e *Engine) follow(r io.Reader, markReady, noGateway func()) {
 			logx.Debug("WARP: %s", msg)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		// A line over the buffer stops the scanner; the engine must still
+		// be able to write, or it blocks on a full pipe and never exits.
+		logx.Warn("WARP: log not read further err=%s", logx.Err(err))
+		io.Copy(io.Discard, r)
+	}
 }
 
 // engineMessage drops the engine's own timestamp and module from a line:

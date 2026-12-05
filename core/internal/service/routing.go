@@ -73,7 +73,7 @@ type routingView struct {
 func routingChanged(a, b config.Routing) bool {
 	return a.Enabled != b.Enabled || a.Region != b.Region || a.ResolveDomains != b.ResolveDomains || a.GeoSiteURL != b.GeoSiteURL ||
 		a.GeoIPURL != b.GeoIPURL || a.UpdateInterval != b.UpdateInterval ||
-		!slices.Equal(a.Direct, b.Direct) || !slices.Equal(a.Block, b.Block)
+		!slices.Equal(a.Direct, b.Direct) || !slices.Equal(a.Block, b.Block) || !slices.Equal(a.Warp, b.Warp)
 }
 
 // applyRouting builds the router for cfg (the region's preset Direct rules

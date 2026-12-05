@@ -58,7 +58,7 @@ Password fields have a show/hide button. The SOCKS5 password, the new dashboard 
 | No `dashboard.username` (default) | No login. Only requests whose `Host` is an IP address or `localhost` are served, which defeats DNS rebinding from web pages. |
 | `dashboard.username` with a password | Login page; API calls need an `HttpOnly`, `SameSite=Strict` session cookie valid for 400 days (the longest browsers keep a cookie). The cookie is signed, not stored: `<expiry>.<HMAC-SHA256 of the expiry, username, and password hash>` under the data folder's `dashboard.key`, so it survives restarts, and a new username or password signs every browser out; signing out ends it until the program restarts (the browser deletes it too). Failed logins are delayed by one second. The password is stored as a bcrypt hash. |
 | `X-Local-Token` header | A request carrying the content of `local-api.token` in the data folder skips the `Host` check and the login. The tray uses it. Browsers cannot attach the header cross-origin without a CORS preflight, which the dashboard never grants; anyone who can read the data folder can already read the credentials. |
-| `dashboard.listen` on a non-loopback address | Reachable from other devices, only with a login: without `dashboard.username` the dashboard listens on `127.0.0.1` and logs a warning, and `PUT /settings` refuses to open it. A new server installed with `install.sh` gets a login and both addresses opened (`-setup-server`, see [OPERATOR.md](OPERATOR.md#linux-and-systemd)). There is no HTTPS: passwords and data cross the network unencrypted. |
+| `dashboard.listen` on a non-loopback address | Reachable from other devices, only with a login: without `dashboard.username` the dashboard listens on `127.0.0.1` and logs a warning, and `PUT /settings` refuses to open it. A new server installed with `install.sh` gets a login and both addresses opened (`-setup-server`, see [OPERATOR.md](OPERATOR.md#linux-and-systemd)). The dashboard itself speaks plain HTTP: open it to the internet only behind an HTTPS reverse proxy (see [HTTPS](#https)), or reach it through an SSH tunnel. |
 | The phone (`Daemon.RequireLocalToken`, set by `core/mobile`) | Every app on a phone can reach its loopback, so the API answers only the local token (the app) or a browser signed in, even without `dashboard.username`. A browser is signed in only by the app's sign-in link (`POST /api/session/link`, About, Web dashboard); without a login, `POST /session` answers 401 and the page says to open it from the app (`app_only` in `GET /session`). The status and settings report the login as required, so no warning shows. |
 | No dashboard login | Every page shows a warning box at the top, stronger when the dashboard is reachable from other devices, with **Set a password**, which opens Settings at the Dashboard section with the cursor in Username (`renderWarnings`). A proxy open to the network without a login gets a box of its own, with **Set a login**. |
 
@@ -179,3 +179,15 @@ Only the relay's local `?health=1` endpoint is requested. Success requires HTTP 
 | TUN mode state and the TUN's SOCKS listener | [tun.go](../internal/service/tun.go) |
 
 Tests: `internal/service/dashboard_test.go` (request policy, login, settings, accounts, sign-in with code retry, logs, connection test).
+
+## HTTPS
+
+The dashboard has no TLS of its own. On a server, put it behind a reverse proxy that does HTTPS and sets `X-Forwarded-Proto: https`; the session cookie is then `Secure`. With [Caddy](https://caddyserver.com) and a domain pointing at the server, `/etc/caddy/Caddyfile`:
+
+```
+vpn.example.com {
+    reverse_proxy 127.0.0.1:10820
+}
+```
+
+Set `dashboard.listen` to `127.0.0.1:10820` so only Caddy reaches it. Without a domain, use an SSH tunnel instead: `ssh -L 10820:127.0.0.1:10820 user@server`, then open `http://127.0.0.1:10820/app/`.

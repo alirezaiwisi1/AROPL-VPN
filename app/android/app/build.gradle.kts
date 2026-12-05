@@ -85,6 +85,9 @@ android {
             // a machine without the key) with the debug key, which cannot
             // update an installed release.
             signingConfig = signingConfigs.getByName(if (releaseKey.isEmpty) "debug" else "release")
+            if (releaseKey.isEmpty) {
+                logger.warn("WARNING: no android/key.properties: this release APK is signed with the DEBUG key and cannot update an installed AROPL VPN. Do not share it.")
+            }
         }
     }
 }

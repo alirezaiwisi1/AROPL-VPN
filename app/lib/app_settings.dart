@@ -322,7 +322,11 @@ class AppSettings extends ChangeNotifier {
     if (f == null) return;
     try {
       await f.parent.create(recursive: true);
-      await f.writeAsString(
+      // Written beside it, then renamed over it: a crash mid-write leaves
+      // the old settings, never half a file.
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(
+        flush: true,
         const JsonEncoder.withIndent('  ').convert({
           'language': language,
           'theme': themeMode.name,
@@ -348,6 +352,7 @@ class AppSettings extends ChangeNotifier {
           'hidden_connection_columns': hiddenConnectionColumns.toList(),
         }),
       );
+      await tmp.rename(f.path);
     } on FileSystemException {
       // Not fatal: the choice holds until the app quits.
     }
