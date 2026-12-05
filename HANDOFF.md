@@ -28,6 +28,10 @@ APK قدیمی `1.0.23` با اندازهٔ 22,640,943 بایت و SHA-256 بر�
 
 برای ادامه، پروژه را روی میزبان واقعی x86_64 یا CI x86_64 بسازید تا Flutter ابزار AOT مخصوص Android را بدون QEMU اجرا کند. سپس APK ARM64 را از نظر versionName/versionCode، ABI، امضا و snapshot بررسی کنید و آن را روی دستگاه یا شبیه‌ساز ARM64 اجرا کنید. APK قدیمی با گواهی Android Debug امضا شده و برای انتشار عمومی/Play Store مناسب نیست؛ در این نوبت keystore انتشار یا APK Release تازه‌ای تحویل نشده است.
 
+## شناسهٔ نصب Android مستقل
+
+در `app/android/app/build.gradle.kts`، `applicationId` به `com.alirezaiwisi1.aropl.vpn` تغییر کرد تا AROPL کنار Arman VPN نصب شود. `namespace` و packageهای Kotlin/native به `com.arman.firefoxvpn` باقی مانده‌اند تا نام کلاس‌های Android و JNI هسته تغییر نکنند. پس از این تغییر `flutter analyze` پاک و هر 236 آزمون Flutter موفق بود؛ `:app:processDebugMainManifest` و `:app:compileDebugKotlin` نیز موفق شدند. ساخت کامل APK روی میزبان Linux ARM64 به‌خاطر NDK 30 خطای `Unknown host CPU architecture: aarch64` داد؛ برای APK باید از CI/میزبان x86_64 استفاده شود. آزمون نصب هم‌زمان روی دستگاه هنوز انجام نشده است.
+
 ## محیط و منابع
 
 ساخت‌های این محیط از Flutter 3.50.1/Dart 3.14، Android API 36، NDK `30.0.16248370` و OpenJDK 21 استفاده کردند. `app/android/app/libs/core.aar` پیش‌تر برای `android/arm64` ساخته و بررسی شده است؛ شامل `jni/arm64-v8a/libgojni.so` است. باینری ARM64 موتور Aether/WARP نسخهٔ upstream `arman-v2.4.0-1` در `jniLibs/arm64-v8a/libaether.so` قرار دارد.
