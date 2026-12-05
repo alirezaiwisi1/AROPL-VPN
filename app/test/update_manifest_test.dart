@@ -55,22 +55,22 @@ Future<String> fixture(
 Map<String, Object?> compactManifest(String base) {
   const files = {
     'android': {
-      'universal': 'Arman-VPN-Android-universal.apk',
-      'arm64-v8a': 'Arman-VPN-Android-arm64-v8a.apk',
-      'armeabi-v7a': 'Arman-VPN-Android-armeabi-v7a.apk',
-      'x86_64': 'Arman-VPN-Android-x86_64.apk',
+      'universal': 'AROPL-VPN-Android-universal.apk',
+      'arm64-v8a': 'AROPL-VPN-Android-arm64-v8a.apk',
+      'armeabi-v7a': 'AROPL-VPN-Android-armeabi-v7a.apk',
+      'x86_64': 'AROPL-VPN-Android-x86_64.apk',
     },
     'windows': {
-      'installer-x64': 'Arman-VPN-Windows-Setup-x64.exe',
-      'archive-x64': 'Arman-VPN-Windows-x64.zip',
+      'installer-x64': 'AROPL-VPN-Windows-Setup-x64.exe',
+      'archive-x64': 'AROPL-VPN-Windows-x64.zip',
     },
     'linux': {
-      'amd64': 'Arman-VPN-Linux-amd64.tar.gz',
-      'arm64': 'Arman-VPN-Linux-arm64.tar.gz',
+      'amd64': 'AROPL-VPN-Linux-amd64.tar.gz',
+      'arm64': 'AROPL-VPN-Linux-arm64.tar.gz',
     },
     'macos': {
-      'installer': 'Arman-VPN-macOS.dmg',
-      'archive': 'Arman-VPN-macOS.tar.gz',
+      'installer': 'AROPL-VPN-macOS.dmg',
+      'archive': 'AROPL-VPN-macOS.tar.gz',
     },
   };
   Map<String, Object?> platform(String os, String version) => {
@@ -157,23 +157,23 @@ void main() {
     () async {
       final assets = await fixture({
         for (final file in [
-          'Arman-VPN-Windows-Setup-x64.exe',
-          'Arman-VPN-Windows-x64.zip',
-          'Arman-VPN-Linux-amd64.tar.gz',
-          'Arman-VPN-Linux-arm64.tar.gz',
-          'Arman-VPN-macOS.dmg',
-          'Arman-VPN-macOS.tar.gz',
-          'Arman-VPN-Android-universal.apk',
-          'Arman-VPN-Android-arm64-v8a.apk',
-          'Arman-VPN-Android-armeabi-v7a.apk',
-          'Arman-VPN-Android-x86_64.apk',
+          'AROPL-VPN-Windows-Setup-x64.exe',
+          'AROPL-VPN-Windows-x64.zip',
+          'AROPL-VPN-Linux-amd64.tar.gz',
+          'AROPL-VPN-Linux-arm64.tar.gz',
+          'AROPL-VPN-macOS.dmg',
+          'AROPL-VPN-macOS.tar.gz',
+          'AROPL-VPN-Android-universal.apk',
+          'AROPL-VPN-Android-arm64-v8a.apk',
+          'AROPL-VPN-Android-armeabi-v7a.apk',
+          'AROPL-VPN-Android-x86_64.apk',
         ])
           'HEAD /v1.0.15/$file': (200, ''),
         for (final file in [
-          'Arman-VPN-Android-universal.apk',
-          'Arman-VPN-Android-arm64-v8a.apk',
-          'Arman-VPN-Android-armeabi-v7a.apk',
-          'Arman-VPN-Android-x86_64.apk',
+          'AROPL-VPN-Android-universal.apk',
+          'AROPL-VPN-Android-arm64-v8a.apk',
+          'AROPL-VPN-Android-armeabi-v7a.apk',
+          'AROPL-VPN-Android-x86_64.apk',
         ])
           'HEAD /v1.0.16/$file': (200, ''),
       });
@@ -201,7 +201,7 @@ void main() {
       ))!;
       expect(
         await downloadUrl(latest, os: 'android', abi: 'arm64-v8a'),
-        '$assets/v1.0.16/Arman-VPN-Android-arm64-v8a.apk',
+        '$assets/v1.0.16/AROPL-VPN-Android-arm64-v8a.apk',
       );
       expect(requests, List.filled(5, 'GET /updates.json'));
     },
@@ -616,8 +616,8 @@ void main() {
             'html_url': 'https://github.com/example/app/releases/tag/v1.2.3',
             'assets': [
               for (final name in [
-                'Arman-VPN-Windows-x64.zip',
-                'Arman-VPN-Windows-Setup-x64.exe',
+                'AROPL-VPN-Windows-x64.zip',
+                'AROPL-VPN-Windows-Setup-x64.exe',
                 'SHA256SUMS.txt',
                 'SHA256SUMS.txt.sig',
               ])
@@ -636,7 +636,7 @@ void main() {
       ))!;
       expect(
         release.installSource(os: 'windows')!['url'],
-        'https://downloads.example/Arman-VPN-Windows-x64.zip',
+        'https://downloads.example/AROPL-VPN-Windows-x64.zip',
       );
       expect(requests, ['GET /updates.json', 'GET /releases/latest']);
     },
@@ -653,7 +653,7 @@ void main() {
             'html_url': 'https://github.com/example/app/releases/tag/v1.2.3',
             'assets': [
               for (final name in [
-                'Arman-VPN-Android-universal.apk',
+                'AROPL-VPN-Android-universal.apk',
                 'SHA256SUMS.txt',
                 'SHA256SUMS.txt.sig',
               ])

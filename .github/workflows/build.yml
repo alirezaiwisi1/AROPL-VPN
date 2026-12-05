@@ -2,7 +2,7 @@
 # app/pubspec.yaml) also builds Windows, macOS, Android, Linux, and the Linux
 # core, and publishes them as a GitHub release, each file twice: under a
 # fixed name, which the README's releases/latest/download links fetch, and
-# with the version in its name (Arman-VPN-1.2.3-Android-arm64-v8a.apk),
+# with the version in its name (AROPL-VPN-1.2.3-Android-arm64-v8a.apk),
 # which older installed apps use during the update manifest transition. "Run workflow" builds without
 # publishing. The same tag publishes the container image
 # (.github/workflows/docker.yml): the Linux core, not the desktop app.
@@ -530,10 +530,11 @@ jobs:
         with:
           path: release
           merge-multiple: true
-      # A copy of each file with the version after the program's name; and
-      # the app's files under their names before 1.0.9 (Firefox-VPN-*),
-      # which the update and the Android Download button of those versions
-      # look for.
+      # The release names its files AROPL-VPN-<part> (the README and
+      # install.sh link these) and AROPL-VPN-<version>-<part> (the apps'
+      # update looks for these), and the core aropl-vpn-core-*.
+      # shortcut: Arman-VPN-<version>-<part> copies stay because 1.0.25's
+      # update looks for them; drop them once nobody runs 1.0.25.
       - name: Versioned names
         working-directory: release
         run: |
@@ -543,9 +544,12 @@ jobs:
               Arman-VPN-*)
                 rest="${f#Arman-VPN-}"
                 cp "$f" "Arman-VPN-$v-$rest"
-                cp "$f" "Firefox-VPN-$rest"
-                cp "$f" "Firefox-VPN-$v-$rest" ;;
-              arman-vpn-core-*) cp "$f" "arman-vpn-core-$v-${f#arman-vpn-core-}" ;;
+                cp "$f" "AROPL-VPN-$v-$rest"
+                mv "$f" "AROPL-VPN-$rest" ;;
+              arman-vpn-core-*)
+                rest="${f#arman-vpn-core-}"
+                cp "$f" "aropl-vpn-core-$v-$rest"
+                mv "$f" "aropl-vpn-core-$rest" ;;
             esac
           done
           ls
@@ -553,7 +557,7 @@ jobs:
         working-directory: release
         run: |
           sha256sum * > SHA256SUMS.txt
-          printf '# Arman VPN version: %s\n' "${GITHUB_REF_NAME#v}" >> SHA256SUMS.txt
+          printf '# AROPL VPN version: %s\n' "${GITHUB_REF_NAME#v}" >> SHA256SUMS.txt
           cat SHA256SUMS.txt
       # The Windows app installs a new version only when the release key
       # signed this list (core/internal/update): SHA256SUMS.txt.sig.
@@ -577,5 +581,5 @@ jobs:
           bash scripts/release-notes.sh > notes.md
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Arman VPN ${{ needs.test.outputs.version }}" \
+            --title "AROPL VPN ${{ needs.test.outputs.version }}" \
             --notes-file notes.md

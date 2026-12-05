@@ -53,7 +53,7 @@ func newRelease(t *testing.T, v string) *release {
 			"Arman VPN/core/arman-vpn-tun.exe":     "tun " + v,
 			"Arman VPN/core/arman-vpn-tun.exe.sig": "sig " + v,
 		}),
-		"Arman-VPN-" + v + "-Windows-Setup-x64.exe": []byte("MZ setup " + v),
+		"AROPL-VPN-" + v + "-Windows-Setup-x64.exe": []byte("MZ setup " + v),
 	}}
 	r.sign()
 	return r
