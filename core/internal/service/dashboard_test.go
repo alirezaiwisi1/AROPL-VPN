@@ -202,7 +202,7 @@ func TestDashboardLoginProtectsAPI(t *testing.T) {
 	if rec := c.do(http.MethodGet, "/api/status", nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected a login to be required, got %d", rec.Code)
 	}
-	if rec := c.do(http.MethodGet, "/app/", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Arman VPN") {
+	if rec := c.do(http.MethodGet, "/app/", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "AROPL VPN") {
 		t.Fatalf("expected the page itself to load without a login, got %d", rec.Code)
 	}
 	if rec := c.do(http.MethodGet, "/app", nil); rec.Code/100 != 3 || rec.Header().Get("Location") != "/app/" {
@@ -758,5 +758,60 @@ func TestSignInProxyOnlyForTheApp(t *testing.T) {
 	}
 	if rec := call(http.MethodDelete, d.localToken); rec.Code != http.StatusOK {
 		t.Fatalf("close: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// While one password is being checked (and its wrong-password delay runs),
+// a second login is refused, so the delay holds against parallel guesses.
+func TestDashboardLoginChecksOneAtATime(t *testing.T) {
+	d := newTestDaemon(t)
+	cfg := d.config()
+	cfg.Dashboard.Username = "admin"
+	password := "correct horse"
+	if _, err := d.updateSettings(cfg, &password); err != nil {
+		t.Fatal(err)
+	}
+	s := newDashboardServer(d)
+	c := &dashboardClient{t: t, handler: s.handler(), host: "vpn.lan:10820"}
+	s.checking.Lock() // another login is being checked
+	if code := c.do(http.MethodPost, "/api/session", map[string]string{"username": "admin", "password": password}).Code; code != http.StatusTooManyRequests {
+		t.Fatalf("expected a login during another check to be refused, got %d", code)
+	}
+	s.checking.Unlock()
+	if code := c.do(http.MethodPost, "/api/session", map[string]string{"username": "admin", "password": password}).Code; code != http.StatusOK {
+		t.Fatalf("expected the login to work afterwards, got %d", code)
+	}
+}
+
+// Behind an HTTPS reverse proxy the session cookie is Secure; over plain
+// HTTP it is not (the browser would drop it).
+func TestDashboardSessionCookieIsSecureBehindHTTPS(t *testing.T) {
+	d := newTestDaemon(t)
+	cfg := d.config()
+	cfg.Dashboard.Username = "admin"
+	password := "correct horse"
+	if _, err := d.updateSettings(cfg, &password); err != nil {
+		t.Fatal(err)
+	}
+	h := newDashboardServer(d).handler()
+	for _, proto := range []string{"", "https"} {
+		body, _ := json.Marshal(map[string]string{"username": "admin", "password": password})
+		req := httptest.NewRequest(http.MethodPost, "/api/session", bytes.NewReader(body))
+		req.Host = "vpn.example.com"
+		req.Header.Set("Content-Type", "application/json")
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var secure, found bool
+		for _, cookie := range rec.Result().Cookies() {
+			if cookie.Name == sessionCookieName {
+				found, secure = true, cookie.Secure
+			}
+		}
+		if !found || secure != (proto == "https") {
+			t.Fatalf("proto %q: cookie found=%v secure=%v (code %d)", proto, found, secure, rec.Code)
+		}
 	}
 }

@@ -68,6 +68,9 @@ type dashboardServer struct {
 	signedOut map[string]time.Time
 	// links are the unused sign-in links, by code, with their expiry.
 	links map[string]time.Time
+	// checking allows one password check at a time, so that the delay
+	// after a wrong one also holds against many requests at once.
+	checking sync.Mutex
 }
 
 func newDashboardServer(d *Daemon) *dashboardServer {
@@ -342,6 +345,11 @@ func (s *dashboardServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"authenticated": true})
 		return
 	}
+	if !s.checking.TryLock() {
+		writeError(w, http.StatusTooManyRequests, "another login is being checked; try again in a second")
+		return
+	}
+	defer s.checking.Unlock()
 	userOK := subtle.ConstantTimeCompare([]byte(in.Username), []byte(cfg.Dashboard.Username)) == 1
 	passOK := bcrypt.CompareHashAndPassword([]byte(cfg.Dashboard.PasswordHash), []byte(in.Password)) == nil
 	if !userOK || !passOK {
@@ -350,16 +358,19 @@ func (s *dashboardServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "wrong username or password")
 		return
 	}
-	s.setSession(w, cfg.Dashboard)
+	s.setSession(w, r, cfg.Dashboard)
 	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": true})
 }
 
-// setSession gives the browser a session cookie for login.
-func (s *dashboardServer) setSession(w http.ResponseWriter, login config.Dashboard) {
+// setSession gives the browser a session cookie for login. Behind an HTTPS
+// reverse proxy (X-Forwarded-Proto: https) the cookie is Secure, so the
+// browser never sends it over plain HTTP.
+func (s *dashboardServer) setSession(w http.ResponseWriter, r *http.Request, login config.Dashboard) {
 	expiry := time.Now().Add(sessionLifetime)
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: s.sessionToken(login, expiry), Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionLifetime / time.Second), Expires: expiry,
+		Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 	})
 }
 
@@ -413,7 +424,7 @@ func (s *dashboardServer) handleLinkLogin(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if login := s.d.config().Dashboard; login.Username != "" || s.d.tokenOnly.Load() {
-		s.setSession(w, login)
+		s.setSession(w, r, login)
 	}
 	logx.Info("dashboard signed in with a link from the app remote=%s", r.RemoteAddr)
 	http.Redirect(w, r, appPath, http.StatusSeeOther)

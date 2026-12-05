@@ -33,6 +33,18 @@ void main() {
       expect(saved.announcementAcknowledged, {'sample': 1});
     },
   );
+  test('a save replaces the file whole and leaves no temporary file', () async {
+    final f = File('${dir.path}/app-settings.json')..writeAsStringSync('{}');
+    final settings = AppSettings(file: f);
+    settings.update(language: 'fa');
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while ((await AppSettings.load(dir.path)).language != 'fa' &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    expect((await AppSettings.load(dir.path)).language, 'fa');
+    expect(File('${f.path}.tmp').existsSync(), isFalse);
+  });
   tearDown(() => dir.deleteSync(recursive: true));
 
   test('defaults without a file', () async {

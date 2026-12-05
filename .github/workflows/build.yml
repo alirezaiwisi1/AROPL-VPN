@@ -173,9 +173,11 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Also on pull requests, so a broken Gradle setup, resource or icon shows
+  # before a release.
   android:
     needs: test
-    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'android'))
+    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request') && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'android'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -203,13 +205,11 @@ jobs:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          # Every APK this workflow uploads is signed with the release key:
+          # a debug-signed one cannot update an installed copy.
           if [ -z "$KEYSTORE" ]; then
-            if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-              echo "::error::a release needs the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets"
-              exit 1
-            fi
-            echo "::warning::no release key: the APKs are signed with a debug key"
-            exit 0
+            echo "::error::the APKs need the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets"
+            exit 1
           fi
           printf '%s' "$KEYSTORE" | base64 -d > app/android/release.jks
           printf 'storeFile=../release.jks\nstorePassword=%s\nkeyAlias=release\nkeyPassword=%s\n' "$PASSWORD" "$PASSWORD" > app/android/key.properties
@@ -567,7 +567,7 @@ jobs:
           ARMAN_VPN_SIGNING_KEY: ${{ secrets.FIREFOX_VPN_SIGNING_KEY }}
         run: |
           if [ -z "$ARMAN_VPN_SIGNING_KEY" ]; then
-            echo "::error::no release key (the secret ARMAN_VPN_SIGNING_KEY): the apps could not install this release"
+            echo "::error::no update signing key (the secret FIREFOX_VPN_SIGNING_KEY): the apps could not install this release"
             exit 1
           fi
           go run ./tools/sign ../release/SHA256SUMS.txt

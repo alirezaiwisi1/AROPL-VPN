@@ -1,6 +1,7 @@
 package warp
 
 import (
+	"io"
 	"strings"
 	"testing"
 
@@ -62,6 +63,25 @@ func TestFollowSignals(t *testing.T) {
 	e.follow(strings.NewReader(lines), func() { ready++ }, func() { none++ })
 	if ready != 1 || none != 1 {
 		t.Fatalf("ready=%d noGateway=%d", ready, none)
+	}
+}
+
+// A line longer than the scanner's buffer does not leave the rest of the
+// output unread: the engine writing to the pipe must never block.
+func TestFollowDrainsAfterAHugeLine(t *testing.T) {
+	var e Engine
+	r, w := io.Pipe()
+	done := make(chan struct{})
+	go func() { e.follow(r, func() {}, func() {}); close(done) }()
+	w.Write([]byte(strings.Repeat("x", 2<<20) + "\n"))
+	if _, err := w.Write([]byte("more output\n")); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("follow stopped reading")
 	}
 }
 

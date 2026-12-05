@@ -70,6 +70,9 @@ func TestBackupLeavesOutLargeAndRunFiles(t *testing.T) {
 	writeBackupTestFile(t, filepath.Join(dir, "update", "Arman-VPN.zip"), "update")
 	writeBackupTestFile(t, filepath.Join(dir, localTokenName), "token")
 	writeBackupTestFile(t, filepath.Join(dir, statusFileName), "{}")
+	for _, name := range []string{"crash-go.txt", "crash-app.txt", "android-log.txt"} {
+		writeBackupTestFile(t, filepath.Join(dir, name), "crash")
+	}
 
 	var buf bytes.Buffer
 	if err := d.writeBackup(&buf); err != nil {
@@ -83,7 +86,7 @@ func TestBackupLeavesOutLargeAndRunFiles(t *testing.T) {
 		}
 	}
 	for _, name := range names {
-		if strings.HasPrefix(name, "logs/") || strings.HasPrefix(name, "routing/") || strings.HasPrefix(name, "update/") || name == localTokenName || name == statusFileName {
+		if strings.HasPrefix(name, "logs/") || strings.HasPrefix(name, "routing/") || strings.HasPrefix(name, "update/") || name == localTokenName || name == statusFileName || strings.HasSuffix(name, ".txt") {
 			t.Errorf("backup holds %s", name)
 		}
 	}

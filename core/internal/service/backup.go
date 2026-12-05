@@ -46,6 +46,11 @@ var backupSkipped = map[string]bool{
 	"update":       true,
 	statusFileName: true,
 	localTokenName: true,
+	// The phone's crash reports and diagnostic log (core/mobile/crash.go):
+	// device details and stack traces, not for another device.
+	"crash-go.txt":    true,
+	"crash-app.txt":   true,
+	"android-log.txt": true,
 }
 
 // backupAccountFile matches an account file in a backup, at its root or
