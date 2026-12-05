@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/tun"
@@ -182,6 +183,9 @@ func (s *Server) end(reason string) {
 	close(s.ended)
 }
 
+// helloTimeout is how long a new connection has to say hello; tests shorten it.
+var helloTimeout = 10 * time.Second
+
 func (s *Server) serveConn(raw net.Conn) {
 	c := tunapi.NewConn(raw)
 	s.mu.Lock()
@@ -201,10 +205,14 @@ func (s *Server) serveConn(raw net.Conn) {
 		c.Close()
 	}()
 
+	// The socket is open to every local user: one that never says hello
+	// must not hold a connection (and its goroutine) forever.
+	_ = raw.SetReadDeadline(time.Now().Add(helloTimeout))
 	hello, err := c.Receive()
 	if err != nil {
 		return
 	}
+	_ = raw.SetReadDeadline(time.Time{})
 	if hello.Type != tunapi.TypeHello {
 		_ = c.Send(tunapi.Errorf(tunapi.CodeBadRequest, "say hello first"))
 		return

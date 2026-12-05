@@ -70,7 +70,7 @@ func Control(network, address string, c syscall.RawConn) error {
 	if ap, err := netip.ParseAddrPort(address); err == nil {
 		dst = ap.Addr().Unmap()
 	}
-	if dst.IsLoopback() || local(dst) {
+	if dst.IsLoopback() || Local(dst) {
 		return nil
 	}
 	v6 := dst.Is6() || (!dst.IsValid() && network[len(network)-1] == '6')
@@ -93,10 +93,10 @@ var localAddrs struct {
 	addrs map[netip.Addr]bool
 }
 
-// local reports whether addr is one of this computer's own addresses (a
+// Local reports whether addr is one of this computer's own addresses (a
 // DNS server can be one: WSL's is on loopback), which a connection reaches
 // without leaving the computer, whatever it is bound to.
-func local(addr netip.Addr) bool {
+func Local(addr netip.Addr) bool {
 	localAddrs.mu.Lock()
 	defer localAddrs.mu.Unlock()
 	if time.Since(localAddrs.at) > time.Second {

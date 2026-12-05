@@ -97,15 +97,17 @@ func remoteDirectDial(ctx context.Context, network, address string) (net.Conn, e
 // shared, off this machine's own services (the dashboard among them) and
 // off link-local addresses (a cloud server's metadata service,
 // 169.254.169.254): a direct route never connects to a loopback,
-// unspecified, or link-local address, whatever name led there. It runs on
-// the resolved address. A client on this machine reaches those anyway.
+// unspecified, or link-local address, or to an address of this machine's
+// own interfaces (its LAN address reaches a dashboard listening on
+// 0.0.0.0), whatever name led there. It runs on the resolved address. A
+// client on this machine reaches those anyway.
 func refuseThisMachine(_, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return err
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		if ip = ip.Unmap(); ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+		if ip = ip.Unmap(); ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || egress.Local(ip) {
 			return ErrThisMachine
 		}
 	}

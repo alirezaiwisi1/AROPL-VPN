@@ -19,7 +19,9 @@
 #
 # Environment:
 #   VERSION=v1.1.1   a given release instead of the newest
-#   BASE_URL=url     a mirror that serves the release files
+#   BASE_URL=url     a mirror that serves the release files (with
+#                    SHA256SUMS.txt and SHA256SUMS.txt.sig)
+#   AROPL_VPN_SKIP_SIGNATURE=1  skip the checksums' signature (no OpenSSL 3)
 #   INSTALL_DIR, SERVICE_NAME, SERVICE_USER: the service's, as in
 #   core/scripts/install-systemd.sh
 set -euo pipefail
@@ -166,21 +168,51 @@ sha256_check() {
   fi
 }
 
+# The release key's public half, which signs SHA256SUMS.txt
+# (SHA256SUMS.txt.sig, tools/sign) and which the apps carry as
+# signing.Key=LHvbZG5U5sMHTwZFtH69xgQHl4lOZ7dpwGj2x8Hktm0=; here as PEM.
+RELEASE_KEY_PEM='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEALHvbZG5U5sMHTwZFtH69xgQHl4lOZ7dpwGj2x8Hktm0=
+-----END PUBLIC KEY-----'
+
+# verify_sums <dir>: dies unless <dir>/SHA256SUMS.txt.sig is the release
+# key's signature of <dir>/SHA256SUMS.txt. AROPL_VPN_SKIP_SIGNATURE=1
+# skips it (the checksums are still checked) where OpenSSL 3 is missing.
+verify_sums() {
+  local dir="$1"
+  if [ "${AROPL_VPN_SKIP_SIGNATURE:-0}" = "1" ]; then
+    warn "AROPL_VPN_SKIP_SIGNATURE=1: the checksums' signature is not checked"
+    return
+  fi
+  printf '%s\n' "$RELEASE_KEY_PEM" >"$dir/release-key.pem"
+  # Ed25519 needs pkeyutl -rawin (OpenSSL 3); LibreSSL and OpenSSL 1.1 lack it.
+  if ! command -v openssl >/dev/null 2>&1 || ! openssl pkeyutl -help 2>&1 | grep -q -- -rawin ||
+    ! openssl pkey -pubin -in "$dir/release-key.pem" -noout 2>/dev/null; then
+    die "OpenSSL 3 is needed to check the release's signature; install it, or rerun with AROPL_VPN_SKIP_SIGNATURE=1 to trust the download unsigned"
+  fi
+  openssl base64 -d -A -in "$dir/SHA256SUMS.txt.sig" -out "$dir/SHA256SUMS.txt.sig.bin" 2>/dev/null &&
+    openssl pkeyutl -verify -pubin -inkey "$dir/release-key.pem" -rawin \
+      -in "$dir/SHA256SUMS.txt" -sigfile "$dir/SHA256SUMS.txt.sig.bin" >/dev/null 2>&1 ||
+    die "SHA256SUMS.txt is not signed by the release key"
+}
+
 # download <file>: the release file into $tmp, checked against the release's
-# checksums when it has them.
+# signed checksums.
 download() {
-  local file="$1"
+  local file="$1" line
   step "Downloading $file ${DIM}($VERSION)"
   fetch "$BASE_URL/$file" "$tmp/$file" || die "could not download $BASE_URL/$file"
-  if fetch "$BASE_URL/SHA256SUMS.txt" "$tmp/SHA256SUMS.txt" 2>/dev/null; then
-    local line
-    line="$(awk -v f="$file" '{ n = $2; sub(/^\*/, "", n) } n == f' "$tmp/SHA256SUMS.txt")"
-    [ -n "$line" ] || die "$file is missing from SHA256SUMS.txt"
-    (cd "$tmp" && printf '%s\n' "$line" | sha256_check) || die "$file does not match its checksum"
-    ok "downloaded and checked (SHA-256)"
-  else
-    warn "no SHA256SUMS.txt in the release; the checksum is skipped"
+  fetch "$BASE_URL/SHA256SUMS.txt" "$tmp/SHA256SUMS.txt" ||
+    die "could not download $BASE_URL/SHA256SUMS.txt, so $file cannot be checked"
+  if [ "${AROPL_VPN_SKIP_SIGNATURE:-0}" != "1" ]; then
+    fetch "$BASE_URL/SHA256SUMS.txt.sig" "$tmp/SHA256SUMS.txt.sig" ||
+      die "could not download $BASE_URL/SHA256SUMS.txt.sig, so $file cannot be checked"
   fi
+  verify_sums "$tmp"
+  line="$(awk -v f="$file" '{ n = $2; sub(/^\*/, "", n) } n == f' "$tmp/SHA256SUMS.txt")"
+  [ -n "$line" ] || die "$file is missing from SHA256SUMS.txt"
+  (cd "$tmp" && printf '%s\n' "$line" | sha256_check) || die "$file does not match its checksum"
+  ok "downloaded and checked (signed SHA-256)"
 }
 
 # The Go and file name of this machine's processor.

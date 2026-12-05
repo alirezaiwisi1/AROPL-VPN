@@ -364,3 +364,36 @@ func TestDirectRouteRefusesThisMachineForOtherDevices(t *testing.T) {
 		}
 	}
 }
+
+// A shared proxy's remote clients are refused this machine's own LAN
+// address (and its IPv4-mapped form), not another host's private one.
+func TestRefuseThisMachineOwnInterfaces(t *testing.T) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own netip.Addr
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			if ip := p.Addr(); ip.Is4() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
+				own = ip
+				break
+			}
+		}
+	}
+	if !own.IsValid() {
+		t.Skip("no non-loopback IPv4 interface address")
+	}
+	for _, host := range []string{own.String(), "::ffff:" + own.String()} {
+		if err := refuseThisMachine("tcp", net.JoinHostPort(host, "8080"), nil); !errors.Is(err, ErrThisMachine) {
+			t.Errorf("%s: got %v, want ErrThisMachine", host, err)
+		}
+	}
+	other := "10.255.254.253"
+	if own.String() == other {
+		t.Skip("the other host's address is this machine's")
+	}
+	if err := refuseThisMachine("tcp", net.JoinHostPort(other, "8080"), nil); err != nil {
+		t.Errorf("%s: got %v, want allowed", other, err)
+	}
+}
