@@ -553,59 +553,8 @@ func PanelLogin(username, password string) (string, string, error) {
 	return username, password, nil
 }
 
-// ServerLogin is what SetupServer chose for a new headless install.
-type ServerLogin struct {
-	DashboardUsername, DashboardPassword string
-	ProxyUsername, ProxyPassword         string
-	DashboardPort, ProxyPort             string
-}
-
-// SetupServer opens the dashboard and the proxy to the network for a new
-// headless install (install.sh), each behind its own login: the dashboard
-// login for username (a random one, PanelUsername, when empty or "-") with
-// a random password, and a random proxy login (ProxyUsername), so the proxy
-// can be shared on the local network. The ports stay as configured.
-func SetupServer(cfg *config.Config, username string) (ServerLogin, error) {
-	if strings.TrimSpace(username) == "-" {
-		username = ""
-	}
-	username, password, err := PanelLogin(username, "")
-	if err != nil {
-		return ServerLogin{}, err
-	}
-	login := ServerLogin{
-		DashboardUsername: username,
-		DashboardPassword: password,
-		ProxyUsername:     ProxyUsername(),
-		ProxyPassword:     randomText(16, passwordAlphabet),
-		DashboardPort:     listenPort(cfg.Dashboard.Listen, "10820"),
-		ProxyPort:         listenPort(cfg.Proxy.Listen, "10810"),
-	}
-	hash, err := HashDashboardPassword(login.DashboardPassword)
-	if err != nil {
-		return ServerLogin{}, err
-	}
-	cfg.Dashboard.Username, cfg.Dashboard.PasswordHash = username, hash
-	cfg.Dashboard.Listen = net.JoinHostPort("0.0.0.0", login.DashboardPort)
-	cfg.Proxy.Listen = net.JoinHostPort("0.0.0.0", login.ProxyPort)
-	cfg.Proxy.Username, cfg.Proxy.Password = login.ProxyUsername, login.ProxyPassword
-	return login, cfg.Validate()
-}
-
-// ProxyUsername is a random proxy username: "proxy" and four digits, such
-// as proxy4827 (no 0 or 1, which read like O and l).
-func ProxyUsername() string { return "proxy" + randomText(4, "23456789") }
-
 // PanelUsername is a random dashboard username, such as panel5354.
 func PanelUsername() string { return "panel" + randomText(4, "23456789") }
-
-// listenPort is the port of a listen address, or fallback.
-func listenPort(listen, fallback string) string {
-	if _, port, err := net.SplitHostPort(listen); err == nil && port != "" {
-		return port
-	}
-	return fallback
-}
 
 // passwordAlphabet leaves out look-alikes such as 0, O, 1, l, and I.
 const passwordAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
