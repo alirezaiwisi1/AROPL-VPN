@@ -230,9 +230,20 @@ class CoreService : VpnService() {
             return START_STICKY
         }
         startInForeground()
-        // Started by turnOn, or again by the system after it ended the
-        // process: either way the VPN is on.
-        startCore(this, on = true)
+        // turnOn starts and checks the core before the queued service callback.
+        // Android restarts the service with a null intent after process death.
+        if (intent == null) {
+            val error = startCore(this, on = true)
+            if (error != null) {
+                Log.e(TAG, "the core did not restart: $error")
+                turnOff(this)
+                return START_NOT_STICKY
+            }
+        } else if (!mobile.Mobile.running()) {
+            Log.e(TAG, "the core is not running; stopping the VPN service")
+            turnOff(this)
+            return START_NOT_STICKY
+        }
         // On already after the button (Connect, which a SetOn would cancel);
         // this turns it on after the system restarted the service.
         if (!mobile.Mobile.isOn()) {
@@ -688,7 +699,11 @@ class CoreService : VpnService() {
             } else {
                 context.startService(intent)
             }
-            startCore(context, on = true)
+            val error = startCore(context, on = true)
+            if (error != null || !mobile.Mobile.running()) {
+                turnOff(context)
+                throw IllegalStateException(error ?: "the core did not start")
+            }
             // The core owns the connection and any retries.
             mobile.Mobile.connect()
             on = true

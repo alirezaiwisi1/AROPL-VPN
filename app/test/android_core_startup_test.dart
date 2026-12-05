@@ -69,4 +69,26 @@ void main() {
       ),
     );
   });
+
+  test('surfaces VPN service startup failures to the caller', () {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setOn') {
+        throw PlatformException(
+          code: 'start_failed',
+          message: 'native core initialization failed',
+        );
+      }
+      return fail('Unexpected platform call: ${call.method}');
+    });
+    return expectLater(
+      AndroidCore.setOn(true),
+      throwsA(
+        isA<CoreApiException>().having(
+          (e) => e.message,
+          'message',
+          'native core initialization failed',
+        ),
+      ),
+    );
+  });
 }
