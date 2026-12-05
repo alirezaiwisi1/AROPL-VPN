@@ -198,7 +198,7 @@ type Routing struct {
 	UpdateInterval Duration `json:"update_interval"`
 }
 
-// DefaultWarpRules send Telegram, Instagram, WhatsApp, and YouTube through
+// DefaultWarpRules send Telegram, Meta's apps, WhatsApp, and YouTube through
 // WARP alone while WARP carries the connections, for speed and to spare the
 // account's quota (YouTube most of all). By name, and by Telegram's own
 // networks (its apps connect by address; AS62041, AS59930, AS62014,
@@ -216,9 +216,19 @@ var DefaultWarpRules = []string{
 	"149.154.160.0/20", "185.76.151.0/24",
 	"2001:67c:4e8::/48", "2001:b28:f23c::/48", "2001:b28:f23d::/48", "2001:b28:f23f::/48",
 	"2a0a:f280::/32",
-	// Instagram, and the Meta CDN its pictures and videos come from.
-	"domain:instagram.com", "domain:cdninstagram.com", "domain:ig.me", "domain:instagr.am",
-	"domain:fbcdn.net", "domain:fbsbx.com",
+	// Instagram, Facebook, Messenger, and Threads, all of Meta on one way,
+	// so an account's sign-in, API, chat (MQTT on facebook.com), and media
+	// come from one address; and Meta's networks (AS32934, from RIPEstat
+	// 2026-12-05) for the QUIC and calls that connect by address.
+	"domain:instagram.com", "domain:cdninstagram.com", "domain:igcdn.com",
+	"domain:ig.me", "domain:instagr.am",
+	"domain:facebook.com", "domain:facebook.net", "domain:fb.com", "domain:fb.me",
+	"domain:fb.watch", "domain:fbcdn.net", "domain:fbcdn.com", "domain:fbsbx.com",
+	"domain:messenger.com", "domain:m.me", "domain:threads.net", "domain:threads.com",
+	"31.13.24.0/21", "31.13.64.0/18", "57.144.0.0/14", "66.220.144.0/20",
+	"69.63.176.0/20", "69.171.224.0/19", "102.132.96.0/20", "129.134.0.0/17",
+	"157.240.0.0/17", "157.240.192.0/18", "163.70.128.0/17", "173.252.64.0/18",
+	"179.60.192.0/22", "185.60.216.0/22", "2a03:2880::/32",
 	// WhatsApp: its apps, the web, links, and media.
 	"domain:whatsapp.net", "domain:whatsapp.com", "domain:wa.me", "domain:whatsapp.biz",
 	// YouTube: the site and its short links, the videos, the pictures, the

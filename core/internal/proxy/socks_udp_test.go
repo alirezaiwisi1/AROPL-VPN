@@ -617,6 +617,49 @@ func TestRoutedOpenerSendsUDPThroughWarp(t *testing.T) {
 	}
 }
 
+// A WARP rule sends its UDP (QUIC to 443) through WARP, as its TCP goes,
+// and to Mozilla when WARP cannot open it.
+func TestRoutedOpenerSendsWarpRuleUDPThroughWarp(t *testing.T) {
+	upstream := &fakeUDPUpstream{}
+	o := NewRoutedOpener(upstream)
+	t.Cleanup(o.Close)
+	router, err := routing.New(routing.Config{Warp: []string{"157.240.0.0/17"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.SetRouter(router)
+	fail := false
+	SetWarpUDP(func(_ context.Context, authority string) (UDPTunnel, error) {
+		if fail {
+			return nil, errors.New("no WARP")
+		}
+		return newFakeUDPTunnel(authority), nil
+	}, false)
+	t.Cleanup(func() { SetWarpUDP(nil, false) })
+
+	tunnel, err := o.OpenUDP("157.240.1.35:443", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnel.Close()
+	if r, ok := tunnel.(interface{ Route() string }); !ok || r.Route() != RouteWarp {
+		t.Error("the route is not WARP")
+	}
+	before := upstream.count.Load()
+	if tunnel, err = o.OpenUDP("8.8.4.4:443", ""); err != nil {
+		t.Fatal(err)
+	}
+	tunnel.Close()
+	fail = true
+	if tunnel, err = o.OpenUDP("157.240.1.35:443", ""); err != nil {
+		t.Fatal(err)
+	}
+	tunnel.Close()
+	if upstream.count.Load() != before+2 {
+		t.Fatalf("Mozilla asked %d times, want 2", upstream.count.Load()-before)
+	}
+}
+
 // Without UDP upstream (no such opener) a client's UDP is refused.
 func TestRoutedOpenerWithoutUDPUpstream(t *testing.T) {
 	o := NewRoutedOpener(&fakeTunnelOpener{})

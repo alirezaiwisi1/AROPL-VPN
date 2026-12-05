@@ -80,7 +80,7 @@ Files are written atomically with owner-only permissions on POSIX systems. On Wi
 | `routing.enabled` | `false` | Send the region's destinations and those named by `routing.direct` directly, refuse `routing.block`; the rest through Mozilla ([CONFIGURATION.md](CONFIGURATION.md#routing)) |
 | `routing.region` | `ir` | `ir`, `cn`, `ru`, `af`, `tr`, `id`, `br`, or `""` (none): its preset Direct rules, plus `geoip:private`, are written into `routing.direct`; another region swaps them |
 | `routing.direct` / `block` | Iran's presets / empty | Rules, editable: geosite:TAG, geoip:TAG, ext:FILE:TAG, domain:, full:, keyword:, regexp:, IP, CIDR |
-| `routing.warp` | Telegram, Instagram, WhatsApp, YouTube | Rules for destinations that go through WARP alone while WARP carries the connections; a list of defaults alone follows the defaults as they grow |
+| `routing.warp` | Telegram, Meta (Instagram, Facebook, Messenger, Threads), WhatsApp, YouTube | Rules for destinations that go through WARP alone while WARP carries the connections; a list of defaults alone follows the defaults as they grow |
 | `routing.resolve_domains` | `false` | Look names up to apply IP rules (DNS over HTTPS through Mozilla, never the local DNS) |
 | `routing.geosite_url` / `geoip_url` / `update_interval` | Iran-v2ray-rules `geosite.dat` / Iran-v2ray-rules `geoip.dat` / `240h` | List sources and how often they are downloaded again |
 | `system_proxy.mode` | `clear` | Windows, applied by the tray, the app mode, or the status screen running the proxy; the user's choice is kept here, so the next start uses it: `set` (Windows' proxy setting points at the local proxy while it runs) or `clear` (system proxy off, once); any other value is refused |
