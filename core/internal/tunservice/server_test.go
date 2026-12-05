@@ -588,3 +588,15 @@ func TestDNSOverTCPIsAnsweredWithoutTheCore(t *testing.T) {
 	}
 	f.app.Close()
 }
+
+func TestASilentConnectionIsClosed(t *testing.T) {
+	old := helloTimeout
+	helloTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { helloTimeout = old })
+	h := newHarness(t, Config{})
+	c := h.dial(t)
+	_ = c.Raw().SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Receive(); !errors.Is(err, io.EOF) {
+		t.Fatalf("a connection that sent nothing: got %v, want it closed", err)
+	}
+}

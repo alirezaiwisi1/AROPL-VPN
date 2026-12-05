@@ -71,6 +71,9 @@ class _SignInDialogState extends State<_SignInDialog> {
   String _formProblemText = '';
   bool _sending = false;
   bool _showPassword = false;
+
+  /// The dialog is closing ([_close]): a sign-in that starts now is cancelled.
+  bool _closed = false;
   Timer? _poll;
 
   CoreApi? get _api => widget.core.api;
@@ -166,7 +169,7 @@ class _SignInDialogState extends State<_SignInDialog> {
     });
     try {
       final next = await call(api);
-      if (!mounted) return;
+      if (!mounted || _closed) return;
       setState(() => _follow(next));
     } on CoreApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -188,6 +191,11 @@ class _SignInDialogState extends State<_SignInDialog> {
     _formProblem = '';
     _send((api) async {
       final started = await api.startSignIn(email, password);
+      // Closed while it started: nothing would follow or cancel it.
+      if (!mounted || _closed) {
+        api.cancelSignIn(started.id).ignore();
+        return started;
+      }
       // Marks the sign-in as the form's, for _follow.
       _checking = started;
       return started;
@@ -202,6 +210,7 @@ class _SignInDialogState extends State<_SignInDialog> {
   }
 
   Future<void> _close() async {
+    _closed = true;
     final s = _state ?? _checking;
     if (s != null && !s.finished) {
       try {
