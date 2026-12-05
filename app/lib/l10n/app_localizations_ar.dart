@@ -10,7 +10,7 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
-  String get appTitle => 'Arman VPN';
+  String get appTitle => 'AROPL VPN';
 
   @override
   String get navOverview => 'نظرة عامة';
@@ -1695,7 +1695,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'خدمة TUN أحدث من هذا التطبيق. حدّث التطبيق لاستخدام وضع TUN.';
 
   @override
-  String get tunBusy => 'نسخة أخرى من Arman VPN تستخدم وضع TUN.';
+  String get tunBusy => 'نسخة أخرى من AROPL VPN تستخدم وضع TUN.';
 
   @override
   String get tunNoDriver =>
@@ -1721,10 +1721,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get tunServiceRemoved => 'أُزيلت خدمة TUN.';
 
   @override
-  String get tunInstallPrompt => 'يريد Arman VPN تثبيت الخدمة لوضع TUN.';
+  String get tunInstallPrompt => 'يريد AROPL VPN تثبيت الخدمة لوضع TUN.';
 
   @override
-  String get tunRemovePrompt => 'يريد Arman VPN إزالة خدمة وضع TUN.';
+  String get tunRemovePrompt => 'يريد AROPL VPN إزالة خدمة وضع TUN.';
 
   @override
   String tunRemoveFailed(String error) {

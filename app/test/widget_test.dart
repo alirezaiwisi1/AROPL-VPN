@@ -2004,10 +2004,7 @@ void main() {
           }),
         );
         await tester.pumpAndSettle();
-        expect(
-          find.text(l.relayTestFailed),
-          findsOneWidget,
-        );
+        expect(find.text(l.relayTestFailed), findsOneWidget);
         expect(find.textContaining('HTTP 429:'), findsOneWidget);
         final closeButton = find.widgetWithText(FilledButton, l.close);
         final copyLabel = tester.getRect(find.text(l.relayTestCopy));
@@ -2458,10 +2455,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(mark);
     await tester.pumpAndSettle();
-    expect(
-      find.widgetWithText(TextField, 'Proxy address'),
-      findsOneWidget,
-    );
+    expect(find.widgetWithText(TextField, 'Proxy address'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     core.dispose();
@@ -3843,7 +3837,7 @@ void main() {
       // The reason macOS' prompt shows, in the app's language.
       expect(
         service.prompt,
-        'Arman VPN wants to install the service for TUN mode.',
+        'AROPL VPN wants to install the service for TUN mode.',
       );
       expect(api.mode, 'tun');
       api.tun = {'state': 'on', 'installed': true};
@@ -3916,7 +3910,7 @@ void main() {
       expect(service.removals, 1);
       expect(
         service.prompt,
-        'Arman VPN wants to remove the service for TUN mode.',
+        'AROPL VPN wants to remove the service for TUN mode.',
       );
       expect(find.text('The TUN service was removed.'), findsOneWidget);
       expect(api.tun?['installed'], isFalse);
@@ -4153,7 +4147,7 @@ void main() {
           'The TUN service is newer than this app. Update the app to use TUN mode.',
           null,
         ),
-        ('busy', 'Another copy of Arman VPN is using TUN mode.', null),
+        ('busy', 'Another copy of AROPL VPN is using TUN mode.', null),
         (
           'no_driver',
           "The system's TUN driver isn't available. Restart the computer and try again.",

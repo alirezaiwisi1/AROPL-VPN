@@ -763,8 +763,8 @@ class _ModeSwitch extends StatelessWidget {
         onTap: onSelected == null
             ? null
             : chosen
-                ? (onTapSelected != null ? () => onTapSelected!(m.value) : null)
-                : () => onSelected(m.value),
+            ? (onTapSelected != null ? () => onTapSelected!(m.value) : null)
+            : () => onSelected(m.value),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
@@ -1091,33 +1091,25 @@ class _PhoneHome extends StatelessWidget {
   }
 
   void _openBypassApps(BuildContext context) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const BypassAppsPage(),
-      ),
-    ).then((_) async {
-      try {
-        final r = await AndroidCore.appRouting();
-        AndroidCore.appRoutingMode.value =
-            (r.onlyChosen || r.bypass.isNotEmpty) ? 'selected' : 'all';
-        AndroidCore.selectedAppsCount.value = r.chosenCount;
-      } catch (_) {}
-    });
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const BypassAppsPage()))
+        .then((_) async {
+          try {
+            final r = await AndroidCore.appRouting();
+            AndroidCore.appRoutingMode.value =
+                (r.onlyChosen || r.bypass.isNotEmpty) ? 'selected' : 'all';
+            AndroidCore.selectedAppsCount.value = r.chosenCount;
+          } catch (_) {}
+        });
   }
 
   Future<void> _openPortSettings(
     BuildContext context,
     CoreStatus status,
   ) async {
-    final port = await showPortDialog(
-      context,
-      taken: status.state.address,
-    );
+    final port = await showPortDialog(context, taken: status.state.address);
     if (port != null && context.mounted) {
-      await runShowingErrors(
-        context,
-        () => core.setProxyPort(port),
-      );
+      await runShowingErrors(context, () => core.setProxyPort(port));
     }
   }
 
@@ -1303,6 +1295,10 @@ class _PhoneHome extends StatelessWidget {
                   color: on ? accent : p.text,
                 ),
               ),
+              if (Platform.isAndroid && status.warpAvailable) ...[
+                const SizedBox(height: 10),
+                _TelegramCallMode(core: core, palette: p),
+              ],
               const SizedBox(height: 8),
               if (connected)
                 Wrap(
@@ -1466,7 +1462,8 @@ class _PhoneHome extends StatelessWidget {
                     final mode = AndroidCore.mode.value;
                     final routing = AndroidCore.appRoutingMode.value;
                     final selected = mode == 'proxy' ? 'proxy' : routing;
-                    final port = portOf(proxy?.listen ?? '') ??
+                    final port =
+                        portOf(proxy?.listen ?? '') ??
                         portOf(status.state.address) ??
                         10810;
                     return Column(
@@ -1571,11 +1568,11 @@ class _PhoneHome extends StatelessWidget {
                                     const SizedBox(width: 6),
                                     Text(
                                       '${l.proxyPort}: $port',
-                                      style:
-                                          theme.textTheme.bodySmall?.copyWith(
-                                        color: p.text,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: p.text,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                     ),
                                     const SizedBox(width: 6),
                                     Icon(
@@ -1617,11 +1614,11 @@ class _PhoneHome extends StatelessWidget {
                                       l.selectedAppsCount(
                                         '${AndroidCore.selectedAppsCount.value}',
                                       ),
-                                      style:
-                                          theme.textTheme.bodySmall?.copyWith(
-                                        color: p.text,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: p.text,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                     ),
                                     const SizedBox(width: 4),
                                     Icon(
@@ -1766,6 +1763,149 @@ class _PhoneHome extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// An inline Android call preset on the existing home screen. It activates
+/// the built-in WARP engine so the core's dedicated Telegram WARP routes can
+/// carry group-call traffic. No separate WARP login is needed.
+class _TelegramCallMode extends StatefulWidget {
+  const _TelegramCallMode({required this.core, required this.palette});
+
+  final CoreController core;
+  final _HomePalette palette;
+
+  @override
+  State<_TelegramCallMode> createState() => _TelegramCallModeState();
+}
+
+class _TelegramCallModeState extends State<_TelegramCallMode> {
+  bool _saving = false;
+  bool? _enabled;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_readMode());
+  }
+
+  Future<void> _readMode() async {
+    try {
+      final config = await widget.core.settings();
+      final network = config['network'];
+      final on =
+          network is Map<String, Object?> &&
+          network['warp_enabled'] == true &&
+          network['warp_only'] != true;
+      if (mounted) setState(() => _enabled = on);
+    } catch (_) {
+      if (mounted) setState(() => _enabled = false);
+    }
+  }
+
+  Future<void> _setEnabled(bool enabled) async {
+    setState(() => _saving = true);
+    await runShowingErrors(
+      context,
+      () => widget.core.editSettings((config) {
+        final network = config['network'];
+        if (network is Map<String, Object?>) {
+          network['warp_enabled'] = enabled;
+          // Telegram's built-in WARP rules carry its traffic; keep normal
+          // Mozilla/Firefox Account routing out of the global WARP mode.
+          network['warp_always'] = false;
+          network['warp_only'] = false;
+        }
+      }),
+    );
+    await _readMode();
+    if (mounted) setState(() => _saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final isPersian = Localizations.localeOf(context).languageCode == 'fa';
+    final enabled = _enabled ?? false;
+    final title = isPersian ? 'تماس گروهی تلگرام' : 'Telegram group calls';
+    final hint = enabled
+        ? (isPersian
+              ? 'مسیر WARP برای تماس فعال است'
+              : 'WARP call route is active')
+        : (isPersian
+              ? 'برای پایداری بهتر تماس گروهی از مسیر WARP استفاده کن'
+              : 'Use WARP routing to help stabilize group calls');
+    final explanation = isPersian
+        ? 'فقط Firefox Account لازم است؛ WARP داخلی ورود جداگانه نمی‌خواهد. ویس‌چت تلگرام از WARP می‌رود؛ در قطعی WARP مسیر مستقیم ندارد.'
+        : 'Only Firefox Account sign-in is needed; built-in WARP needs no separate login. Telegram voice uses WARP, with no direct fallback if it fails.';
+    return Material(
+      color: p.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: enabled ? p.connected.withValues(alpha: 0.48) : p.cardBorder,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 10, 10),
+        child: Row(
+          children: [
+            Icon(
+              Icons.graphic_eq_rounded,
+              color: enabled ? p.connected : p.muted,
+              size: 22,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(color: p.text, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    hint,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: p.muted),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    explanation,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: p.muted.withValues(alpha: 0.82),
+                      fontSize: 10,
+                    ),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (_saving || _enabled == null)
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: p.connected,
+                ),
+              )
+            else
+              Switch.adaptive(
+                value: enabled,
+                onChanged: (value) => _setEnabled(value),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

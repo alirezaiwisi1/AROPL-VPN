@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Auto Backup (Android 6 to 11): everything, so a new phone keeps the
-     accounts and the settings, except what the core makes again: logs,
-     routing lists, caches, per-run files, and downloaded updates. -->
+<!-- Auto Backup (Android 6 to 11): settings and reusable app data, but not
+     account credentials or files the core can recreate. -->
 <full-backup-content>
+    <exclude domain="file" path="core/accounts/" />
     <exclude domain="file" path="core/logs/" />
     <exclude domain="file" path="core/routing/" />
     <exclude domain="file" path="core/servers.json" />

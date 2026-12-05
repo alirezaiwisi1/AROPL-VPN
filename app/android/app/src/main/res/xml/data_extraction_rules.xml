@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Cloud backup and device-to-device transfer (Android 12 and later), as
-     backup_rules.xml: everything but what the core makes again. -->
+<!-- Cloud backup and device-to-device transfer (Android 12 and later):
+     settings and reusable app data, but not account credentials. -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="file" path="core/accounts/" />
         <exclude domain="file" path="core/logs/" />
         <exclude domain="file" path="core/routing/" />
         <exclude domain="file" path="core/servers.json" />
@@ -12,6 +13,7 @@
         <exclude domain="file" path="core/update/" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="file" path="core/accounts/" />
         <exclude domain="file" path="core/logs/" />
         <exclude domain="file" path="core/routing/" />
         <exclude domain="file" path="core/servers.json" />

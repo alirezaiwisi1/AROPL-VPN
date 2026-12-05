@@ -157,13 +157,25 @@ void main() {
     () async {
       final assets = await fixture({
         for (final file in [
+          'Arman-VPN-Windows-Setup-x64.exe',
           'Arman-VPN-Windows-x64.zip',
           'Arman-VPN-Linux-amd64.tar.gz',
+          'Arman-VPN-Linux-arm64.tar.gz',
+          'Arman-VPN-macOS.dmg',
           'Arman-VPN-macOS.tar.gz',
           'Arman-VPN-Android-universal.apk',
+          'Arman-VPN-Android-arm64-v8a.apk',
+          'Arman-VPN-Android-armeabi-v7a.apk',
+          'Arman-VPN-Android-x86_64.apk',
         ])
           'HEAD /v1.0.15/$file': (200, ''),
-        'HEAD /v1.0.16/Arman-VPN-Android-universal.apk': (200, ''),
+        for (final file in [
+          'Arman-VPN-Android-universal.apk',
+          'Arman-VPN-Android-arm64-v8a.apk',
+          'Arman-VPN-Android-armeabi-v7a.apk',
+          'Arman-VPN-Android-x86_64.apk',
+        ])
+          'HEAD /v1.0.16/$file': (200, ''),
       });
       final manifest = compactManifest(assets);
       final requests = <String>[];

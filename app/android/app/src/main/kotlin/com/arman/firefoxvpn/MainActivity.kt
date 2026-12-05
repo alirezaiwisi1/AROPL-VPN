@@ -108,7 +108,9 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "dataDir" -> result.success(CoreService.dataDir(this).absolutePath)
-                "startCore" -> result.success(CoreService.startCore(this, on = false))
+                "startCore" -> inBackground(result) {
+                    CoreService.startCore(this, on = false)
+                }
                 "dashboardAddress" -> result.success(mobile.Mobile.dashboardAddress())
                 "setOn" -> {
                     if (call.argument<Boolean>("on") != true) {

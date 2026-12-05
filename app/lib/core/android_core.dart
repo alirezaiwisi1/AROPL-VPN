@@ -199,8 +199,14 @@ class AndroidCore {
     showSpeed.value = await _channel.invokeMethod<bool>('showSpeed') ?? false;
     isTv = await _channel.invokeMethod<bool>('isTv') ?? false;
     try {
-      final enabled = await routingEnabled();
-      final r = await appRouting();
+      // Package-manager routing suggestions can be slow on some phones.
+      // Do not keep Android's launch screen up while the app list is read.
+      final routing = await Future.wait<Object?>([
+        routingEnabled(),
+        appRouting(),
+      ]).timeout(const Duration(seconds: 3));
+      final enabled = routing[0] == true;
+      final r = routing[1] as AppRouting;
       appRoutingMode.value = enabled ? 'selected' : 'all';
       selectedAppsCount.value = r.chosenCount;
     } catch (_) {}
