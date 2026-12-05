@@ -15,7 +15,7 @@ const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '0.0.0');
 
 /// The GitHub repository, "owner/name", for the source link and the update
 /// check.
-const githubRepo = 'armanlife/arman-vpn-client';
+const githubRepo = 'alirezaiwisi1/AROPL-VPN';
 
 /// The update manifest and its mirror. A build may name others
 /// (--dart-define=UPDATE_MANIFEST_URL=..., UPDATE_MANIFEST_MIRROR=...) to
@@ -23,11 +23,11 @@ const githubRepo = 'armanlife/arman-vpn-client';
 /// the one every installed app reads.
 const updateManifestUrl = String.fromEnvironment(
   'UPDATE_MANIFEST_URL',
-  defaultValue: 'https://raw.githubusercontent.com/arman-org/update-manifests/main/arman-vpn-client/updates.json',
+  defaultValue: 'https://raw.githubusercontent.com/alirezaiwisi1/AROPL-VPN/main/.github/updates.json',
 );
 const updateManifestMirror = String.fromEnvironment(
   'UPDATE_MANIFEST_MIRROR',
-  defaultValue: 'https://cdn.jsdelivr.net/gh/arman-org/update-manifests@main/arman-vpn-client/updates.json',
+  defaultValue: 'https://cdn.jsdelivr.net/gh/alirezaiwisi1/AROPL-VPN@main/.github/updates.json',
 );
 
 /// A release server used instead of GitHub, to try updates with a local
