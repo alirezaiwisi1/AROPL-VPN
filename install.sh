@@ -349,8 +349,8 @@ install_server() {
   # The archive's new name; the folder inside keeps the old one for now.
   name="arman-vpn-core-linux-$(arch)"
   dir="$tmp/$name"
-  download "arman-vpn-core-linux-$(arch).tar.gz"
-  tar -xzf "$tmp/arman-vpn-core-linux-$(arch).tar.gz" -C "$tmp"
+  download "aropl-vpn-core-linux-$(arch).tar.gz"
+  tar -xzf "$tmp/aropl-vpn-core-linux-$(arch).tar.gz" -C "$tmp"
   [ -f "$dir/arman-vpn-core" ] && [ -f "$dir/install-systemd.sh" ] || die "not an arman-vpn-core archive"
 
   step "Installing the service"
@@ -503,7 +503,7 @@ linux_system_parts() {
 install_linux_app() {
   local file
   [ "$(arch)" != armv7 ] || die "the app has no 32-bit ARM build; install the service: curl -fsSL $RAW | bash -s -- server"
-  file="Arman-VPN-Linux-$(arch).tar.gz"
+  file="AROPL-VPN-Linux-$(arch).tar.gz"
   download "$file"
   tar -xzf "$tmp/$file" -C "$tmp"
   [ -f "$tmp/arman-vpn/arman-vpn" ] || die "not an Arman VPN archive"
@@ -555,7 +555,7 @@ EOF
 # writable). Downloaded this way it carries no quarantine flag, so macOS
 # opens it without asking.
 install_mac_app() {
-  local file="Arman-VPN-macOS.dmg" dest=/Applications
+  local file="AROPL-VPN-macOS.dmg" dest=/Applications
   [ -w "$dest" ] || dest="$HOME/Applications"
   mkdir -p "$dest"
   download "$file"
