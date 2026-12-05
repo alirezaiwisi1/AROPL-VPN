@@ -15,8 +15,8 @@
 
 <div align="center">
 
-[![Downloads](https://img.shields.io/github/downloads/alirezaiwisi1/AROPL-VPN/total?style=flat-square&logo=github&label=Downloads)](https://github.com/alirezaiwisi1/AROPL-VPN/releases)
-[![Last Version](https://img.shields.io/github/v/release/alirezaiwisi1/AROPL-VPN?style=flat-square&label=Version)](https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/alirezaiwisi1/AROPL-VPN/total?style=flat-square&logo=github&label=Downloads)](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases)
+[![Last Version](https://img.shields.io/github/v/release/alirezaiwisi1/AROPL-VPN?style=flat-square&label=Version)](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest)
 [![License](https://img.shields.io/github/license/alirezaiwisi1/AROPL-VPN?style=flat-square&label=License)](LICENSE)
 
 </div>
@@ -80,10 +80,10 @@ For **Android, Windows, macOS, and Linux**; completely free, with no ads.
 <tbody>
 <tr><td>Android</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-universal.apk"><img src="https://img.shields.io/badge/APK-Universal-1a7f37?logo=android&logoColor=white" alt="APK Universal"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/APK-ARMv8-2da44e?logo=android&logoColor=white" alt="APK ARMv8"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-armeabi-v7a.apk"><img src="https://img.shields.io/badge/APK-ARMv7-4ac26b?logo=android&logoColor=white" alt="APK ARMv7"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-x86_64.apk"><img src="https://img.shields.io/badge/APK-x64-6fdd8b?logo=android&logoColor=white" alt="APK x64"></a></td></tr>
 <tr><td>Android TV</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-universal.apk"><img src="https://img.shields.io/badge/APK-Universal-1a7f37?logo=android&logoColor=white" alt="APK Universal"></a></td></tr>
-<tr><td>Windows</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Windows-Setup-x64.exe"><img src="https://img.shields.io/badge/Setup-x64-0550ae?logo=windows&logoColor=white" alt="Setup x64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Windows-x64.zip"><img src="https://img.shields.io/badge/Portable-x64-0969da" alt="Portable x64"></a></td></tr>
-<tr><td>macOS</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-macOS.dmg"><img src="https://img.shields.io/badge/DMG-Universal-24292f?logo=apple&logoColor=white" alt="DMG Universal"></a></td></tr>
-<tr><td rowspan="2">Linux</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Linux-amd64.tar.gz"><img src="https://img.shields.io/badge/App-amd64-e36209?logo=linux&logoColor=white" alt="App amd64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Linux-arm64.tar.gz"><img src="https://img.shields.io/badge/App-ARM64-e36209?logo=linux&logoColor=white" alt="App ARM64"></a></td></tr>
-<tr><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/aropl-vpn-core-linux-amd64.tar.gz"><img src="https://img.shields.io/badge/Core-amd64-f0883e?logo=linux&logoColor=white" alt="Core amd64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/aropl-vpn-core-linux-arm64.tar.gz"><img src="https://img.shields.io/badge/Core-ARM64-f6a35e?logo=linux&logoColor=white" alt="Core ARM64"></a></td></tr>
+<tr><td>Windows</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/AROPL-VPN-Windows-Setup-x64.exe"><img src="https://img.shields.io/badge/Setup-x64-0550ae?logo=windows&logoColor=white" alt="Setup x64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/AROPL-VPN-Windows-x64.zip"><img src="https://img.shields.io/badge/Portable-x64-0969da" alt="Portable x64"></a></td></tr>
+<tr><td>macOS</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/AROPL-VPN-macOS.dmg"><img src="https://img.shields.io/badge/DMG-Universal-24292f?logo=apple&logoColor=white" alt="DMG Universal"></a></td></tr>
+<tr><td rowspan="2">Linux</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/AROPL-VPN-Linux-amd64.tar.gz"><img src="https://img.shields.io/badge/App-amd64-e36209?logo=linux&logoColor=white" alt="App amd64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/AROPL-VPN-Linux-arm64.tar.gz"><img src="https://img.shields.io/badge/App-ARM64-e36209?logo=linux&logoColor=white" alt="App ARM64"></a></td></tr>
+<tr><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/aropl-vpn-core-linux-amd64.tar.gz"><img src="https://img.shields.io/badge/Core-amd64-f0883e?logo=linux&logoColor=white" alt="Core amd64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/aropl-vpn-core-linux-arm64.tar.gz"><img src="https://img.shields.io/badge/Core-ARM64-f6a35e?logo=linux&logoColor=white" alt="Core ARM64"></a></td></tr>
 </tbody>
 </table>
 
@@ -148,7 +148,7 @@ $ sudo arman-vpn
 
 ## OpenWrt routers
 
-To install on an OpenWrt router, see the [OpenWrt guide](docs/OPENWRT.md).
+To install on an OpenWrt router, see the [OpenWrt guide](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/blob/main/docs/OPENWRT.md).
 
 ## Docker
 
@@ -161,7 +161,7 @@ docker run -d --name arman-vpn --restart unless-stopped \
   ghcr.io/alirezaiwisi1/AROPL-VPN:latest
 ```
 
-The first start prints a panel login and a proxy login. Accounts and settings stay in the `arman-vpn` volume. See the [Docker guide](docs/DOCKER.md).
+The first start prints a panel login and a proxy login. Accounts and settings stay in the `arman-vpn` volume. See the [Docker guide](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/blob/main/docs/DOCKER.md).
 
 ## Known limitations
 
