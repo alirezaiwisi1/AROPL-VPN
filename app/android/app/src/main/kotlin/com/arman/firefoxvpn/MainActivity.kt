@@ -350,8 +350,10 @@ class MainActivity : FlutterActivity() {
 
     private fun turnOn(result: Result) {
         try {
-            CoreService.turnOn(this)
-            result.success(null)
+            CoreService.turnOn(this) { error ->
+                if (error == null) result.success(null)
+                else result.error("start_failed", error, null)
+            }
         } catch (e: Exception) {
             result.error("start_failed", e.message, null)
         }
@@ -437,7 +439,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         // Off, nothing needs the core once the UI is gone.
-        if (isFinishing && !CoreService.on) CoreService.stopCore()
+        if (isFinishing && !CoreService.on && !CoreService.isStarting) CoreService.stopCore()
         super.onDestroy()
     }
 

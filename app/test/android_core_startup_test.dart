@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -90,5 +91,21 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('waits for native VPN startup completion', () async {
+    final nativeCompletion = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'setOn');
+      await nativeCompletion.future;
+      return null;
+    });
+    var completed = false;
+    final request = AndroidCore.setOn(true).then((_) => completed = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(completed, isFalse);
+    nativeCompletion.complete();
+    await request;
+    expect(completed, isTrue);
   });
 }

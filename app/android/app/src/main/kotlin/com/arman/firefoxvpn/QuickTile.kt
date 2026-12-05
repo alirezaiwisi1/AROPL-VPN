@@ -26,7 +26,13 @@ class QuickTile : TileService() {
             openApp()
         } else {
             try {
-                CoreService.turnOn(this)
+                CoreService.turnOn(this) { error ->
+                    if (error != null && error != CoreService.STARTUP_CANCELLED) {
+                        Log.w("QuickTile", "the VPN did not start: $error")
+                        openApp()
+                    }
+                    show()
+                }
             } catch (e: Exception) {
                 // Android refused to start the service from here: the app
                 // opens, and its button turns it on.

@@ -40,7 +40,13 @@ class ConnectWidget : AppWidgetProvider() {
                 openApp(context)
             } else {
                 try {
-                    CoreService.turnOn(context)
+                    CoreService.turnOn(context) { error ->
+                        if (error != null && error != CoreService.STARTUP_CANCELLED) {
+                            Log.w(TAG, "the VPN did not start: $error")
+                            openApp(context)
+                        }
+                        updateAll(context)
+                    }
                 } catch (e: Exception) {
                     // Android refused to start the service from here: the app
                     // opens, and its button turns it on.

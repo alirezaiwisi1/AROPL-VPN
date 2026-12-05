@@ -229,42 +229,78 @@ class CoreService : VpnService() {
             }
             return START_STICKY
         }
-        startInForeground()
-        // turnOn starts and checks the core before the queued service callback.
-        // Android restarts the service with a null intent after process death.
-        if (intent == null) {
-            val error = startCore(this, on = true)
-            if (error != null) {
-                Log.e(TAG, "the core did not restart: $error")
-                turnOff(this)
-                return START_NOT_STICKY
-            }
-        } else if (!mobile.Mobile.running()) {
-            Log.e(TAG, "the core is not running; stopping the VPN service")
+        try {
+            startInForeground()
+        } catch (e: Exception) {
+            val error = e.message ?: e.javaClass.simpleName
+            Log.e(TAG, "the VPN service could not enter foreground", e)
+            startupRequested = false
+            startupGeneration++
+            finishStart(error)
             turnOff(this)
             return START_NOT_STICKY
         }
-        // On already after the button (Connect, which a SetOn would cancel);
-        // this turns it on after the system restarted the service.
-        if (!mobile.Mobile.isOn()) {
-            if (intent == null) {
-                mobile.Mobile.setOn(true)
-            } else {
-                turnOff(this)
-                return START_NOT_STICKY
+        if (!startupRequested) {
+            startupRequested = true
+            startupGeneration++
+        }
+        val generation = startupGeneration
+        if (startupWorkerGeneration == generation) return START_STICKY
+        startupWorkerGeneration = generation
+        val restartedBySystem = intent == null
+        startupWorker.execute {
+            val error = try {
+                val startError = startCore(this, on = true)
+                when {
+                    startError != null -> startError
+                    !mobile.Mobile.running() -> "the core did not start"
+                    generation != startupGeneration -> {
+                        if (!startupRequested) mobile.Mobile.setOn(false)
+                        null
+                    }
+                    else -> {
+                        if (restartedBySystem) {
+                            if (!mobile.Mobile.isOn()) mobile.Mobile.setOn(true)
+                        } else {
+                            // Connect turns the proxy on before launching retries.
+                            mobile.Mobile.connect()
+                        }
+                        when {
+                            generation != startupGeneration -> null
+                            !mobile.Mobile.isOn() -> "the core did not turn on"
+                            usesVpn(this) && !startTunnel() -> "the VPN tunnel did not start"
+                            else -> null
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                e.message ?: e.javaClass.simpleName
+            }
+            main.post {
+                if (startupWorkerGeneration == generation) startupWorkerGeneration = null
+                if (generation != startupGeneration) {
+                    stopTunnel()
+                    if (!startupRequested && mobile.Mobile.running()) mobile.Mobile.setOn(false)
+                    return@post
+                }
+                startupRequested = false
+                if (error != null) {
+                    Log.e(TAG, "the VPN service did not start: $error")
+                    finishStart(error)
+                    turnOff(this)
+                    return@post
+                }
+                on = true
+                connected = false
+                offline = reportedDown
+                QuickTile.refresh(this)
+                ConnectWidget.updateAll(this)
+                main.removeCallbacks(watchCountry)
+                main.post(watchCountry)
+                watchNetwork()
+                finishStart(null)
             }
         }
-        if (usesVpn(this) && !startTunnel()) {
-            turnOff(this)
-            return START_NOT_STICKY
-        }
-        on = true
-        offline = reportedDown
-        QuickTile.refresh(this)
-        ConnectWidget.updateAll(this)
-        main.removeCallbacks(watchCountry)
-        main.post(watchCountry)
-        watchNetwork()
         return START_STICKY
     }
 
@@ -294,6 +330,7 @@ class CoreService : VpnService() {
     override fun onDestroy() {
         CrashReport.note("the VPN service ends")
         destroyed = true
+        cancelPendingStart(STARTUP_CANCELLED)
         main.removeCallbacks(watchCountry)
         // A notification posted at the last moment goes too.
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
@@ -338,7 +375,7 @@ class CoreService : VpnService() {
             true
         } catch (e: Throwable) { // An Error too: the native library may not load.
             Log.e(TAG, "the VPN did not start", e)
-            Toast.makeText(this, e.message ?: e.toString(), Toast.LENGTH_LONG).show()
+            main.post { Toast.makeText(this, e.message ?: e.toString(), Toast.LENGTH_LONG).show() }
             false
         }
     }
@@ -474,6 +511,7 @@ class CoreService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "com.arman.firefoxvpn.STOP"
+        const val STARTUP_CANCELLED = "VPN startup was cancelled"
         private const val ACTION_RECONNECT = "com.arman.firefoxvpn.RECONNECT"
         private const val PREFS = "vpn"
         private const val MODE = "app_mode"
@@ -544,6 +582,23 @@ class CoreService : VpnService() {
 
         /** Where the looks at the installed apps run. */
         private val worker = Executors.newSingleThreadExecutor()
+
+        /** Core initialization must not hold up onStartCommand's foreground promotion. */
+        private val startupWorker = Executors.newSingleThreadExecutor()
+
+        @Volatile
+        private var startupRequested = false
+
+        val isStarting: Boolean get() = startupRequested
+
+        @Volatile
+        private var startupGeneration = 0L
+
+        /** Accessed on the main thread; guards duplicate service start callbacks. */
+        private var startupWorkerGeneration: Long? = null
+
+        /** MethodChannel, tile, and widget callers waiting for this startup. */
+        private val pendingStartCallbacks = mutableListOf<(String?) -> Unit>()
 
         /** The user has a choice of bypassed apps (or the first look made one). */
         fun hasAppChoice(context: Context) = prefs(context).contains(BYPASS)
@@ -688,28 +743,31 @@ class CoreService : VpnService() {
         /**
          * Turns the proxy on, and in VPN mode the VPN. For the VPN the user
          * must have given the permission ([VpnService.prepare] returns
-         * null). It throws when Android does
-         * not let the service start now (from the background on Android 12
-         * and later).
+         * null). [onComplete] receives null on success or the startup error;
+         * the call can still throw if Android refuses to start the service.
          */
-        fun turnOn(context: Context) {
+        fun turnOn(context: Context, onComplete: ((String?) -> Unit)? = null) {
+            if (on) {
+                onComplete?.invoke(null)
+                return
+            }
+            if (onComplete != null) pendingStartCallbacks.add(onComplete)
+            if (startupRequested) return
+            startupRequested = true
+            startupGeneration++
             val intent = Intent(context, CoreService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                startupRequested = false
+                startupGeneration++
+                if (onComplete != null) pendingStartCallbacks.remove(onComplete)
+                throw e
             }
-            val error = startCore(context, on = true)
-            if (error != null || !mobile.Mobile.running()) {
-                turnOff(context)
-                throw IllegalStateException(error ?: "the core did not start")
-            }
-            // The core owns the connection and any retries.
-            mobile.Mobile.connect()
-            on = true
-            connected = false
-            QuickTile.refresh(context)
-            ConnectWidget.updateAll(context)
         }
 
         /** Ends the VPN's tunnel and its device, and the core's side of it. */
@@ -720,6 +778,7 @@ class CoreService : VpnService() {
 
         /** Turns the VPN and the proxy off; the core keeps its API. */
         fun turnOff(context: Context) {
+            cancelPendingStart(STARTUP_CANCELLED)
             stopTunnel()
             if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
             on = false
@@ -727,6 +786,25 @@ class CoreService : VpnService() {
             context.stopService(Intent(context, CoreService::class.java))
             QuickTile.refresh(context)
             ConnectWidget.updateAll(context)
+        }
+
+        private fun cancelPendingStart(reason: String) {
+            if (!startupRequested) return
+            startupRequested = false
+            startupGeneration++
+            finishStart(reason)
+        }
+
+        private fun finishStart(error: String?) {
+            val callbacks = pendingStartCallbacks.toList()
+            pendingStartCallbacks.clear()
+            for (callback in callbacks) {
+                try {
+                    callback(error)
+                } catch (e: Exception) {
+                    Log.w(TAG, "a VPN startup callback failed", e)
+                }
+            }
         }
 
         /** Starts the core, with the proxy [on] or off, if it does not run. */
