@@ -1,0 +1,28 @@
+# One-off: drop the Arman/Firefox copies from releases 1.0.25 and 1.0.26
+# and give 1.0.25's files AROPL names. Delete this file after it ran.
+name: Tidy releases
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  tidy:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+    steps:
+      - run: |
+          set -eu
+          assets() { gh api "repos/$R/releases/tags/$1" --jq '.assets[] | "\(.id) \(.name)"'; }
+          assets v1.0.26 | while read -r id name; do
+            case "$name" in Arman-VPN-*) gh api -X DELETE "repos/$R/releases/assets/$id"; echo "deleted $name";; esac
+          done
+          assets v1.0.25 | while read -r id name; do
+            case "$name" in
+              Firefox-VPN-*|arman-vpn-core-linux-*) gh api -X DELETE "repos/$R/releases/assets/$id"; echo "deleted $name";;
+              Arman-VPN-1.0.25-*) gh api -X PATCH "repos/$R/releases/assets/$id" -f name="AROPL-VPN-${name#Arman-VPN-}" >/dev/null; echo "renamed $name";;
+              arman-vpn-core-1.0.25-*) gh api -X PATCH "repos/$R/releases/assets/$id" -f name="aropl-vpn-core-${name#arman-vpn-core-}" >/dev/null; echo "renamed $name";;
+              Arman-VPN-*) gh api -X DELETE "repos/$R/releases/assets/$id"; echo "deleted $name";;
+            esac
+          done
+          for t in v1.0.26 v1.0.25; do echo "== $t"; assets $t; done

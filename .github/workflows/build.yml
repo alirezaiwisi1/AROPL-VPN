@@ -3,7 +3,7 @@
 # core, and publishes them as a GitHub release, each file twice: under a
 # fixed name, which the README's releases/latest/download links fetch, and
 # with the version in its name (AROPL-VPN-1.2.3-Android-arm64-v8a.apk),
-# which older installed apps use during the update manifest transition. "Run workflow" builds without
+# which the apps' update fetches. "Run workflow" builds without
 # publishing. The same tag publishes the container image
 # (.github/workflows/docker.yml): the Linux core, not the desktop app.
 #
@@ -533,8 +533,6 @@ jobs:
       # The release names its files AROPL-VPN-<part> (the README and
       # install.sh link these) and AROPL-VPN-<version>-<part> (the apps'
       # update looks for these), and the core aropl-vpn-core-*.
-      # shortcut: Arman-VPN-<version>-<part> copies stay because 1.0.25's
-      # update looks for them; drop them once nobody runs 1.0.25.
       - name: Versioned names
         working-directory: release
         run: |
@@ -543,7 +541,6 @@ jobs:
             case "$f" in
               Arman-VPN-*)
                 rest="${f#Arman-VPN-}"
-                cp "$f" "Arman-VPN-$v-$rest"
                 cp "$f" "AROPL-VPN-$v-$rest"
                 mv "$f" "AROPL-VPN-$rest" ;;
               arman-vpn-core-*)
