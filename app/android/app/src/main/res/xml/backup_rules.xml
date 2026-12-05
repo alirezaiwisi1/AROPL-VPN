@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Auto Backup (Android 6 to 11): settings and reusable app data, but not
-     account credentials or files the core can recreate. -->
+<!-- Auto Backup (Android 6 to 11): reusable app data, but not
+     account credentials, keys, the settings (passwords), or files the core can
+     recreate. -->
 <full-backup-content>
     <exclude domain="file" path="core/accounts/" />
+    <!-- WARP's identity and private key; two phones must not share it. -->
+    <exclude domain="file" path="core/warp/" />
+    <!-- The settings hold the proxy's and the upstream proxy's passwords. -->
+    <exclude domain="file" path="core/config.json" />
     <exclude domain="file" path="core/logs/" />
     <exclude domain="file" path="core/routing/" />
     <exclude domain="file" path="core/servers.json" />

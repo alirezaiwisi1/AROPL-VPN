@@ -252,7 +252,7 @@ func (d *Daemon) StatusView() (StatusView, error) {
 		selected, source := engine.selection()
 		view.Proxy = &proxyView{
 			SleepingSince:   engine.asleepSince(),
-			Listen:          engine.listener.Addr().String(),
+			Listen:          engine.listenAddr(),
 			Upstream:        selected.Addr,
 			CountryCode:     selected.CountryCode,
 			CountryName:     selected.CountryName,

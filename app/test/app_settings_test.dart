@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arman_vpn/app_settings.dart';
-import 'package:arman_vpn/core/core_process.dart';
 
 void main() {
   late Directory dir;
@@ -116,18 +115,5 @@ void main() {
     expect(s.themeMode, ThemeMode.system);
     expect(s.closeAction, CloseAction.ask);
     expect(s.signInMethod, SignInMethod.api);
-  });
-
-  test('takes the core executable from --core', () {
-    expect(
-      CoreProcess.executableFrom(['--core=C:/bin/core.exe']),
-      'C:/bin/core.exe',
-    );
-    expect(
-      CoreProcess.executableFrom(const []),
-      endsWith(
-        Platform.isWindows ? r'core\arman-vpn-core.exe' : 'core/arman-vpn-core',
-      ),
-    );
   });
 }

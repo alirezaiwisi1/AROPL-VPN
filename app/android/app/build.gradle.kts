@@ -79,6 +79,10 @@ android {
         }
     }
 
+    // The JVM unit tests (src/test) run on the release build CI makes anyway
+    // (AGP 9 makes them for this one build type only).
+    testBuildType = "release"
+
     buildTypes {
         release {
             // Signed with the release key; without key.properties (a fork,
@@ -116,4 +120,6 @@ dependencies {
     // ProxyController: the browser sign-in's WebView uses the core's
     // sign-in proxy. The version webview_flutter_android itself uses.
     implementation("androidx.webkit:webkit:1.15.0")
+    // JVM unit tests (src/test): ./gradlew :app:testReleaseUnitTest.
+    testImplementation("junit:junit:4.13.2")
 }

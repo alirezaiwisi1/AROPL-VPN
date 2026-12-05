@@ -1,24 +1,11 @@
 import 'dart:io';
 
 import 'core/android_core.dart';
-import 'desktop/desktop_bridge.dart';
 
 /// Opens [url] in the system's handler: the browser, or the app for a
 /// scheme such as tg://; false when nothing on Android opens it (a TV has
-/// no browser). On Windows the runner opens it through the shell and
-/// accepts only http and https links.
-Future<bool> openUrl(String url) async {
-  if (Platform.isAndroid) {
-    return AndroidCore.openUrl(url);
-  } else if (Platform.isWindows) {
-    await DesktopBridge.openUrl(url);
-  } else if (Platform.isMacOS) {
-    await Process.start('open', [url]);
-  } else {
-    await Process.start('xdg-open', [url]);
-  }
-  return true;
-}
+/// no browser).
+Future<bool> openUrl(String url) => AndroidCore.openUrl(url);
 
 /// Whether a proxy listen address accepts other devices.
 bool sharedWithLan(String listen) =>

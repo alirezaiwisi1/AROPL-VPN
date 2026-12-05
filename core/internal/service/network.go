@@ -70,7 +70,14 @@ func configureDNS(cfg config.DNS) error {
 // network.warp_always as configureAPIRelay last applied them.
 var lastWarpOnly, lastWarpAlways atomic.Bool
 
+// apiRelayMu makes each configureAPIRelay whole: the WARP timer and a saved
+// setting call it from different goroutines, and the globals it sets must
+// come from one call.
+var apiRelayMu sync.Mutex
+
 func configureAPIRelay(n config.Network) error {
+	apiRelayMu.Lock()
+	defer apiRelayMu.Unlock()
 	hellosplit.Set(n.HelloSplit)
 	if err := proxy.SetEdge(n.Edge); err != nil {
 		return fmt.Errorf("network.edge: %w", err)

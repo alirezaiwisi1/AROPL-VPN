@@ -48,17 +48,19 @@ void main() {
     );
   });
 
-  test('a computer downloads the file for its kind of copy', () {
+  test('the universal APK downloads the universal APK', () async {
     expect(
-      releaseFileUrl(page, windowsName(installed: true)),
-      'https://github.com/o/r/releases/download/v1.2.3/AROPL-VPN-1.2.3-Windows-Setup-x64.exe',
+      await downloadUrl(
+        const Release('1.2.3', page),
+        abi: 'arm64-v8a',
+        universal: true,
+      ),
+      endsWith('/AROPL-VPN-1.2.3-Android-universal.apk'),
     );
     expect(
-      releaseFileUrl(page, windowsName(installed: false)),
-      endsWith('/AROPL-VPN-1.2.3-Windows-x64.zip'),
+      await downloadUrl(const Release('1.2.3', page), abi: 'arm64-v8a'),
+      endsWith('/AROPL-VPN-1.2.3-Android-arm64-v8a.apk'),
     );
-    expect(linuxName('3.10.0 (stable) on "linux_arm64"'), 'Linux-arm64.tar.gz');
-    expect(linuxName('3.10.0 (stable) on "linux_x64"'), 'Linux-amd64.tar.gz');
   });
 
   group('the update check', () {

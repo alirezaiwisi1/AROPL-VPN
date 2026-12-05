@@ -97,6 +97,9 @@ type engineState struct {
 // stopped, waiting for an account, or restarting after a settings change.
 type Daemon struct {
 	paths DataPaths
+	// noUserProxy keeps the user's listener (proxy.listen) closed: the
+	// phone's VPN mode reaches the engine through the TUN listener alone.
+	noUserProxy atomic.Bool
 	// The last passed connection test logged (testPassRepeats), under mu.
 	testPassPlace string
 	testPassAt    time.Time
@@ -367,7 +370,8 @@ func (d *Daemon) Run() error {
 	}
 	d.applyRouting(d.config().Routing)
 	go d.runRoutingUpdates()
-	go d.watchNetwork()
+	// Read here, so a test that replaces them after Run returned races nothing.
+	go d.watchNetwork(networkNow, networkWatchInterval)
 	go d.recordUsage()
 	d.superviseEngine()
 	d.CloseTunListener()
@@ -565,6 +569,17 @@ func (d *Daemon) setOn(on bool) {
 	}
 }
 
+// SetUserProxy opens the user's SOCKS5/HTTP listener (proxy.listen) or keeps
+// it closed. The phone keeps it closed in VPN mode: every app on the phone,
+// the ones left out of the VPN too, reaches loopback, and that listener has
+// no password by default. A change restarts a running engine; one that is
+// not running reads it when it starts.
+func (d *Daemon) SetUserProxy(open bool) {
+	if d.noUserProxy.Swap(!open) != !open && d.currentEngine() != nil {
+		d.RequestRestart()
+	}
+}
+
 // RequireLocalToken makes the API answer only clients with the local token
 // (the app) or a browser signed in, also without a dashboard login: a
 // sign-in link from the app (POST /api/session/link) signs it in. The phone
@@ -597,7 +612,9 @@ func (d *Daemon) ProxyEndpoint() (addr, user, password string) {
 	if engine == nil {
 		return "", cfg.Proxy.Username, cfg.Proxy.Password
 	}
-	addr = engine.listener.Addr().String()
+	if addr = engine.listenAddr(); addr == "" {
+		return "", engine.cfg.Proxy.Username, engine.cfg.Proxy.Password
+	}
 	if host, port, err := net.SplitHostPort(addr); err == nil {
 		if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
 			addr = net.JoinHostPort("127.0.0.1", port)
@@ -694,7 +711,7 @@ var (
 // one back, so the proxy reconnects at once instead of finding out
 // connection by connection. The phone reports its own (NetworkChanged), and
 // where the networks cannot be read (macOS) nothing is watched.
-func (d *Daemon) watchNetwork() {
+func (d *Daemon) watchNetwork(networkNow func() (string, bool), interval time.Duration) {
 	if runtime.GOOS == "android" {
 		return
 	}
@@ -702,7 +719,7 @@ func (d *Daemon) watchNetwork() {
 	if !ok {
 		return
 	}
-	ticker := time.NewTicker(networkWatchInterval)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
