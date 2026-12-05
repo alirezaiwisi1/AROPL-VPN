@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arman_vpn/core/core_api.dart';
 import 'package:arman_vpn/core/core_controller.dart';
@@ -186,6 +188,24 @@ void main() {
     expect(core.unavailable?.problem, CoreProblem.notAnswering);
     await core.refresh();
     expect(core.unavailable, isNull, reason: 'it answers again');
+    core.dispose();
+  });
+
+  test('a connect that hangs times out and frees the poll', () async {
+    final hung = Completer<CoreApi>();
+    var calls = 0;
+    final core = CoreController(
+      () {
+        calls++;
+        return calls == 1 ? hung.future : Future<CoreApi>.value(_FlakyApi());
+      },
+      pollInterval: const Duration(hours: 1),
+      connectTimeout: const Duration(milliseconds: 50),
+    );
+    await core.refresh();
+    expect(core.unavailable?.problem, CoreProblem.starting);
+    await core.refresh();
+    expect(core.unavailable, isNull, reason: 'the next poll connects again');
     core.dispose();
   });
 }

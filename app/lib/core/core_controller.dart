@@ -14,6 +14,7 @@ class CoreController extends ChangeNotifier {
   CoreController(
     this._connect, {
     this.pollInterval = const Duration(seconds: 2),
+    this.connectTimeout = const Duration(seconds: 15),
     this.moveStoppedCore,
     this.retryStoppedCore,
     this.turnOn,
@@ -42,6 +43,9 @@ class CoreController extends ChangeNotifier {
 
   /// Opens a client; it throws [CoreUnavailable] while there is no core.
   final Future<CoreApi> Function() _connect;
+
+  /// How long one connect may take before the poll gives up and tries again.
+  final Duration connectTimeout;
   final Duration pollInterval;
 
   CoreApi? _api;
@@ -107,6 +111,16 @@ class CoreController extends ChangeNotifier {
   CoreApi? get api => _api;
   bool get connected => _api != null && unavailable == null;
 
+  // A connect that hangs (a platform call or the core's address) must not
+  // hold _polling forever; one that answers too late is closed.
+  Future<CoreApi> _connectOnce() {
+    final pending = _connect();
+    return pending.timeout(connectTimeout, onTimeout: () {
+      pending.then((api) => api.close(), onError: (Object _) {});
+      throw const CoreUnavailable(CoreProblem.starting, 'connect timed out');
+    });
+  }
+
   void start() {
     _timer ??= Timer.periodic(pollInterval, (_) => refresh());
     refresh();
@@ -118,7 +132,7 @@ class CoreController extends ChangeNotifier {
     if (_polling || _disposed) return;
     _polling = true;
     try {
-      final api = _api ??= await _connect();
+      final api = _api ??= await _connectOnce();
       // Flags the app does not carry come from this core.
       RemoteFlags.use(api);
       final next = await api.status();
