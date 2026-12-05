@@ -69,6 +69,15 @@ func (e *proxyEngine) selection() (proxy.Candidate, string) {
 	return e.selected, e.selectionSource
 }
 
+// listenAddr is the user's listener's address; "" when it is closed
+// (Daemon.SetUserProxy).
+func (e *proxyEngine) listenAddr() string {
+	if e.listener == nil {
+		return ""
+	}
+	return e.listener.Addr().String()
+}
+
 // startEngine opens the SOCKS5/HTTP listener and returns an engine that
 // sleeps until first used; it sends nothing to Mozilla. It fails for a
 // taken listen address, with no account, or when every account waits for
@@ -76,16 +85,24 @@ func (e *proxyEngine) selection() (proxy.Candidate, string) {
 func (d *Daemon) startEngine() (*proxyEngine, error) {
 	cfg := d.config()
 	// A taken listen address is reported first, whatever the accounts.
-	ln, err := listenTCP(ListenerProxy, cfg.Proxy.Listen)
-	if err != nil {
-		return nil, err
+	var ln net.Listener
+	if !d.noUserProxy.Load() {
+		var err error
+		if ln, err = listenTCP(ListenerProxy, cfg.Proxy.Listen); err != nil {
+			return nil, err
+		}
+	}
+	closeLn := func() {
+		if ln != nil {
+			_ = ln.Close()
+		}
 	}
 	if d.mgr.Len() == 0 {
-		_ = ln.Close()
+		closeLn()
 		return nil, errNoAccounts
 	}
 	if _, err := d.mgr.Candidate(nil); err != nil {
-		_ = ln.Close()
+		closeLn()
 		return nil, err
 	}
 
@@ -116,7 +133,9 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 	if socks.Auth == nil && !hostIsLoopbackListen(cfg.Proxy.Listen) {
 		logx.Warn("the SOCKS5 proxy is reachable from other devices without a password; set proxy.username and proxy.password listen=%s", cfg.Proxy.Listen)
 	}
-	go proxy.ServeSOCKS(ln, socks)
+	if ln != nil {
+		go proxy.ServeSOCKS(ln, socks)
+	}
 	tunUser, tunPassword := d.tunCredentials()
 	tunSOCKS := proxy.NewSOCKSServer(routed, config.HandshakeTimeout, config.IdleTimeout, tunMaxConnections)
 	tunSOCKS.Auth = proxy.SOCKSCredentials(tunUser, tunPassword)
@@ -127,7 +146,7 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 	if err := proxy.WriteIdleStatus(engine.statusFile, proxy.StatusSleeping); err != nil {
 		logx.Warn("writing status file failed path=%s err=%s", engine.statusFile, logx.Err(err))
 	}
-	logx.Info("SOCKS5 proxy started listen=%s transport=%s; it connects to Mozilla when a connection needs it", ln.Addr().String(), engine.transport)
+	logx.Info("SOCKS5 proxy started listen=%s transport=%s; it connects to Mozilla when a connection needs it", engine.listenAddr(), engine.transport)
 	return engine, nil
 }
 
@@ -453,7 +472,9 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 // stop closes the listener and the upstream sessions; open tunnels end.
 // A wake that finishes afterwards closes its controller (runController).
 func (e *proxyEngine) stop() {
-	_ = e.listener.Close()
+	if e.listener != nil {
+		_ = e.listener.Close()
+	}
 	e.idle.mu.Lock()
 	e.idle.stopped = true
 	c := e.controller

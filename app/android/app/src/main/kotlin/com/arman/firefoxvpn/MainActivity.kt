@@ -278,7 +278,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
     /** Country codes for first-run routing; no phone or location permissions. */
@@ -439,11 +438,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         // Off, nothing needs the core once the UI is gone.
-        if (isFinishing && !CoreService.on && !CoreService.isStarting) CoreService.stopCore()
+        if (isFinishing && !CoreService.on && !CoreService.isStarting) CoreService.stopCoreWhenOff()
         super.onDestroy()
     }
 
     companion object {
+        /** One for the process: an Activity opened again reuses it. */
+        private val worker = Executors.newSingleThreadExecutor()
         private const val VPN_REQUEST = 7
         private const val SAVE_REQUEST = 8
         private const val OPEN_REQUEST = 9

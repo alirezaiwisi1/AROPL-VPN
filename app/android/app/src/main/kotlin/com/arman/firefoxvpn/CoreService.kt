@@ -96,7 +96,9 @@ class CoreService : VpnService() {
             ConnectWidget.updateAll(this@CoreService)
             // Proxy mode names the address apps connect to; the VPN needs none.
             val proxy = if (usesVpn(this@CoreService) || !mobile.Mobile.running()) "" else mobile.Mobile.proxyAddress()
-            val speed = if (showSpeed(this@CoreService) && !offline && mobile.Mobile.running()) speedText(mobile.Mobile.speed()) else ""
+            // With the screen off nobody sees the speed: no update every 2s.
+            val screenOn = getSystemService(PowerManager::class.java)?.isInteractive != false
+            val speed = if (screenOn && showSpeed(this@CoreService) && !offline && mobile.Mobile.running()) speedText(mobile.Mobile.speed()) else ""
             if (code != shownCountry || proxy != shownProxy || speed != shownSpeed) {
                 shownCountry = code
                 shownProxy = proxy
@@ -107,7 +109,7 @@ class CoreService : VpnService() {
                 checkSuggested()
             }
             // The speed changes all the time: shown, it is read more often.
-            main.postDelayed(this, if (showSpeed(this@CoreService)) SPEED_POLL_MS else COUNTRY_POLL_MS)
+            main.postDelayed(this, if (screenOn && showSpeed(this@CoreService)) SPEED_POLL_MS else COUNTRY_POLL_MS)
         }
     }
 
@@ -220,6 +222,8 @@ class CoreService : VpnService() {
         }
         if (intent?.action == ACTION_RECONNECT) {
             // New settings: the apps left out of the VPN, or the mode.
+            // The local proxy for other apps is open in proxy mode only.
+            mobile.Mobile.setProxyListener(!usesVpn(this))
             if (on) {
                 if (usesVpn(this)) {
                     if (!startTunnel()) turnOff(this)
@@ -250,6 +254,8 @@ class CoreService : VpnService() {
         val restartedBySystem = intent == null
         startupWorker.execute {
             val error = try {
+                // The local proxy for other apps is open in proxy mode only.
+                mobile.Mobile.setProxyListener(!usesVpn(this))
                 val startError = startCore(this, on = true)
                 when {
                     startError != null -> startError
@@ -652,10 +658,15 @@ class CoreService : VpnService() {
 
         /** Keeps the app choice: the mode and the sets. */
         fun setAppRouting(context: Context, mode: String, sets: Map<String, Set<String>>) {
-            val edit = prefs(context).edit().putString(MODE, mode)
-            for ((key, packages) in sets) edit.putStringSet(key, packages)
-            edit.apply()
+            synchronized(appChoiceLock) {
+                val edit = prefs(context).edit().putString(MODE, mode)
+                for ((key, packages) in sets) edit.putStringSet(key, packages)
+                edit.apply()
+            }
         }
+
+        /** suggest and setAppRouting read and write the same sets. */
+        private val appChoiceLock = Any()
 
         /**
          * Keeps the routing region's suggested apps (core/routing) among the
@@ -665,6 +676,10 @@ class CoreService : VpnService() {
          * page opens). Reports whether the bypassed apps changed.
          */
         fun suggest(context: Context, force: Boolean = false): Boolean {
+            return synchronized(appChoiceLock) { suggestLocked(context, force) }
+        }
+
+        private fun suggestLocked(context: Context, force: Boolean): Boolean {
             val p = prefs(context)
             val now = System.currentTimeMillis()
             if (!force && now - p.getLong(SUGGESTED_AT, 0) < SUGGEST_EVERY_MS) return false
@@ -673,13 +688,10 @@ class CoreService : VpnService() {
             if (region.isEmpty()) return false
             val installed = installedPackages(context)
             val before = appSet(context, BYPASS)
-            var declined = appSet(context, DECLINED)
-            if (!p.contains(SUGGESTED_AT) && p.contains(BYPASS)) {
-                // From a version that suggested the whole list once: what
-                // the user unchecked then stays out.
-                declined = declined + (region intersect installed) - before
-            }
-            val after = before - (region - installed) + ((region intersect installed) - declined)
+            val (after, declined) = nextBypass(
+                before, region, installed, appSet(context, DECLINED),
+                migrating = !p.contains(SUGGESTED_AT) && p.contains(BYPASS),
+            )
             p.edit()
                 .putStringSet(BYPASS, after)
                 .putStringSet(DECLINED, declined)
@@ -873,5 +885,31 @@ class CoreService : VpnService() {
             Tun2Socks.stop()
             if (mobile.Mobile.running()) mobile.Mobile.stop()
         }
+
+        /**
+         * Stops the core off the UI thread (its shutdown can take 15s), after
+         * any startup queued before it, unless the VPN was turned on meanwhile.
+         */
+        fun stopCoreWhenOff() = startupWorker.execute {
+            if (!on && !startupRequested) stopCore()
+        }
     }
+}
+
+/**
+ * suggest's arithmetic: the bypassed apps and the declined ones after a look.
+ * The routing region's installed apps join [before] unless the user declined
+ * them; the region's apps no longer installed leave it. [migrating]: from a
+ * version that suggested the whole list once, so what the user unchecked
+ * then counts as declined.
+ */
+internal fun nextBypass(
+    before: Set<String>,
+    region: Set<String>,
+    installed: Set<String>,
+    declined: Set<String>,
+    migrating: Boolean,
+): Pair<Set<String>, Set<String>> {
+    val kept = if (migrating) declined + (region intersect installed) - before else declined
+    return Pair(before - (region - installed) + ((region intersect installed) - kept), kept)
 }

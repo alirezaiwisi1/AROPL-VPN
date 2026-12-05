@@ -200,7 +200,7 @@ void main() {
         check: UpdateCheck.manual,
       ))!;
       expect(
-        await downloadUrl(latest, os: 'android', abi: 'arm64-v8a'),
+        await downloadUrl(latest, abi: 'arm64-v8a'),
         '$assets/v1.0.16/AROPL-VPN-Android-arm64-v8a.apk',
       );
       expect(requests, List.filled(5, 'GET /updates.json'));
@@ -336,7 +336,7 @@ void main() {
         final version = check == UpdateCheck.automatic ? '1.0.15' : '1.0.16';
         expect(release.version, version);
         expect(
-          await downloadUrl(release, os: 'android', abi: 'arm64-v8a'),
+          await downloadUrl(release, abi: 'arm64-v8a'),
           '$assets/download/arm64-v8a?version=$version',
         );
         expect(received?.single.id, 'android-notice');
@@ -698,29 +698,21 @@ void main() {
   });
 
   test(
-    'manual downloads use the correct platform, ABI, and package kind',
+    'manual downloads use the correct ABI, or the universal APK',
     () async {
       final release = releaseFromJson(record('https://downloads.example'))!;
       expect(
-        await downloadUrl(release, os: 'android', abi: 'arm64-v8a'),
+        await downloadUrl(release, abi: 'arm64-v8a'),
         contains('/arm64-v8a?'),
       );
       expect(
-        await downloadUrl(release, os: 'android', abi: 'unknown'),
+        await downloadUrl(release, abi: 'unknown'),
         contains('/universal?'),
       );
+      // The universal APK's updates stay universal (versionCode 9000+).
       expect(
-        await downloadUrl(release, os: 'windows', installed: true),
-        contains('/installer-x64?'),
-      );
-      expect(
-        await downloadUrl(release, os: 'windows', installed: false),
-        contains('/archive-x64?'),
-      );
-      expect(await downloadUrl(release, os: 'macos'), contains('/installer?'));
-      expect(
-        await downloadUrl(release, os: 'linux', platformVersion: 'linux_arm64'),
-        contains('/arm64?'),
+        await downloadUrl(release, abi: 'arm64-v8a', universal: true),
+        contains('/universal?'),
       );
     },
   );

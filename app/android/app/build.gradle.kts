@@ -116,4 +116,6 @@ dependencies {
     // ProxyController: the browser sign-in's WebView uses the core's
     // sign-in proxy. The version webview_flutter_android itself uses.
     implementation("androidx.webkit:webkit:1.15.0")
+    // JVM unit tests (src/test): ./gradlew :app:testReleaseUnitTest.
+    testImplementation("junit:junit:4.13.2")
 }

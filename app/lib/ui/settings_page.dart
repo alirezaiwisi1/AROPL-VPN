@@ -9,8 +9,6 @@ import '../core/core_api.dart';
 import '../core/core_controller.dart';
 import '../core/models.dart';
 import '../core/ports.dart';
-import '../core/tun_service.dart';
-import '../desktop/desktop_bridge.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
 import 'bypass_apps_page.dart';
@@ -24,11 +22,11 @@ import 'warp_details.dart';
 import 'widgets.dart';
 
 /// The program file the user picks in the system's open dialog (title, the
-/// kind of file); tests replace it.
+/// kind of file); the phone has none (the desktop app's), tests replace it.
 Future<String?> Function(String title, String label) pickProgramFile = (
   title,
   label,
-) => DesktopBridge.pickProgram(title: title, label: label);
+) async => null;
 
 /// The DNS presets the web dashboard offers (core/internal/service/web/app.js).
 const _dnsPresets = <String, List<String>>{
@@ -201,7 +199,6 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.routing, l.bypassApps),
   (SettingsSection.routing, l.directRules),
   (SettingsSection.routing, l.region),
-  (SettingsSection.routing, l.removeTunService),
   (SettingsSection.routing, l.resolveDomains),
   (SettingsSection.routing, l.routingDirect),
   (SettingsSection.routing, l.routingLists),
@@ -219,7 +216,6 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.advanced, l.addProgram),
   (SettingsSection.advanced, l.appPort),
   (SettingsSection.advanced, l.listSource),
-  (SettingsSection.advanced, l.removeTunService),
   (SettingsSection.advanced, l.updateLists),
   (SettingsSection.advanced, l.upstreamProxy),
   (SettingsSection.advanced, l.webDashboard),
@@ -357,30 +353,6 @@ class _SettingsPageState extends State<SettingsPage> {
       duration: const Duration(seconds: 2),
     ),
   );
-
-  /// Removes the TUN service; in TUN mode the core first goes back to proxy
-  /// only, so the computer is not left without its connection mode.
-  Future<void> _removeTunService() async {
-    final l = AppLocalizations.of(context);
-    if (_core.status?.tunMode ?? false) {
-      if (!await runShowingErrors(
-        context,
-        () => _core.setSystemProxy('clear'),
-      )) {
-        return;
-      }
-    }
-    final result = await _core.removeTunService(prompt: l.tunRemovePrompt);
-    if (!mounted) return;
-    switch (result) {
-      case TunServiceDone():
-        showError(context, l.tunServiceRemoved);
-      case TunServiceCancelled():
-        break;
-      case TunServiceFailed(:final error):
-        showError(context, l.tunRemoveFailed(error));
-    }
-  }
 
   Future<void> _changePort(
     String listen,
@@ -880,9 +852,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   icon: Icons.tune_rounded,
                   title: l.connectionMode,
                   value: connectionModeShown(status),
-                  onChanged: _core.installingTun
-                      ? null
-                      : (v) => chooseConnectionMode(context, _core, v),
+                  onChanged: (v) => chooseConnectionMode(context, _core, v),
                   options: [
                     ('clear', l.modeProxy, null),
                     if (status.systemProxySupported)
@@ -1422,36 +1392,6 @@ class _SettingsPageState extends State<SettingsPage> {
     if (name != null && mounted) await _addProgramNamed(name);
   }
 
-  /// Asks first: a click by mistake would cost the administrator's prompt
-  /// to put the service back.
-  Future<void> _confirmRemoveTunService() async {
-    final l = AppLocalizations.of(context);
-    final colors = Theme.of(context).colorScheme;
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        icon: Icon(Icons.delete_outline_rounded, color: colors.error),
-        title: Text(l.removeTunService),
-        content: SizedBox(width: 380, child: Text(l.removeTunServiceHint)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(l.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.error,
-              foregroundColor: colors.onError,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(l.remove),
-          ),
-        ],
-      ),
-    );
-    if (yes == true && mounted) await _removeTunService();
-  }
-
   Widget _tun(AppLocalizations l) {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
@@ -1665,8 +1605,6 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _advanced(AppLocalizations l) {
-    final theme = Theme.of(context);
-    final error = theme.colorScheme.error;
     final appListen = _str(['dashboard', 'listen']);
     final dashboard = CoreLocator.listenUri(appListen).replace(path: '/app/');
     return Column(
@@ -1696,42 +1634,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
-        // The TUN mode's service, which no uninstaller removes from a
-        // portable copy on Windows, or on Linux and macOS: here, out of the
-        // way, red, and asked first, since it is rarely meant.
-        if (_core.status?.tun?.installed ?? false) ...[
-          const SizedBox(height: 16),
-          Panel(
-            title: l.removeTunService,
-            icon: Icons.delete_outline_rounded,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  l.removeTunServiceHint,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: error,
-                      side: BorderSide(color: error),
-                    ),
-                    onPressed: _core.removingTun || _core.installingTun
-                        ? null
-                        : _confirmRemoveTunService,
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: Text(l.remove),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
       ],
     );
   }

@@ -11,7 +11,6 @@ import '../app_settings.dart';
 import '../core/android_core.dart';
 import '../core/core_api.dart';
 import '../core/core_controller.dart';
-import '../desktop/desktop_bridge.dart';
 import '../l10n/app_localizations.dart';
 import 'signin_dialog.dart';
 import 'widgets.dart';
@@ -101,9 +100,7 @@ String get _userAgent => Platform.isAndroid
 /// connects by itself.
 Future<bool> _setViewProxy(String? address) async {
   try {
-    return Platform.isAndroid
-        ? await AndroidCore.setWebViewProxy(address)
-        : await DesktopBridge.setWebViewProxy(address);
+    return await AndroidCore.setWebViewProxy(address);
   } on PlatformException {
     return false;
   } on MissingPluginException {
@@ -385,8 +382,6 @@ class _BrowserSignInPageState extends State<BrowserSignInPage> {
             () => _error = AppLocalizations.of(context).browserSignInBroken,
           );
         }
-      } else if (Platform.isMacOS) {
-        await DesktopBridge.openUrl(uri.toString());
       }
     } on Exception catch (e) {
       if (mounted) setState(() => _error = '$e');

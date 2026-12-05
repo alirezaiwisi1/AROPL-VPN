@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/core_controller.dart';
 import '../core/models.dart';
-import '../core/tun_service.dart';
 import '../l10n/app_localizations.dart';
 import 'widgets.dart';
 
@@ -12,18 +11,12 @@ import 'widgets.dart';
 // the mode is first chosen (the system asks for administrator permission
 // once); everything else is the core's.
 
-/// Switches to [mode], installing the TUN service first when TUN is chosen
-/// and the service is not installed. A declined prompt or a failed install
-/// leaves the mode as it was, and says so.
+/// Switches to [mode]. (Installing the TUN service is the desktop app's.)
 Future<void> chooseConnectionMode(
   BuildContext context,
   CoreController core,
   String mode,
 ) async {
-  if (mode == 'tun' && !(core.status?.tun?.installed ?? false)) {
-    if (!await installTunService(context, core)) return;
-    if (!context.mounted) return;
-  }
   await runShowingErrors(context, () => core.setSystemProxy(mode));
 }
 
@@ -35,35 +28,12 @@ String connectionModeShown(CoreStatus status) => switch (status.systemProxy) {
   _ => 'clear',
 };
 
-/// Installs the TUN service, with the system's administrator prompt;
-/// false, after telling the user, when it was declined or failed.
-Future<bool> installTunService(
-  BuildContext context,
-  CoreController core,
-) async {
-  final l = AppLocalizations.of(context);
-  final result = await core.installTunService(prompt: l.tunInstallPrompt);
-  if (!context.mounted) return result is TunServiceDone;
-  switch (result) {
-    case TunServiceDone():
-      return true;
-    case TunServiceCancelled():
-      showError(context, l.tunInstallCancelled);
-    case TunServiceFailed(:final error):
-      showError(context, l.tunInstallFailed(error));
-  }
-  return false;
-}
-
-/// The hint under the mode choice: what the mode does, or that Windows'
-/// prompt is waiting.
+/// The hint under the mode choice: what the mode does.
 String connectionModeHint(
   AppLocalizations l,
   CoreStatus status, {
-  required bool installing,
   required bool windows,
 }) {
-  if (installing) return l.tunInstallWaiting;
   if (status.tunMode) {
     return l.modeTunHint(switch (defaultTargetPlatform) {
       TargetPlatform.macOS => l.osMacos,
@@ -149,22 +119,11 @@ class TunNote extends StatelessWidget {
         ),
       );
     }
-    final busy = core.installingTun || core.removingTun;
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: [
-          box(note.text, note.detail),
-          if (note.install) ...[
-            const SizedBox(height: 6),
-            TextButton.icon(
-              onPressed: busy ? null : () => installTunService(context, core),
-              icon: const Icon(Icons.download_rounded, size: 18),
-              label: Text(note.again ? l.tunInstallAgain : l.tunInstall),
-            ),
-          ],
-        ],
+        children: [box(note.text, note.detail)],
       ),
     );
   }

@@ -94,8 +94,13 @@ class _AndroidBootstrapState extends State<AndroidBootstrap> {
       )..start();
       newLifecycle = AppLifecycleListener(
         onResume: newCore.retryNow,
-        onShow: () => newCore!.onScreen = true,
-        onHide: () => newCore!.onScreen = false,
+        // Hidden, nobody sees the status: no poll every 2s for hours.
+        onShow: () => newCore!
+          ..onScreen = true
+          ..start(),
+        onHide: () => newCore!
+          ..onScreen = false
+          ..stopPolling(),
       );
       Updates.start(newCore, newSettings);
 

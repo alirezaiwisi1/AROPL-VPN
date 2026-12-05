@@ -207,9 +207,10 @@ func (d *Daemon) idleWarp() {
 	if warp.Default.Address() == "" {
 		return
 	}
+	grace, check := warpIdleGrace, warpIdleCheck // read once, by the caller
 	go func() {
-		deadline := time.Now().Add(warpIdleGrace)
-		tick := time.NewTicker(warpIdleCheck)
+		deadline := time.Now().Add(grace)
+		tick := time.NewTicker(check)
 		defer tick.Stop()
 		for {
 			select {
@@ -224,7 +225,7 @@ func (d *Daemon) idleWarp() {
 			case !warp.Default.Ready():
 				why = "its tunnel ended while the proxy is off"
 			case time.Now().After(deadline):
-				why = fmt.Sprintf("the proxy has been off for %s", warpIdleGrace)
+				why = fmt.Sprintf("the proxy has been off for %s", grace)
 			default:
 				continue
 			}

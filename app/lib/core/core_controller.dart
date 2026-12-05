@@ -6,7 +6,6 @@ import 'core_api.dart';
 import 'remote_flags.dart';
 import 'models.dart';
 import 'ports.dart';
-import 'tun_service.dart';
 
 /// Connects to the core, polls its status and accounts, and runs the
 /// user's actions. It holds no VPN logic: every decision is the core's.
@@ -18,16 +17,7 @@ class CoreController extends ChangeNotifier {
     this.moveStoppedCore,
     this.retryStoppedCore,
     this.turnOn,
-    this.tunService,
   });
-
-  /// Installs and removes the TUN mode's service (Windows); null elsewhere.
-  final TunService? tunService;
-
-  /// The TUN service is being installed or removed: Windows may be showing
-  /// its administrator prompt.
-  bool installingTun = false;
-  bool removingTun = false;
 
   /// Turns the proxy on or off where the app has a switch for the whole
   /// proxy (Android, which has no system proxy); null elsewhere.
@@ -218,42 +208,6 @@ class CoreController extends ChangeNotifier {
     }
   });
 
-  /// Installs the TUN service, with the system's administrator prompt;
-  /// [prompt] is its reason on macOS.
-  Future<TunServiceResult> installTunService({String? prompt}) =>
-      _tunService(() => tunService!.install(prompt: prompt), installing: true);
-
-  /// Removes the TUN service; [prompt] is the reason macOS' administrator
-  /// prompt shows when the service does not run.
-  Future<TunServiceResult> removeTunService({String? prompt}) => _tunService(
-    () => tunService!.uninstall(prompt: prompt),
-    installing: false,
-  );
-
-  Future<TunServiceResult> _tunService(
-    Future<TunServiceResult> Function() run, {
-    required bool installing,
-  }) async {
-    if (tunService == null) {
-      return const TunServiceFailed('the TUN mode is not available here');
-    }
-    if (installing) {
-      installingTun = true;
-    } else {
-      removingTun = true;
-    }
-    notifyListeners();
-    try {
-      return await run();
-    } finally {
-      installingTun = removingTun = false;
-      if (!_disposed) {
-        notifyListeners();
-        unawaited(refresh());
-      }
-    }
-  }
-
   /// Turns the proxy on or off ([turnOn] on the phone, the core's API on the
   /// computer) and waits, briefly, until the core reports it.
   Future<void> setOn(bool on) => _act(() async {
@@ -373,7 +327,7 @@ class CoreController extends ChangeNotifier {
   Future<void> setLocation(String country) =>
       _act(() => _require().setLocation(country));
 
-  /// Stops polling, before the app quits.
+  /// Stops polling: before the app quits, or while it is hidden.
   void stopPolling() {
     _timer?.cancel();
     _timer = null;

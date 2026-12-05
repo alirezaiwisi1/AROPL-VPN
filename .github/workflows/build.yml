@@ -60,27 +60,36 @@ jobs:
           fi
       # The apps read .github/updates.json from the default branch as soon
       # as it is pushed (app/lib/app_info.dart): the version each system's
-      # app offers.
+      # app offers, as a version alone (apps before the platforms form) and
+      # in "platforms" (with "releases" and "announcements"). The App step's
+      # test/updates_json_test.dart checks every record with the app's own
+      # parser (releaseFromJson).
       - name: Update notice
         run: |
           jq -e 'type == "object"
-            and all(keys[]; IN("android", "linux", "macos", "windows"))
-            and all(.[]; type == "string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' .github/updates.json >/dev/null || {
-            echo "::error::updates.json must be an object whose keys are android, linux, macos, or windows, each with a \"major.minor.patch\" version"
+            and all(keys[]; IN("android", "linux", "macos", "windows", "platforms", "releases", "announcements"))
+            and all(to_entries[] | select(.key | IN("android", "linux", "macos", "windows")) | .value;
+              type == "string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' .github/updates.json >/dev/null || {
+            echo "::error::updates.json: android, linux, macos and windows are \"major.minor.patch\" versions; the other keys are platforms, releases and announcements"
             exit 1
           }
+          # Every system's offer: "<system> <version>", from both forms.
+          offers="$(jq -r '(to_entries[] | select(.value | type == "string") | "\(.key) \(.value)"),
+            ((.platforms // {}) | to_entries[] | .key as $os
+              | [.value, .value.stable?, .value.latest?][] | objects | .version? | strings | "\($os) \(.)")' .github/updates.json)"
+          echo "$offers"
           # A version that is never released would stop that system's
           # updates without a word.
           v="${{ steps.version.outputs.version }}"
-          ahead="$(jq -r --arg v "$v" '($v | split(".") | map(tonumber)) as $app
-            | to_entries[] | select((.value | split(".") | map(tonumber)) > $app) | "\(.key) \(.value)"' .github/updates.json | xargs)"
+          ahead="$(printf '%s\n' "$offers" | jq -Rr --arg v "$v" '($v | split(".") | map(tonumber)) as $app
+            | split(" ") | select(length == 2 and ((.[1] | split(".") | map(tonumber)) > $app)) | join(" ")' | xargs)"
           if [ -n "$ahead" ]; then
             echo "::error::updates.json names versions newer than app/pubspec.yaml ($v): $ahead"
             exit 1
           fi
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             v="${GITHUB_REF_NAME#v}"
-            systems="$(jq -r --arg v "$v" 'to_entries[] | select(.value == $v) | .key' .github/updates.json | xargs)"
+            systems="$(printf '%s\n' "$offers" | awk -v v="$v" '$2 == v { print $1 }' | sort -u | xargs)"
             if [ -z "$systems" ]; then
               echo "::warning::updates.json gives $v to no system: the apps that read it do not offer this release"
             else
@@ -95,10 +104,9 @@ jobs:
         working-directory: core
         run: |
           go vet ./...
-          go test ./...
-          # The TUN stack's tests need sing-tun's gVisor stack.
-          go vet -tags with_gvisor ./internal/tunstack/
-          go test -tags with_gvisor ./internal/tunstack/
+          go test $(go list ./... | grep -v '/internal/service$')
+          # The service's goroutines share settings: with the race detector.
+          go test -race ./internal/service/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -222,11 +230,22 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "../out/Arman-VPN-Android-$abi.apk"
           done
-          flutter build apk --release --dart-define=APP_VERSION=$v
+          # The universal APK's versionCode is 9000 + the build number, above
+          # every split APK's (1000 x ABI + it): it installs over either kind,
+          # and its in-app update offers the universal APK again
+          # (UNIVERSAL_APK, app/lib/core/updates.dart), never a split one,
+          # which Android would refuse ("App not installed").
+          n="$(sed -n 's/^version:[[:space:]]*[0-9.]*+\([0-9]*\).*/\1/p' pubspec.yaml)"
+          flutter build apk --release --build-number=$((9000 + n)) --dart-define=APP_VERSION=$v --dart-define=UNIVERSAL_APK=true
           cp build/app/outputs/flutter-apk/app-release.apk ../out/Arman-VPN-Android-universal.apk
       - name: Remove the key
         if: always()
         run: rm -f app/android/release.jks app/android/key.properties
+      # The app's JVM unit tests (app/android/app/src/test), once the build
+      # above made the core's aar and the Gradle wrapper.
+      - name: Kotlin unit tests
+        working-directory: app/android
+        run: ./gradlew --no-daemon :app:testReleaseUnitTest
       - uses: actions/upload-artifact@v7
         with:
           name: android

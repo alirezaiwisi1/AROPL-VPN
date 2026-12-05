@@ -573,7 +573,7 @@ class _DesktopHome extends StatelessWidget {
               palette: p,
               accent: accent,
               selected: _mode,
-              onSelected: core.switchingProxy || core.installingTun
+              onSelected: core.switchingProxy
                   ? null
                   : (mode) => chooseConnectionMode(context, core, mode),
               modes: [
@@ -610,7 +610,6 @@ class _DesktopHome extends StatelessWidget {
           connectionModeHint(
             l,
             status,
-            installing: core.installingTun,
             windows: defaultTargetPlatform == TargetPlatform.windows,
           ),
           textAlign: TextAlign.center,
@@ -1662,7 +1661,7 @@ class _PhoneHome extends StatelessWidget {
                     palette: p,
                     accent: accent,
                     selected: connectionModeShown(status),
-                    onSelected: core.switchingProxy || core.installingTun
+                    onSelected: core.switchingProxy
                         ? null
                         : (mode) => chooseConnectionMode(context, core, mode),
                     modes: [
@@ -1696,7 +1695,6 @@ class _PhoneHome extends StatelessWidget {
                   connectionModeHint(
                     l,
                     status,
-                    installing: core.installingTun,
                     windows: defaultTargetPlatform == TargetPlatform.windows,
                   ),
                   textAlign: TextAlign.center,

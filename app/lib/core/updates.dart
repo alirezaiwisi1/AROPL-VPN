@@ -15,36 +15,25 @@ import 'models.dart';
 /// .github/workflows/build.yml); others get the universal one.
 const _apkAbis = {'arm64-v8a', 'armeabi-v7a', 'x86_64'};
 
-/// Where the Download button goes: the release's file for this copy of the
-/// app, which the browser downloads at once (no page to choose from): on a
-/// phone the APK for its processor; on Windows the installer for an
-/// installed copy (its uninstaller is beside it) and the zip for a portable
-/// one; on macOS the disk image; on Linux the archive for the processor.
+/// Whether this is the universal APK. Its versionCode (9000 + the build
+/// number; .github/workflows/build.yml) is above every split APK's (1000 ×
+/// ABI + the build number), so it installs over either kind, while a split
+/// APK cannot replace it ("App not installed"): its updates stay universal.
+const universalApk = bool.fromEnvironment('UNIVERSAL_APK');
+
+/// Where the Download button goes: the release's APK for this copy of the
+/// app, which the browser downloads at once (no page to choose from): the
+/// one for the phone's processor, or the universal one ([universalApk]).
 Future<String> downloadUrl(
   Release release, {
-  String? os,
   String? abi,
-  bool? installed,
-  String? platformVersion,
+  bool universal = universalApk,
 }) async {
-  final system = os ?? Platform.operatingSystem;
+  final cpu = universal
+      ? ''
+      : abi ?? await AndroidCore.abi().catchError((Object _) => '');
   if (release.downloads.isNotEmpty) {
-    final String key;
-    switch (system) {
-      case 'android':
-        final cpu = abi ?? await AndroidCore.abi().catchError((Object _) => '');
-        key = release.downloads.containsKey(cpu) ? cpu : 'universal';
-      case 'windows':
-        final dir = File(Platform.resolvedExecutable).parent.path;
-        final setup =
-            installed ??
-            File('$dir${Platform.pathSeparator}unins000.exe').existsSync();
-        key = setup ? 'installer-x64' : 'archive-x64';
-      case 'macos':
-        key = 'installer';
-      default:
-        key = archiveKey(system, platformVersion ?? Platform.version);
-    }
+    final key = release.downloads.containsKey(cpu) ? cpu : 'universal';
     final asset = release.downloads[key];
     if (asset == null) {
       throw const FormatException('No download for this system');
@@ -52,31 +41,12 @@ Future<String> downloadUrl(
     return asset.url;
   }
   if (!release.url.contains('/releases/tag/')) return release.url;
-  final String name;
-  if (Platform.isAndroid) {
-    final abi = await AndroidCore.abi().catchError((Object _) => '');
-    name = apkName(abi);
-  } else if (Platform.isWindows) {
-    final dir = File(Platform.resolvedExecutable).parent.path;
-    final installed = File('$dir${Platform.pathSeparator}unins000.exe');
-    name = windowsName(installed: installed.existsSync());
-  } else if (Platform.isMacOS) {
-    name = 'macOS.dmg';
-  } else if (Platform.isLinux) {
-    name = linuxName(Platform.version);
-  } else {
-    return release.url;
-  }
-  return releaseFileUrl(release.url, name);
+  return apkUrl(release.url, cpu);
 }
 
 /// The APK's name part for processor [abi].
 String apkName(String abi) =>
     'Android-${_apkAbis.contains(abi) ? abi : 'universal'}.apk';
-
-/// The Windows file's name part: the installer, or the portable zip.
-String windowsName({required bool installed}) =>
-    installed ? 'Windows-Setup-x64.exe' : 'Windows-x64.zip';
 
 /// The file `AROPL-VPN-<version>-[name]` in the release whose page is
 /// [releaseUrl] (".../releases/tag/v1.2.3"): its versioned name, so the
@@ -97,7 +67,8 @@ String apkUrl(String releaseUrl, String abi) =>
 String? updateProxy(CoreStatus? status) {
   final proxy = status?.proxy;
   if (status?.state.phase != Phase.running || proxy == null) return null;
-  if (proxy.loginRequired) return null;
+  // In VPN mode the core opens no proxy for other apps (empty listen).
+  if (proxy.loginRequired || proxy.listen.isEmpty) return null;
   return CoreLocator.listenUri(proxy.listen).authority;
 }
 

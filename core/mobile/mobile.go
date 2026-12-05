@@ -39,6 +39,8 @@ var (
 	// itself (Run returned without Stop).
 	stopErr   error
 	stoppedAt time.Time
+	// userProxy is whether the user's proxy listener opens (SetProxyListener).
+	userProxy = true
 )
 
 // restartPause is how soon after stopping by itself the core may start
@@ -129,6 +131,7 @@ func Start(dataDir string, on bool) error {
 	runDir = paths.Dir
 	// Each Android user gets its own listener, protected by its local token.
 	d.UsePrivateDashboard()
+	d.SetUserProxy(userProxy)
 	if !on {
 		d.Off()
 	}
@@ -167,8 +170,29 @@ func Stop() {
 		return
 	}
 	d.Shutdown()
-	<-finished
+	// Shutdown waits up to 15s itself; Run returning may hang beyond it, and
+	// the app must not wait forever for it.
+	select {
+	case <-finished:
+	case <-time.After(15 * time.Second):
+		logx.Warn("the core did not end within 15s of its shutdown")
+	}
 	stopDiagnostics(runDir)
+}
+
+// SetProxyListener opens the local proxy (127.0.0.1:10810) for other apps,
+// or keeps it closed: the app keeps it closed in VPN mode, where the VPN
+// reaches the core through its own listener with a random password, so
+// no app on the phone (one left out of the VPN either) finds an open proxy.
+// It holds for later starts too.
+func SetProxyListener(open bool) {
+	mu.Lock()
+	userProxy = open
+	d := running
+	mu.Unlock()
+	if d != nil {
+		d.SetUserProxy(open)
+	}
 }
 
 // Note writes what the app saw into the core's log ("android: ..."): the
