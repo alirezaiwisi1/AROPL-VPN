@@ -21,7 +21,8 @@
 #   VERSION=v1.1.1   a given release instead of the newest
 #   BASE_URL=url     a mirror that serves the release files (with
 #                    SHA256SUMS.txt and SHA256SUMS.txt.sig)
-#   AROPL_VPN_SKIP_SIGNATURE=1  skip the checksums' signature (no OpenSSL 3)
+#   AROPL_VPN_SKIP_SIGNATURE=1  skip the checksums' signature (no OpenSSL 3;
+#                               a Mac without it skips it with a warning)
 #   INSTALL_DIR, SERVICE_NAME, SERVICE_USER: the service's, as in
 #   core/scripts/install-systemd.sh
 set -euo pipefail
@@ -185,13 +186,25 @@ verify_sums() {
     return
   fi
   printf '%s\n' "$RELEASE_KEY_PEM" >"$dir/release-key.pem"
-  # Ed25519 needs pkeyutl -rawin (OpenSSL 3); LibreSSL and OpenSSL 1.1 lack it.
-  if ! command -v openssl >/dev/null 2>&1 || ! openssl pkeyutl -help 2>&1 | grep -q -- -rawin ||
-    ! openssl pkey -pubin -in "$dir/release-key.pem" -noout 2>/dev/null; then
-    die "OpenSSL 3 is needed to check the release's signature; install it, or rerun with AROPL_VPN_SKIP_SIGNATURE=1 to trust the download unsigned"
+  # Ed25519 needs pkeyutl -rawin (OpenSSL 3); LibreSSL (macOS's own) and
+  # OpenSSL 1.1 lack it, so Homebrew's OpenSSL 3 is tried too.
+  local ssl=""
+  for c in openssl /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+    if command -v "$c" >/dev/null 2>&1 && "$c" pkeyutl -help 2>&1 | grep -q -- -rawin &&
+      "$c" pkey -pubin -in "$dir/release-key.pem" -noout 2>/dev/null; then
+      ssl="$c"
+      break
+    fi
+  done
+  if [ -z "$ssl" ]; then
+    # A Mac has no OpenSSL 3 out of the box; failing there would stop every
+    # plain install, so it falls back to the checksums alone.
+    [ "$OS" = Darwin ] || die "OpenSSL 3 is needed to check the release's signature; install it, or rerun with AROPL_VPN_SKIP_SIGNATURE=1 to trust the download unsigned"
+    warn "no OpenSSL 3 (brew install openssl@3): the checksums' signature is not checked"
+    return
   fi
-  openssl base64 -d -A -in "$dir/SHA256SUMS.txt.sig" -out "$dir/SHA256SUMS.txt.sig.bin" 2>/dev/null &&
-    openssl pkeyutl -verify -pubin -inkey "$dir/release-key.pem" -rawin \
+  "$ssl" base64 -d -A -in "$dir/SHA256SUMS.txt.sig" -out "$dir/SHA256SUMS.txt.sig.bin" 2>/dev/null &&
+    "$ssl" pkeyutl -verify -pubin -inkey "$dir/release-key.pem" -rawin \
       -in "$dir/SHA256SUMS.txt" -sigfile "$dir/SHA256SUMS.txt.sig.bin" >/dev/null 2>&1 ||
     die "SHA256SUMS.txt is not signed by the release key"
 }
