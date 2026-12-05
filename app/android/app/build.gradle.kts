@@ -79,6 +79,10 @@ android {
         }
     }
 
+    // The JVM unit tests (src/test) run on the release build CI makes anyway
+    // (AGP 9 makes them for this one build type only).
+    testBuildType = "release"
+
     buildTypes {
         release {
             // Signed with the release key; without key.properties (a fork,
