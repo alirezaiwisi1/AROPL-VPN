@@ -341,7 +341,8 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch o.decide(host) {
+	action := o.decide(host)
+	switch action {
 	case routing.Direct:
 		o.direct.Add(1)
 		logx.Debug("route direct target=%s udp", logx.Target(authority))
@@ -370,17 +371,23 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 		return countedUDPTunnel{UDPTunnel: newDNSUDPTunnel(o.exchange), up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
 	}
 	// Through WARP while it carries the connections: what Mozilla does not
-	// carry (calls of Telegram, WhatsApp, and the like use other ports), or
+	// carry (calls of Telegram, WhatsApp, and the like use other ports),
+	// what a WARP rule names (QUIC to 443 included, as its TCP goes), or
 	// everything when WARP alone is used and there is no Mozilla.
-	if open := warpUDP.Load(); open != nil && (warpUDPAll.Load() || !UDPPortAllowed(port)) {
+	warpRule := action == routing.Warp
+	if open := warpUDP.Load(); open != nil && (warpUDPAll.Load() || warpRule || !UDPPortAllowed(port)) {
 		ctx, cancel := context.WithTimeout(context.Background(), warpTunnelTimeout)
 		defer cancel()
 		tunnel, err := (*open)(ctx, authority)
-		if err != nil {
+		if err == nil {
+			logx.Debug("route WARP target=%s udp", logx.Target(authority))
+			return countedUDPTunnel{UDPTunnel: tunnel, up: &o.meter.up, down: &o.meter.down, route: RouteWarp}, nil
+		}
+		// A WARP rule falls back to Mozilla, as its TCP does.
+		if !warpRule || warpUDPAll.Load() || !UDPPortAllowed(port) {
 			return nil, &WarpError{err}
 		}
-		logx.Debug("route WARP target=%s udp", logx.Target(authority))
-		return countedUDPTunnel{UDPTunnel: tunnel, up: &o.meter.up, down: &o.meter.down, route: RouteWarp}, nil
+		logx.Debug("route WARP failed; through Mozilla target=%s udp err=%s", logx.Target(authority), logx.Err(err))
 	}
 	if !UDPPortAllowed(port) {
 		return nil, ErrUDPPort
