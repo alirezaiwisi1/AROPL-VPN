@@ -800,10 +800,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   label: l.tunMtu,
                   hint: l.tunMtuHint,
                   // Unset, the field shows this device's own MTU: the
-                  // phone's VPN 1500, the computer's TUN 9000.
+                  // phone's VPN 1280, the computer's TUN 9000.
                   value: switch (_get(['tun', 'mtu'])) {
                     final num n when n > 0 => '${n.toInt()}',
-                    _ => Platform.isAndroid ? '1500' : '9000',
+                    _ => Platform.isAndroid ? '1280' : '9000',
                   },
                   validator: (v) {
                     final n = int.tryParse(v.trim());

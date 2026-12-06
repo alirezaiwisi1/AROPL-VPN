@@ -745,7 +745,7 @@ class CoreService : VpnService() {
                 .joinToString("")
 
         /** The VPN interface's MTU, which the tunnel gets too. */
-        private const val MTU = 1500
+        private const val MTU = 1280 // WARP carries 1280; bigger UDP is lost there
 
         /** The core was last told that no network is connected. */
         @Volatile

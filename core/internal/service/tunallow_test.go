@@ -186,6 +186,10 @@ func TestTunnelAllowsUDPThroughWarp(t *testing.T) {
 	if d.TunnelAllowsUDP("1.2.3.4", "443") {
 		t.Error("QUIC is allowed without tun.quic")
 	}
+	// QUIC to a WARP rule's site stays refused too: through WARP it slowed Facebook (#25).
+	if d.TunnelAllowsUDP("157.240.1.35", "443") {
+		t.Error("QUIC to Meta is allowed through WARP")
+	}
 	if d.TunnelAllowsUDP("192.168.1.5", "599") {
 		t.Error("the local network is allowed")
 	}
