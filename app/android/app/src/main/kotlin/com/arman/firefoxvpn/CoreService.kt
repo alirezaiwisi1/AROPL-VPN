@@ -25,6 +25,9 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun hasPublicInternet(internet: Boolean, validated: Boolean): Boolean =
+    internet && validated
+
 /**
  * The Go core (core/mobile, built into libs/core.aar by gomobile) runs in
  * this process. While the UI is open it runs with the proxy off, so the
@@ -134,21 +137,30 @@ class CoreService : VpnService() {
             private var lost = false
 
             override fun onAvailable(network: Network) {
+                // Android delivers capabilities immediately afterward; reading them here races.
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 // This VPN's own network is no underlying one.
-                val caps = getSystemService(ConnectivityManager::class.java).getNetworkCapabilities(network)
-                if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
-                // A "no network" report from an earlier run of the VPN is
-                // taken back too, or the core would wait for a network.
-                val changed = (current != null && current != network) || (current == null && lost) || reportedDown
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                val available = hasPublicInternet(
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                )
+                // Validation can disappear and return while Wi-Fi stays connected,
+                // without another onAvailable/onLost pair.
+                val changed = (current != null && current != network) ||
+                    (current == null && lost) ||
+                    (reportedDown != !available)
                 current = network
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
                 if (changed) {
-                    mobile.Mobile.networkChanged(true)
-                    reportedDown = false
+                    mobile.Mobile.networkChanged(available)
+                    reportedDown = !available
                 }
-                if (offline) {
-                    offline = false
+                if (offline != !available) {
+                    offline = !available
                     refreshNotification()
                 }
             }
@@ -194,7 +206,10 @@ class CoreService : VpnService() {
         connectivity.allNetworks.any { network ->
             val caps = connectivity.getNetworkCapabilities(network)
             caps != null &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                hasPublicInternet(
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                ) &&
                 !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         }
 
