@@ -1794,7 +1794,7 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
       final network = config['network'];
       final on =
           network is Map<String, Object?> &&
-          network['warp_enabled'] == true &&
+          network['warp_always'] == true &&
           network['warp_only'] != true;
       if (mounted) setState(() => _enabled = on);
     } catch (_) {
@@ -1809,10 +1809,11 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
       () => widget.core.editSettings((config) {
         final network = config['network'];
         if (network is Map<String, Object?>) {
-          network['warp_enabled'] = enabled;
-          // Telegram's built-in WARP rules carry its traffic; keep normal
-          // Mozilla/Firefox Account routing out of the global WARP mode.
-          network['warp_always'] = false;
+          // On: always through WARP, so Telegram's WARP rules and its call
+          // UDP apply (they only do while WARP carries the connections).
+          // Off: Automatic, WARP kept as the fallback.
+          network['warp_enabled'] = true;
+          network['warp_always'] = enabled;
           network['warp_only'] = false;
         }
       }),
