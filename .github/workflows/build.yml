@@ -311,6 +311,9 @@ jobs:
       # The notes are the README's download table only, linking to the
       # newest release's files (releases/latest/download), so an old
       # release's table also fetches the newest.
+      # The release is made a draft: the signed files are final, and it is
+      # published by hand (draft -> published) after testing them on
+      # phones; the apps see it only then, with .github/updates.json.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -318,5 +321,6 @@ jobs:
           bash scripts/release-notes.sh > notes.md
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" \
+            --draft \
             --title "AROPL VPN ${{ needs.test.outputs.version }}" \
             --notes-file notes.md
