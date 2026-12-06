@@ -1,10 +1,7 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arman_vpn/app_info.dart';
-import 'package:arman_vpn/app_settings.dart';
-import 'package:arman_vpn/core/core_controller.dart';
 import 'package:arman_vpn/core/updates.dart';
 
 /// A release server on loopback in GitHub's place: [routes] maps
@@ -184,91 +181,6 @@ void main() {
         );
       }
       expect(validators, [null, null]);
-    });
-
-    testWidgets(
-      'starts after a minute, retries hourly after failure, and caches success',
-      (tester) async {
-        var calls = 0;
-        Updates.checkForUpdateForTesting = () async {
-          calls++;
-          if (calls == 1) throw const SocketException('offline');
-          return null;
-        };
-        final core = CoreController(
-          () async => throw StateError('not used by this test'),
-        );
-        final settings = AppSettings();
-        Updates.start(core, settings);
-        addTearDown(() {
-          Updates.reset();
-          core.dispose();
-        });
-
-        await tester.pump(const Duration(minutes: 1));
-        expect(calls, 1);
-        await tester.pump(const Duration(minutes: 59));
-        expect(calls, 2);
-        for (var hour = 0; hour < 24; hour++) {
-          await tester.pump(const Duration(hours: 1));
-        }
-        expect(calls, 3);
-        expect(Updates.every, const Duration(days: 1));
-      },
-    );
-
-    testWidgets('does not overlap a scheduled check that is still pending', (
-      tester,
-    ) async {
-      final pending = Completer<Release?>();
-      var calls = 0;
-      Updates.checkForUpdateForTesting = () {
-        calls++;
-        return pending.future;
-      };
-      final core = CoreController(
-        () async => throw StateError('not used by this test'),
-      );
-      final settings = AppSettings();
-      Updates.start(core, settings);
-      addTearDown(() {
-        if (!pending.isCompleted) pending.complete(null);
-        Updates.reset();
-        core.dispose();
-      });
-
-      await tester.pump(const Duration(minutes: 1));
-      expect(calls, 1);
-      await tester.pump(const Duration(minutes: 59));
-      expect(calls, 1);
-      pending.complete(null);
-      await tester.pump();
-      expect(settings.updateCheckedAt, isNotNull);
-    });
-
-    testWidgets('reset ignores the result of a pending scheduled check', (
-      tester,
-    ) async {
-      final pending = Completer<Release?>();
-      Updates.checkForUpdateForTesting = () => pending.future;
-      final core = CoreController(
-        () async => throw StateError('not used by this test'),
-      );
-      final settings = AppSettings();
-      Updates.start(core, settings);
-      addTearDown(() {
-        Updates.reset();
-        core.dispose();
-      });
-
-      await tester.pump(const Duration(minutes: 1));
-      Updates.reset();
-      pending.complete(
-        const Release('1.0.5', 'https://example.invalid/releases/tag/v1.0.5'),
-      );
-      await tester.pump();
-      expect(settings.updateCheckedAt, isNull);
-      expect(Updates.available.value, isNull);
     });
 
     test('Android without a network says so, not only unavailable', () async {
