@@ -114,6 +114,36 @@ func TestIdleSleepOff(t *testing.T) {
 	}
 }
 
+func TestIdleSleepSettingChangeRestartsEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	cfg := d.config()
+	cfg.Proxy.IdleSleep = 0
+	change, err := d.updateSettings(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !change.restartEngine {
+		t.Fatal("changing idle_sleep must restart the engine")
+	}
+}
+
+func TestIdleSleepOffSkipsMonitor(t *testing.T) {
+	d, e, _ := sleepyEngine(t, 0)
+	stopped := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		d.sleepWhenIdle(e, stopped)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		close(stopped)
+		<-done
+		t.Fatal("monitor should exit when idle_sleep is disabled")
+	}
+}
+
 // A tunnel keeps the controller in use until it is closed.
 func TestReleasingConnKeepsHalfClose(t *testing.T) {
 	released := 0

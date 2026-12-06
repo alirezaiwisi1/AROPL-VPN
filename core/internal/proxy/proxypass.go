@@ -45,10 +45,19 @@ func fetchProxyPassCtx(ctx context.Context, endpoint, accessToken string) (*guar
 		attemptTimeout = guardian.TokenRequestTimeout
 	}
 	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		attemptCtx, cancel := context.WithTimeout(budgetCtx, attemptTimeout)
 		pass, err := guardian.FetchProxyPass(attemptCtx, endpoint, accessToken)
 		cancel()
-		if err == nil || !guardian.IsTransient(err) || ctx.Err() != nil {
+		if err == nil {
+			return pass, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !guardian.IsTransient(err) {
 			return pass, err
 		}
 		wait := delay
@@ -64,6 +73,9 @@ func fetchProxyPassCtx(ctx context.Context, endpoint, accessToken string) (*guar
 		case <-timer.C:
 		case <-budgetCtx.Done():
 			timer.Stop()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, err
 		}
 		delay *= 2

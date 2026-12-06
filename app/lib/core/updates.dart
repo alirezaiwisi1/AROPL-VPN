@@ -116,6 +116,12 @@ abstract final class Updates {
   static Timer? _timer;
   static CoreController? _core;
   static AppSettings? _settings;
+  static bool _checking = false;
+  static int _generation = 0;
+
+  /// Replaces the scheduled network request in deterministic tests.
+  @visibleForTesting
+  static Future<Release?> Function()? checkForUpdateForTesting;
 
   /// The app's arguments that its next start keeps (core/internal/update
   /// AppArgs, and a copy's own --data-dir).
@@ -165,6 +171,8 @@ abstract final class Updates {
   /// Forgets everything, for the next test.
   @visibleForTesting
   static void reset() {
+    _generation++;
+    _checking = false;
     _first?.cancel();
     _timer?.cancel();
     _core?.removeListener(_onStatus);
@@ -180,6 +188,7 @@ abstract final class Updates {
     resultSeen.value = false;
     quitApp = null;
     windowHidden = () => false;
+    checkForUpdateForTesting = null;
   }
 
   /// Follows the core's update: a version downloaded before installs at
@@ -308,17 +317,25 @@ abstract final class Updates {
   }
 
   static Future<void> _due() async {
+    if (_checking) return;
     final last = _settings?.updateCheckedAt;
     if (last != null && DateTime.now().difference(last) < every) return;
+    _checking = true;
+    final generation = _generation;
     try {
-      found(
-        await checkForUpdate(
-          proxy: updateProxy(_core?.status),
-          onAnnouncements: receiveAnnouncements,
-        ),
-      );
+      final check = checkForUpdateForTesting;
+      final request = check == null
+          ? checkForUpdate(
+              proxy: updateProxy(_core?.status),
+              onAnnouncements: receiveAnnouncements,
+            )
+          : check();
+      final release = await request;
+      if (generation == _generation) found(release);
     } on Exception {
       // No network, or GitHub not reachable: the next hour tries again.
+    } finally {
+      if (generation == _generation) _checking = false;
     }
   }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/accounts"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 )
 
@@ -207,7 +208,9 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	server, _ := e.selection()
 	var controller *proxy.Controller
 	var err error
-	if warpOnly(d.config().Network) {
+	if netstate.ReportedDown() {
+		err = proxy.ErrNoNetwork
+	} else if warpOnly(d.config().Network) {
 		controller, err = d.connectWarpOnly(ctx, e)
 	} else {
 		controller, err = d.connectWithWarp(ctx, func() (*proxy.Controller, error) {
@@ -290,6 +293,9 @@ func (d *Daemon) registerDevices() {
 // sleepWhenIdle puts the engine to sleep after proxy.idle_sleep without a
 // connection through Mozilla, until the engine stops.
 func (d *Daemon) sleepWhenIdle(e *proxyEngine, stopped <-chan struct{}) {
+	if d.config().Proxy.IdleSleep.Duration() <= 0 {
+		return
+	}
 	ticker := time.NewTicker(idleCheckInterval)
 	defer ticker.Stop()
 	for {

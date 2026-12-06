@@ -186,3 +186,35 @@ func TestWarpForgottenAfterShutdown(t *testing.T) {
 		t.Fatal("WARP is still taken for carrying the connections")
 	}
 }
+
+// A WARP prewarm still starting when the direct connection succeeds is
+// stopped once it has started: it does not outlive the direct connection.
+func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	warp.Default.Stop()
+	warpActive.Store(false)
+	d.cfg.Network.WarpEnabled = true
+	dir := t.TempDir()
+	release, finished := make(chan struct{}), make(chan struct{})
+	oldHead, oldPrewarm := warpHeadStart, prewarmWarp
+	warpHeadStart = 10 * time.Millisecond
+	prewarmWarp = func(*Daemon, context.Context) error {
+		defer close(finished)
+		<-release // the direct connection succeeds meanwhile
+		_, err := warp.Default.StartWith(dir, "")
+		return err
+	}
+	t.Cleanup(func() { warpHeadStart, prewarmWarp = oldHead, oldPrewarm })
+	_, err := d.connectWithWarp(context.Background(), func() (*proxy.Controller, error) {
+		time.Sleep(100 * time.Millisecond) // past the head start
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	<-finished
+	if !waitWarp(false, 3*time.Second) {
+		t.Fatal("the prewarmed WARP engine still runs after the direct connection succeeded")
+	}
+}

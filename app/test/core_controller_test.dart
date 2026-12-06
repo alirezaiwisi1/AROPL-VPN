@@ -208,4 +208,28 @@ void main() {
     expect(core.unavailable, isNull, reason: 'the next poll connects again');
     core.dispose();
   });
+
+  testWidgets('stopping polling cancels a pending quick retry', (tester) async {
+    var connects = 0;
+    var notifications = 0;
+    final core = CoreController(
+      () async {
+        connects++;
+        throw const CoreUnavailable(CoreProblem.starting, 'core starting');
+      },
+      pollInterval: const Duration(hours: 1),
+    );
+    core.addListener(() => notifications++);
+
+    core.start();
+    await tester.pump();
+    expect(connects, 1);
+    expect(notifications, 1);
+
+    core.stopPolling();
+    await tester.pump(const Duration(milliseconds: 251));
+    expect(connects, 1);
+    expect(notifications, 1);
+    core.dispose();
+  });
 }

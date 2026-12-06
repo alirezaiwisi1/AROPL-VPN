@@ -29,8 +29,8 @@ import (
 
 const (
 	queryTimeout = 5 * time.Second
-	minCacheTTL  = 30 * time.Second
 	maxCacheTTL  = 10 * time.Minute
+	noCacheTTL   = -1
 	// defaultTTL applies to answers whose TTL is unknown (DoT and plain DNS
 	// through Go's resolver).
 	defaultTTL = 5 * time.Minute
@@ -231,7 +231,9 @@ func (r *Resolver) Lookup(ctx context.Context, host string) (Result, error) {
 		}
 		return Result{}, err
 	}
-	r.remember(host, result, clampTTL(ttl))
+	if ttl, ok := cacheTTL(ttl); ok {
+		r.remember(host, result, ttl)
+	}
 	return result, nil
 }
 
@@ -263,23 +265,30 @@ func (r *Resolver) LookupIPv6(ctx context.Context, host string) (Result, error) 
 		return Result{Addrs: entry.addrs, Source: entry.source, Cached: true}, nil
 	}
 	r.mu.Unlock()
+	if r.fallback {
+		lookup6 := func(ctx context.Context, host string) (Result, time.Duration, error) {
+			return r.raceWith(ctx, host, func(s server, ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
+				addrs, ttl, err := s.lookup6(ctx, host)
+				return KeepFamily("ip6", addrs), ttl, err
+			})
+		}
+		keepIPv6 := func(result Result) Result {
+			result.Addrs = KeepFamily("ip6", result.Addrs)
+			return result
+		}
+		return r.lookupWithSystemKey(ctx, host, ipv6Key+host, lookup6, keepIPv6)
+	}
 	result, ttl, err := r.raceWith(ctx, host, server.lookup6)
 	if err != nil {
-		if !r.fallback {
-			if !errors.Is(ctx.Err(), context.Canceled) {
-				// A deadline that ran out is the servers not answering too.
-				err = serversOnlyError{err}
-			}
-			return Result{}, err
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			// A deadline that ran out is the servers not answering too.
+			err = serversOnlyError{err}
 		}
-		system, sysErr := r.system(ctx, host)
-		if sysErr != nil {
-			return Result{}, err
-		}
-		system.Addrs, system.Source = KeepFamily("ip6", system.Addrs), "system (fallback)"
-		return system, nil
+		return Result{}, err
 	}
-	r.remember(ipv6Key+host, result, clampTTL(ttl))
+	if ttl, ok := cacheTTL(ttl); ok {
+		r.remember(ipv6Key+host, result, ttl)
+	}
 	return result, nil
 }
 
@@ -288,6 +297,15 @@ func (r *Resolver) LookupIPv6(ctx context.Context, host string) (Result, error) 
 // from the system is used only when the servers fail: on a filtering network
 // only they can give the real address.
 func (r *Resolver) lookupWithSystem(ctx context.Context, host string) (Result, error) {
+	return r.lookupWithSystemKey(ctx, host, host, r.race, nil)
+}
+
+func (r *Resolver) lookupWithSystemKey(
+	ctx context.Context,
+	host, cacheKey string,
+	lookup func(context.Context, string) (Result, time.Duration, error),
+	filter func(Result) Result,
+) (Result, error) {
 	type answer struct {
 		result Result
 		err    error
@@ -296,13 +314,15 @@ func (r *Resolver) lookupWithSystem(ctx context.Context, host string) (Result, e
 	go func() {
 		// On its own time: though the system answers first, this still tells
 		// whether the servers work, and caches their better answer.
-		result, ttl, err := r.race(context.WithoutCancel(ctx), host)
+		result, ttl, err := lookup(context.WithoutCancel(ctx), host)
 		r.mu.Lock()
 		if err != nil {
 			r.serversFailed = time.Now()
 		} else {
 			r.serversFailed = time.Time{}
-			r.cache[host] = cacheEntry{addrs: result.Addrs, source: result.Source, expires: time.Now().Add(clampTTL(ttl))}
+			if ttl, ok := cacheTTL(ttl); ok {
+				r.cache[cacheKey] = cacheEntry{addrs: result.Addrs, source: result.Source, expires: time.Now().Add(ttl)}
+			}
 		}
 		r.mu.Unlock()
 		servers <- answer{result, err}
@@ -326,6 +346,9 @@ func (r *Resolver) lookupWithSystem(ctx context.Context, host string) (Result, e
 		asked = true
 		go func() {
 			result, err := r.system(ctx, host)
+			if filter != nil {
+				result = filter(result)
+			}
 			result.Source = "system (fallback)"
 			system <- answer{result, err}
 		}()
@@ -359,7 +382,7 @@ func (r *Resolver) lookupWithSystem(ctx context.Context, host string) (Result, e
 				continue
 			}
 			if !slices.ContainsFunc(a.result.Addrs, IsBlockPage) {
-				r.remember(host, a.result, systemTTL)
+				r.remember(cacheKey, a.result, systemTTL)
 				return a.result, nil
 			}
 			if serversErr != nil {
@@ -437,11 +460,14 @@ func (e serversOnlyError) Unwrap() error { return e.error }
 
 func (e serversOnlyError) Is(target error) bool { return target == ErrServersOnly }
 
-func clampTTL(ttl time.Duration) time.Duration {
-	if ttl <= 0 {
-		return defaultTTL
+func cacheTTL(ttl time.Duration) (time.Duration, bool) {
+	if ttl == noCacheTTL {
+		return 0, false
 	}
-	return min(maxCacheTTL, max(minCacheTTL, ttl))
+	if ttl <= 0 {
+		ttl = defaultTTL
+	}
+	return min(maxCacheTTL, ttl), true
 }
 
 func systemLookup(ctx context.Context, host string) (Result, error) {

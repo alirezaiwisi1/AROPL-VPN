@@ -114,6 +114,75 @@ void main() {
       expect(mirrorRequests, isEmpty);
     });
 
+    test(
+      'revalidates cached metadata with ETag and uses changed responses',
+      () async {
+        final validators = <String?>[];
+        var etag = '"manifest-v1"';
+        var version = '1.0.4';
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((request) {
+          if (request.method == 'HEAD') {
+            request.response.statusCode = HttpStatus.found;
+            request.response.close();
+            return;
+          }
+          final validator =
+              request.headers.value(HttpHeaders.ifNoneMatchHeader);
+          validators.add(validator);
+          if (validator == etag) {
+            request.response.statusCode = HttpStatus.notModified;
+          } else {
+            request.response.headers.set(HttpHeaders.etagHeader, etag);
+            request.response.write('{"windows":"$version"}');
+          }
+          request.response.close();
+        });
+        final url = 'http://127.0.0.1:${server.port}';
+
+        expect(
+          await checkForUpdate(server: url, os: 'windows', current: '1.0.4'),
+          isNull,
+        );
+        expect(
+          await checkForUpdate(server: url, os: 'windows', current: '1.0.4'),
+          isNull,
+        );
+        etag = '"manifest-v2"';
+        version = '1.0.5';
+        expect(
+          (await checkForUpdate(server: url, os: 'windows', current: '1.0.4'))
+              ?.version,
+          '1.0.5',
+        );
+        expect(validators, [null, '"manifest-v1"', '"manifest-v1"']);
+      },
+    );
+
+    test('does not retain metadata marked no-store', () async {
+      final validators = <String?>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        validators.add(request.headers.value(HttpHeaders.ifNoneMatchHeader));
+        request.response.headers
+          ..set(HttpHeaders.etagHeader, '"no-store"')
+          ..set(HttpHeaders.cacheControlHeader, 'no-store');
+        request.response.write('{"windows":"1.0.4"}');
+        request.response.close();
+      });
+      final url = 'http://127.0.0.1:${server.port}';
+
+      for (var i = 0; i < 2; i++) {
+        expect(
+          await checkForUpdate(server: url, os: 'windows', current: '1.0.4'),
+          isNull,
+        );
+      }
+      expect(validators, [null, null]);
+    });
+
     test('Android without a network says so, not only unavailable', () async {
       // A port nothing listens on: both addresses refuse the connection.
       final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);

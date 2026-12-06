@@ -309,6 +309,34 @@ func TestFailedWakeWaitsBeforeRetrying(t *testing.T) {
 	}
 }
 
+func TestOfflineWakeDoesNotAcquirePassAndResumesWhenNetworkReturns(t *testing.T) {
+	d, f := runLazyDaemon(t)
+	t.Cleanup(func() { d.NetworkChanged(true) })
+	d.NetworkChanged(false)
+	view, err := d.StatusView()
+	if err != nil || view.Proxy == nil {
+		t.Fatalf("proxy status: %+v, %v", view, err)
+	}
+	if err := lazyEcho(t, view.Proxy.Listen, "offline"); err == nil {
+		t.Fatal("a connection without an underlying network unexpectedly succeeded")
+	}
+	if got := f.passes.Load(); got != 0 {
+		t.Fatalf("Guardian passes acquired while offline = %d, want 0", got)
+	}
+	view, _ = d.StatusView()
+	if view.Proxy.WakeErrorCode != proxy.FailureNoNetwork {
+		t.Fatalf("wake error code = %q, want %q", view.Proxy.WakeErrorCode, proxy.FailureNoNetwork)
+	}
+
+	d.NetworkChanged(true)
+	if err := lazyEcho(t, view.Proxy.Listen, "online"); err != nil {
+		t.Fatalf("connection after network return: %v", err)
+	}
+	if got := f.passes.Load(); got == 0 {
+		t.Fatal("network recovery did not resume pass acquisition")
+	}
+}
+
 // After a failure not known to last, connections wait but a requested
 // test tries again at once.
 func TestTransientWakeFailureLetsTestsRetry(t *testing.T) {

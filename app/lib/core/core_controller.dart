@@ -331,6 +331,8 @@ class CoreController extends ChangeNotifier {
   void stopPolling() {
     _timer?.cancel();
     _timer = null;
+    _quick?.cancel();
+    _quick = null;
   }
 
   Future<void> activate(Account a) =>

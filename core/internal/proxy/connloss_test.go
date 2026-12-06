@@ -156,6 +156,24 @@ func shortKeepAlive(t *testing.T) {
 	})
 }
 
+func TestKeepAliveIntervalSelection(t *testing.T) {
+	watched := &watchedConn{}
+	since := time.Unix(1_000, 0)
+	now := since.Add(10 * time.Second)
+	if got := upstreamH2KeepAliveDelay(watched, since, now); got != 0 {
+		t.Fatalf("idle connection should PING now, delay=%s", got)
+	}
+	watched.lastRead.Store(now.Add(-2 * time.Second).UnixNano())
+	want := upstreamKeepAliveInterval - 2*time.Second
+	if got := upstreamH2KeepAliveDelay(watched, since, now); got != want {
+		t.Fatalf("recent inbound data should defer PING by the remaining quiet interval %s, got %s", want, got)
+	}
+	watched.lastRead.Store(now.Add(-upstreamKeepAliveInterval - time.Second).UnixNano())
+	if got := upstreamH2KeepAliveDelay(watched, since, now); got != 0 {
+		t.Fatalf("already-quiet connection should PING now, delay=%s", got)
+	}
+}
+
 // A connection the network stops carrying is found by the keepalive
 // within a few PINGs and closed, so the tunnels waiting on it fail at once
 // (and are retried on a new session) instead of waiting out their CONNECT

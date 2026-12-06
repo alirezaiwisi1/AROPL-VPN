@@ -44,11 +44,16 @@ var (
 	warpStarting atomic.Bool
 )
 
-const (
-	// warpHeadStart is how long a direct connection is given before the
-	// WARP engine starts beside it: on most networks it has connected by
-	// then, and the engine's first search costs a few dozen connections.
+// warpHeadStart is how long a direct connection is given before the WARP
+// engine starts beside it: on most networks it has connected by then, and
+// the engine's first search costs a few dozen connections. prewarmWarp
+// starts it. Tests change both.
+var (
 	warpHeadStart = 5 * time.Second
+	prewarmWarp   = func(d *Daemon, ctx context.Context) error { _, err := d.startWarp(ctx); return err }
+)
+
+const (
 	// warpReadyWait bounds the wait for the engine: on a network where its
 	// last gateway no longer answers it searches anew, for up to 120 s.
 	warpReadyWait = 130 * time.Second
@@ -120,17 +125,40 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func() (*proxy.Con
 	}
 	// The direct connection first; WARP starts beside it when it has not
 	// got through in warpHeadStart.
-	var prewarm atomic.Bool
+	// The start may still run when the direct connection is done (the
+	// operator lookup takes seconds): whichever finishes second stops the
+	// engine, so a prewarm never outlives a direct connection.
+	var mu sync.Mutex
+	var started, settled bool
+	unneeded := func() {
+		if !warpActive.Load() {
+			warp.Default.Stop() // not needed after all
+		}
+	}
 	timer := time.AfterFunc(warpHeadStart, func() {
-		if _, err := d.startWarp(ctx); err == nil {
-			prewarm.Store(true)
+		mu.Lock()
+		skip := settled
+		mu.Unlock()
+		if skip || prewarmWarp(d, ctx) != nil {
+			return
+		}
+		mu.Lock()
+		started = true
+		stop := settled
+		mu.Unlock()
+		if stop {
+			unneeded()
 		}
 	})
 	controller, err := connect()
 	timer.Stop()
 	if err == nil || ctx.Err() != nil {
-		if prewarm.Load() && !warpActive.Load() {
-			warp.Default.Stop() // not needed after all
+		mu.Lock()
+		settled = true
+		stop := started
+		mu.Unlock()
+		if stop {
+			unneeded()
 		}
 		return controller, err
 	}

@@ -73,14 +73,15 @@ hev_socks5_tunnel_main_inner (int tun_fd)
 
     res = hev_socks5_tunnel_init (tun_fd);
     if (res < 0)
-        goto free_task_sys;
+        goto free_lwip;
 
     hev_socks5_tunnel_run ();
 
     hev_socks5_tunnel_fini ();
+free_lwip:
+    /* A failed init too: the next start in this process calls lwip_init. */
     lwip_fini ();
 
-free_task_sys:
     hev_task_system_fini ();
 free_socks5_logger:
     hev_socks5_logger_fini ();

@@ -19,13 +19,10 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 )
 
-// The keepalive PINGs the connection this often and waits this long for
-// the answer: a connection the network stopped carrying (some cut the
-// connection to a server every minute or so) is found quickly, while the
-// tunnels on it wait. After a PING goes unanswered the next one is sent
-// after upstreamKeepAliveRetry, not a full interval later, so a dead
-// connection on a flaky link is found in about eight seconds rather than
-// twenty. Tests shorten them.
+// The keepalive checks this often, PINGing only when no data has arrived since
+// its last check, and waits this long for an answer. After a PING goes
+// unanswered the next one is sent after upstreamKeepAliveRetry, not a full
+// interval later. Tests shorten these values.
 var (
 	upstreamKeepAliveInterval    = 5 * time.Second
 	upstreamKeepAlivePingTimeout = 4 * time.Second
@@ -88,6 +85,10 @@ func newH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (
 // dialH2ProxySession establishes an HTTP/2 session without logging it; the
 // latency measurement opens one per location.
 func dialH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (*h2ProxySession, error) {
+	return dialH2ProxySessionContext(context.Background(), proxyURL, token, timeout)
+}
+
+func dialH2ProxySessionContext(ctx context.Context, proxyURL *url.URL, token string, timeout time.Duration) (*h2ProxySession, error) {
 	proxyHost := proxyURL.Host
 	if proxyURL.Port() == "" {
 		proxyHost = proxyURL.Hostname() + ":443"
@@ -95,13 +96,17 @@ func dialH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) 
 
 	// The timeout covers resolving, connecting, and the TLS handshake, as
 	// tls.DialWithDialer did.
-	dialCtx, cancelDial := context.Background(), context.CancelFunc(func() {})
+	dialCtx, cancelDial := ctx, context.CancelFunc(func() {})
 	if timeout > 0 {
-		dialCtx, cancelDial = context.WithTimeout(context.Background(), timeout)
+		dialCtx, cancelDial = context.WithTimeout(ctx, timeout)
 	}
 	defer cancelDial()
 	proxyTLS, raw, err := dialUpstreamTLS(dialCtx, proxyURL, proxyHost)
 	if err != nil {
+		return nil, err
+	}
+	if err := dialCtx.Err(); err != nil {
+		_ = proxyTLS.Close()
 		return nil, err
 	}
 
@@ -151,14 +156,26 @@ func newUpstreamH2Transport() (*http2.Transport, error) {
 	return transport, nil
 }
 
-// runKeepAlive pings the upstream connection periodically so a silently
-// dropped session is noticed while idle, rather than when a client next tries
-// to open a tunnel through it.
+// upstreamH2KeepAliveDelay returns the remaining quiet time before a PING.
+func upstreamH2KeepAliveDelay(watched *watchedConn, since, now time.Time) time.Duration {
+	lastRead := watched.lastRead.Load()
+	if lastRead >= since.UnixNano() {
+		if delay := time.Unix(0, lastRead).Add(upstreamKeepAliveInterval).Sub(now); delay > 0 {
+			return delay
+		}
+	}
+	return 0
+}
+
+// runKeepAlive pings the upstream connection when no recent inbound data
+// already shows it is alive, so a silently dropped idle session is noticed
+// before a client next tries to open a tunnel through it.
 func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
 	// A timer, not a ticker: after an unanswered PING it is reset to the
 	// short retry so the next PING comes at once, and back to the full
 	// interval once one is answered. This finds a dead connection faster
 	// without PINGing a healthy one any more often.
+	lastCheck := time.Now()
 	timer := time.NewTimer(upstreamKeepAliveInterval)
 	defer timer.Stop()
 
@@ -168,10 +185,17 @@ func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+			now := time.Now()
+			if delay := upstreamH2KeepAliveDelay(s.watched, lastCheck, now); delay > 0 {
+				lastCheck = now
+				timer.Reset(delay)
+				continue
+			}
 			sent := time.Now()
 			pingCtx, cancel := context.WithTimeout(ctx, upstreamKeepAlivePingTimeout)
 			err := s.cc.Ping(pingCtx)
 			cancel()
+			lastCheck = time.Now()
 			if err == nil {
 				misses = 0
 				timer.Reset(upstreamKeepAliveInterval)
