@@ -193,14 +193,7 @@ func TestTunnelAllowsUDPThroughWarp(t *testing.T) {
 	if got, want := d.TunUDPPorts(), []proxy.PortRange{{From: 1, To: 442}, {From: 444, To: 65535}}; !slices.Equal(got, want) {
 		t.Errorf("TUN ports through WARP %v, want %v", got, want)
 	}
-	d.applyRouting(config.Routing{Enabled: true, Warp: []string{"domain:facebook.test"}})
-	if !d.TunnelAllowsUDP("edge.facebook.test", "443") {
-		t.Error("QUIC to a WARP rule's site is refused through WARP")
-	}
 	proxy.SetWarpUDP(nil, false)
-	if d.TunnelAllowsUDP("edge.facebook.test", "443") {
-		t.Error("QUIC to a WARP rule's site is allowed without WARP")
-	}
 	if got, want := d.TunUDPPorts(), d.VPNUDPPorts(); !slices.Equal(got, want) {
 		t.Errorf("TUN ports without WARP %v, want Mozilla's %v", got, want)
 	}

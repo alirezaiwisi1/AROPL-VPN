@@ -189,18 +189,7 @@ func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 		}
 	}
 	r := d.currentRouter()
-	if r == nil {
-		return false
-	}
-	switch r.Decide(context.Background(), host, nil) {
-	case routing.Direct:
-		return true
-	case routing.Warp:
-		// QUIC to what a WARP rule names goes through WARP, as its TCP does:
-		// Meta's apps wait long on dropped QUIC.
-		return proxy.WarpCarriesUDP()
-	}
-	return false
+	return r != nil && r.Decide(context.Background(), host, nil) == routing.Direct
 }
 
 // VPNUDPPorts are the UDP ports the VPN (the phone's, or the computer's TUN
