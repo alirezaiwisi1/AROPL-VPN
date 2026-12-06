@@ -665,6 +665,7 @@ func (d *Daemon) networkChange(up bool) {
 	// Another network: Mozilla's server's own address and the user's
 	// transport may work again.
 	proxy.ForgetEdgeFailures()
+	clearWarpFallback(d.config().Network)
 	// Another network may let Mozilla through directly again; one that
 	// needed WARP before goes through it at the next connection. Through
 	// WARP alone, WARP starts again on the new network, with the gateways

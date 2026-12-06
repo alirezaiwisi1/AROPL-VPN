@@ -80,7 +80,35 @@ func warpAlways(n config.Network) bool { return n.WarpAlways && warpWanted(n) }
 // warpOnly reports whether everything goes through WARP alone, never
 // Mozilla (network.warp_only).
 func warpOnly(n config.Network) bool {
-	return n.WarpOnly && warp.Available()
+	return (n.WarpOnly || (n.WarpAlways && warpOnlyFallback.Load())) && warp.Available()
+}
+
+// warpOnlyFallback: on "always through WARP", WARP came up but Mozilla did
+// not answer through it, so WARP alone is used until the next connect or
+// network change (clearWarpFallback).
+var warpOnlyFallback atomic.Bool
+
+// clearWarpFallback lets "always through WARP" try Mozilla again.
+func clearWarpFallback(n config.Network) {
+	if warpOnlyFallback.Swap(false) {
+		if err := configureAPIRelay(n); err != nil {
+			logx.Warn("WARP: leaving WARP alone failed err=%s", logx.Err(err))
+		}
+	}
+}
+
+// fallBackToWarpOnly switches "always through WARP" to WARP alone; false
+// when it does not apply (another mode, or WARP itself is not up).
+func fallBackToWarpOnly(n config.Network) bool {
+	if !warpAlways(n) || !warpActive.Load() || warpOnlyFallback.Swap(true) {
+		return false
+	}
+	// In WARP alone now: done before connectWarpOnly, whose own call would
+	// otherwise see the switch and drop the WARP it has just brought up.
+	if err := configureAPIRelay(n); err != nil {
+		logx.Warn("WARP: going to WARP alone failed err=%s", logx.Err(err))
+	}
+	return true
 }
 
 // warpRoute is the upstream proxy the resolver should use: the WARP engine

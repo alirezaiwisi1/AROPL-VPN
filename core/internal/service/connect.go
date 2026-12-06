@@ -39,6 +39,7 @@ type connectAttempt struct {
 // up after connectWindow (connectWindowWarp with WARP allowed) unless it
 // reaches Mozilla.
 func (d *Daemon) Connect() {
+	clearWarpFallback(d.config().Network)
 	window := connectWindow
 	switch n := d.config().Network; {
 	case warpOnly(n), warpAlways(n):

@@ -218,3 +218,33 @@ func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 		t.Fatal("the prewarmed WARP engine still runs after the direct connection succeeded")
 	}
 }
+
+// "Always through WARP" with WARP up but Mozilla not answering falls back
+// to WARP alone, keeps WARP carrying it, and a new connect tries Mozilla
+// again.
+func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
+	startFakeWarp(t, "ready", time.Minute)
+	t.Cleanup(func() { warpOnlyFallback.Store(false) })
+	n := config.Network{WarpEnabled: true, WarpAlways: true}
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if fallBackToWarpOnly(n) {
+		t.Fatal("fell back while WARP did not carry the connections")
+	}
+	warpActive.Store(true) // the "always" connection went through WARP
+	if !fallBackToWarpOnly(n) || !warpOnly(n) {
+		t.Fatal("did not fall back to WARP alone")
+	}
+	warpActive.Store(true) // as connectWarpOnly does
+	if err := configureAPIRelay(n); err != nil || !warpActive.Load() {
+		t.Fatalf("WARP alone dropped WARP: err=%v", err)
+	}
+	if warpOnly(config.Network{WarpEnabled: true}) {
+		t.Fatal("the fallback applied on Automatic")
+	}
+	clearWarpFallback(n)
+	if warpOnly(n) || warpActive.Load() {
+		t.Fatal("still on WARP alone after a new connect")
+	}
+}
