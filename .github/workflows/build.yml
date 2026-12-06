@@ -150,7 +150,10 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
           go install "golang.org/x/mobile/cmd/gomobile@$GOMOBILE_VERSION" "golang.org/x/mobile/cmd/gobind@$GOMOBILE_VERSION"
+      # Not on pull requests: their APKs are debug-signed and not uploaded,
+      # so no release-signed build of unreviewed code is public.
       - name: Release key
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -247,6 +250,7 @@ jobs:
         working-directory: app/android
         run: ./gradlew --no-daemon :app:testReleaseUnitTest
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
         with:
           name: android
           path: out/*

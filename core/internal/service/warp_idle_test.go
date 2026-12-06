@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -216,5 +217,54 @@ func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 	<-finished
 	if !waitWarp(false, 3*time.Second) {
 		t.Fatal("the prewarmed WARP engine still runs after the direct connection succeeded")
+	}
+}
+
+// "Always through WARP" with WARP up but Mozilla not answering falls back
+// to WARP alone, keeps WARP carrying it, and a new connect tries Mozilla
+// again.
+func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
+	startFakeWarp(t, "ready", time.Minute)
+	t.Cleanup(func() { warpOnlyFallback.Store(false) })
+	n := config.Network{WarpEnabled: true, WarpAlways: true}
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if fallBackToWarpOnly(n) {
+		t.Fatal("fell back while WARP did not carry the connections")
+	}
+	warpActive.Store(true) // the "always" connection went through WARP
+	if !fallBackToWarpOnly(n) || !warpOnly(n) {
+		t.Fatal("did not fall back to WARP alone")
+	}
+	warpActive.Store(true) // as connectWarpOnly does
+	if err := configureAPIRelay(n); err != nil || !warpActive.Load() {
+		t.Fatalf("WARP alone dropped WARP: err=%v", err)
+	}
+	if warpOnly(config.Network{WarpEnabled: true}) {
+		t.Fatal("the fallback applied on Automatic")
+	}
+	clearWarpFallback(n)
+	if warpOnly(n) || warpActive.Load() {
+		t.Fatal("still on WARP alone after a new connect")
+	}
+}
+
+// "Always through WARP" never connects directly: when WARP does not come
+// up, the connection fails with a WarpError.
+func TestWarpAlwaysNeverDirect(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	warp.Default.Stop()
+	warpActive.Store(false)
+	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // WARP cannot get a tunnel
+	_, err := d.connectWithWarp(ctx, func() (*proxy.Controller, error) {
+		t.Fatal("connected directly")
+		return nil, nil
+	})
+	var warpErr *proxy.WarpError
+	if !errors.As(err, &warpErr) {
+		t.Fatalf("err=%v, want a WarpError", err)
 	}
 }

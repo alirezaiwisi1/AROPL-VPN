@@ -1765,9 +1765,9 @@ class _PhoneHome extends StatelessWidget {
   }
 }
 
-/// An inline Android call preset on the existing home screen. It activates
-/// the built-in WARP engine so the core's dedicated Telegram WARP routes can
-/// carry group-call traffic. No separate WARP login is needed.
+/// The home screen's Telegram call switch: on is "always through WARP"
+/// (WARP alone when Mozilla does not answer through it), off is Automatic.
+/// Telegram's WARP rules and its call UDP apply only while WARP carries.
 class _TelegramCallMode extends StatefulWidget {
   const _TelegramCallMode({required this.core, required this.palette});
 
@@ -1781,6 +1781,8 @@ class _TelegramCallMode extends StatefulWidget {
 class _TelegramCallModeState extends State<_TelegramCallMode> {
   bool _saving = false;
   bool? _enabled;
+  // The user's upstream proxy takes WARP's place in the core: no WARP.
+  bool _blocked = false;
 
   @override
   void initState() {
@@ -1792,11 +1794,19 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
     try {
       final config = await widget.core.settings();
       final network = config['network'];
+      final net = network is Map<String, Object?> ? network : const <String, Object?>{};
+      final blocked = net['upstream_proxy_enabled'] == true;
       final on =
-          network is Map<String, Object?> &&
-          network['warp_always'] == true &&
-          network['warp_only'] != true;
-      if (mounted) setState(() => _enabled = on);
+          !blocked &&
+          net['warp_enabled'] == true &&
+          net['warp_always'] == true &&
+          net['warp_only'] != true;
+      if (mounted) {
+        setState(() {
+          _enabled = on;
+          _blocked = blocked;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _enabled = false);
     }
@@ -1828,16 +1838,18 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
     final isPersian = Localizations.localeOf(context).languageCode == 'fa';
     final enabled = _enabled ?? false;
     final title = isPersian ? 'تماس گروهی تلگرام' : 'Telegram group calls';
-    final hint = enabled
+    final hint = _blocked
         ? (isPersian
-              ? 'مسیر WARP برای تماس فعال است'
-              : 'WARP call route is active')
-        : (isPersian
-              ? 'برای پایداری بهتر تماس گروهی از مسیر WARP استفاده کن'
-              : 'Use WARP routing to help stabilize group calls');
+              ? 'با پروکسی بالادستی کار نمی‌کند'
+              : 'Not with an upstream proxy')
+        : enabled
+        ? (isPersian
+              ? 'همه از WARP؛ اگر Mozilla جواب ندهد، فقط WARP'
+              : 'All through WARP; WARP alone if Mozilla fails')
+        : (isPersian ? 'خودکار' : 'Automatic');
     final explanation = isPersian
-        ? 'فقط Firefox Account لازم است؛ WARP داخلی ورود جداگانه نمی‌خواهد. ویس‌چت تلگرام از WARP می‌رود؛ در قطعی WARP مسیر مستقیم ندارد.'
-        : 'Only Firefox Account sign-in is needed; built-in WARP needs no separate login. Telegram voice uses WARP, with no direct fallback if it fails.';
+        ? 'اگر WARP وصل نشود VPN وصل نمی‌شود؛ بعد از تماس خاموشش کن.'
+        : 'If WARP does not connect, neither does the VPN; turn it off after the call.';
     return Material(
       color: p.card,
       shape: RoundedRectangleBorder(
@@ -1900,7 +1912,7 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
             else
               Switch.adaptive(
                 value: enabled,
-                onChanged: (value) => _setEnabled(value),
+                onChanged: _blocked ? null : (value) => _setEnabled(value),
               ),
           ],
         ),

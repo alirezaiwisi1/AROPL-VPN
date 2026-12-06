@@ -80,7 +80,39 @@ func warpAlways(n config.Network) bool { return n.WarpAlways && warpWanted(n) }
 // warpOnly reports whether everything goes through WARP alone, never
 // Mozilla (network.warp_only).
 func warpOnly(n config.Network) bool {
-	return n.WarpOnly && warp.Available()
+	return (n.WarpOnly || (n.WarpAlways && warpOnlyFallback.Load())) && warp.Available()
+}
+
+// warpOnlyFallback: on "always through WARP", WARP came up but Mozilla did
+// not answer through it, so WARP alone is used until the next connect or
+// network change (clearWarpFallback).
+var warpOnlyFallback atomic.Bool
+
+// operatorLookAt is when the WARP page last started an operator lookup
+// (Unix seconds).
+var operatorLookAt atomic.Int64
+
+// clearWarpFallback lets "always through WARP" try Mozilla again.
+func clearWarpFallback(n config.Network) {
+	if warpOnlyFallback.Swap(false) {
+		if err := configureAPIRelay(n); err != nil {
+			logx.Warn("WARP: leaving WARP alone failed err=%s", logx.Err(err))
+		}
+	}
+}
+
+// fallBackToWarpOnly switches "always through WARP" to WARP alone; false
+// when it does not apply (another mode, or WARP itself is not up).
+func fallBackToWarpOnly(n config.Network) bool {
+	if !warpAlways(n) || !warpActive.Load() || warpOnlyFallback.Swap(true) {
+		return false
+	}
+	// In WARP alone now: done before connectWarpOnly, whose own call would
+	// otherwise see the switch and drop the WARP it has just brought up.
+	if err := configureAPIRelay(n); err != nil {
+		logx.Warn("WARP: going to WARP alone failed err=%s", logx.Err(err))
+	}
+	return true
 }
 
 // warpRoute is the upstream proxy the resolver should use: the WARP engine
@@ -188,7 +220,8 @@ func (d *Daemon) useWarp(ctx context.Context, n config.Network) bool {
 		return false
 	}
 	warpActive.Store(true)
-	if err := configureAPIRelay(n); err != nil {
+	// The settings now: they may have changed during the wait.
+	if err := configureAPIRelay(d.config().Network); err != nil {
 		logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
 		warpActive.Store(false)
 		return false
@@ -367,7 +400,12 @@ func (s *dashboardServer) handleWarp(w http.ResponseWriter, r *http.Request) {
 	n := s.d.config().Network
 	info := warp.Default.Info()
 	if s.d.currentOperator().key == "" && warpWanted(n) {
-		go s.d.operator(context.Background()) // for the next look
+		// For the next look; at most once a minute, as the page asks every
+		// few seconds and a failed lookup leaves nothing cached.
+		now := time.Now().Unix()
+		if last := operatorLookAt.Load(); now-last >= 60 && operatorLookAt.CompareAndSwap(last, now) {
+			go s.d.operator(context.Background())
+		}
 	}
 	op := s.d.currentOperator()
 	writeJSON(w, http.StatusOK, struct {
@@ -686,7 +724,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 		return nil, fmt.Errorf("WARP did not connect: %w", err)
 	}
 	warpActive.Store(true)
-	if err := configureAPIRelay(n); err != nil {
+	if err := configureAPIRelay(d.config().Network); err != nil {
 		return nil, err
 	}
 	server := proxy.Candidate{Addr: "warp", CountryName: "WARP"}

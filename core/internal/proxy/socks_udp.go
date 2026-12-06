@@ -33,6 +33,11 @@ const (
 	udpPending = 16
 	// udpMaxPacket is the largest UDP packet.
 	udpMaxPacket = 65535
+	// tunUDPMaxPacket is the largest UDP packet from or to the TUN (the
+	// largest tun.mtu, config.MaxTunMTU): a buffer per socket and per
+	// destination, and the TUN opens thousands.
+	// shortcut: a larger reply to the TUN is cut, upgrade if a real app needs it.
+	tunUDPMaxPacket = 9000
 	// udpRetryWait is how long a destination's packets are dropped after its
 	// tunnel failed, and udpRefusedWait after it was refused, before the next
 	// packet tries again.
@@ -113,9 +118,17 @@ func addrOf(addr net.Addr) (netip.Addr, bool) {
 	return ip.Unmap(), ok
 }
 
+// maxPacket is the largest packet this association's buffers hold.
+func (a *udpAssociation) maxPacket() int {
+	if a.s.Inbound == "tun" {
+		return tunUDPMaxPacket
+	}
+	return udpMaxPacket
+}
+
 // readClient takes the client's packets until the socket closes.
 func (a *udpAssociation) readClient() {
-	buf := make([]byte, udpMaxPacket+1)
+	buf := make([]byte, a.maxPacket()+1)
 	for {
 		n, from, err := a.sock.ReadFromUDPAddrPort(buf)
 		if err != nil {
@@ -327,7 +340,7 @@ func (f *udpFlow) open() {
 // readTunnel passes the replies to the client until the tunnel ends.
 func (f *udpFlow) readTunnel(tunnel UDPTunnel, tracked *trackedConn) {
 	a := f.a
-	buf := make([]byte, len(f.header)+udpMaxPacket+1)
+	buf := make([]byte, len(f.header)+a.maxPacket()+1)
 	copy(buf, f.header)
 	for {
 		n, err := tunnel.ReadPacket(buf[len(f.header):])

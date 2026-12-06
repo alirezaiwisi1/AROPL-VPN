@@ -219,6 +219,10 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 			}
 			return d.reconnectEngine(ctx, e)
 		})
+		if err != nil && ctx.Err() == nil && fallBackToWarpOnly(d.config().Network) {
+			logx.Warn("WARP: Mozilla did not connect through WARP; going on WARP alone err=%s", logx.Err(err))
+			controller, err = d.connectWarpOnly(ctx, e)
+		}
 	}
 	if ctx.Err() != nil {
 		if controller != nil {
