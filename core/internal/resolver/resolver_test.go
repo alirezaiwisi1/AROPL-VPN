@@ -45,6 +45,10 @@ func answerFor(t *testing.T, query []byte, ip [4]byte, ttl uint32) []byte {
 }
 
 func startDoH(t *testing.T, ip [4]byte, hits *atomic.Int32) string {
+	return startDoHWithTTL(t, ip, 120, hits)
+}
+
+func startDoHWithTTL(t *testing.T, ip [4]byte, ttl uint32, hits *atomic.Int32) string {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != dohContentType || r.URL.Path != "/dns-query" {
@@ -54,7 +58,7 @@ func startDoH(t *testing.T, ip [4]byte, hits *atomic.Int32) string {
 		hits.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", dohContentType)
-		_, _ = w.Write(answerFor(t, body, ip, 120))
+		_, _ = w.Write(answerFor(t, body, ip, ttl))
 	}))
 	t.Cleanup(srv.Close)
 	old := newDoHClient
@@ -130,6 +134,110 @@ func TestDoHLookupAndCache(t *testing.T) {
 	res, err = r.Lookup(context.Background(), "us.m1.fastly-masque.net")
 	if err != nil || !res.Cached || hits.Load() != 1 {
 		t.Fatalf("second lookup should be cached: %+v %v hits=%d", res, err, hits.Load())
+	}
+}
+
+func TestDoHZeroTTLIsNotCached(t *testing.T) {
+	var hits atomic.Int32
+	url := startDoHWithTTL(t, [4]byte{23, 235, 42, 1}, 0, &hits)
+	r, err := New([]string{url}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		res, err := r.Lookup(context.Background(), "zero-ttl.example")
+		if err != nil || res.Cached {
+			t.Fatalf("zero-TTL response should not be cached: %+v %v", res, err)
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("zero-TTL lookup hit upstream %d times, want 2", hits.Load())
+	}
+}
+
+func TestParseAnswerUsesTheShortestCNAMEAndAddressTTL(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cnameTTL   uint32
+		addressTTL uint32
+		want       time.Duration
+	}{
+		{name: "alias expires first", cnameTTL: 5, addressTTL: 60, want: 5 * time.Second},
+		{name: "zero TTL", cnameTTL: 0, addressTTL: 60, want: noCacheTTL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			qname := dnsmessage.MustNewName("alias.example.")
+			target := dnsmessage.MustNewName("target.example.")
+			msg := dnsmessage.Message{
+				Header:    dnsmessage.Header{Response: true},
+				Questions: []dnsmessage.Question{{Name: qname, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+				Answers: []dnsmessage.Resource{
+					{Header: dnsmessage.ResourceHeader{Name: qname, Type: dnsmessage.TypeCNAME, Class: dnsmessage.ClassINET, TTL: tc.cnameTTL}, Body: &dnsmessage.CNAMEResource{CNAME: target}},
+					{Header: dnsmessage.ResourceHeader{Name: target, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: tc.addressTTL}, Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 7}}},
+				},
+			}
+			body, err := msg.Pack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			addrs, ttl, err := parseAnswer(body, dnsmessage.TypeA)
+			if err != nil || len(addrs) != 1 || ttl != tc.want {
+				t.Fatalf("parseAnswer = %v, %v, %v; want one address and TTL %v", addrs, ttl, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCacheExpirationAndConcurrentHits(t *testing.T) {
+	srv := &fakeServer{addr: "203.0.113.10", ttl: time.Second}
+	r := &Resolver{servers: []server{srv}, cache: make(map[string]cacheEntry)}
+	if _, err := r.Lookup(context.Background(), "cache.example"); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	entry := r.cache["cache.example"]
+	remaining := time.Until(entry.expires)
+	entry.expires = time.Now().Add(-time.Second)
+	r.cache["cache.example"] = entry
+	r.mu.Unlock()
+	if remaining <= 0 || remaining > time.Second {
+		t.Fatalf("cached for %s, want no longer than the one-second DNS TTL", remaining)
+	}
+	if res, err := r.Lookup(context.Background(), "cache.example"); err != nil || res.Cached {
+		t.Fatalf("expired entry should trigger a fresh lookup: %+v %v", res, err)
+	}
+
+	const callers = 16
+	results := make(chan error, callers)
+	for range callers {
+		go func() {
+			res, err := r.Lookup(context.Background(), "cache.example")
+			if err == nil && !res.Cached {
+				err = errors.New("warm concurrent lookup missed the cache")
+			}
+			results <- err
+		}()
+	}
+	for range callers {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	if srv.hits.Load() != 2 {
+		t.Fatalf("upstream received %d lookups; want 2 (one per cache fill)", srv.hits.Load())
+	}
+}
+
+func TestFailedLookupIsNotCached(t *testing.T) {
+	srv := &fakeServer{}
+	r := &Resolver{servers: []server{srv}, cache: make(map[string]cacheEntry)}
+	if _, err := r.Lookup(context.Background(), "retry.example"); err == nil {
+		t.Fatal("expected the first lookup to fail")
+	}
+	srv.addr = "203.0.113.11"
+	res, err := r.Lookup(context.Background(), "retry.example")
+	if err != nil || res.Cached || srv.hits.Load() != 2 {
+		t.Fatalf("retry after failure: %+v %v, upstream hits=%d", res, err, srv.hits.Load())
 	}
 }
 
@@ -269,6 +377,7 @@ func TestDialWithinLimitsTheConnection(t *testing.T) {
 type fakeServer struct {
 	delay time.Duration
 	addr  string
+	ttl   time.Duration
 	hits  atomic.Int32
 }
 
@@ -282,7 +391,11 @@ func (f *fakeServer) lookup(ctx context.Context, _ string) ([]netip.Addr, time.D
 	if f.addr == "" {
 		return nil, 0, errors.New("blocked")
 	}
-	return []netip.Addr{netip.MustParseAddr(f.addr)}, time.Minute, nil
+	ttl := f.ttl
+	if ttl == 0 {
+		ttl = time.Minute
+	}
+	return []netip.Addr{netip.MustParseAddr(f.addr)}, ttl, nil
 }
 
 // lookup6 answers the fake's address when it is an IPv6 one.
@@ -361,11 +474,40 @@ func TestABlockPageWaitsForTheServers(t *testing.T) {
 		t.Fatalf("got %+v %v", res, err)
 	}
 	if asked.Load() != 1 {
-		t.Fatalf("the system was asked %d times", asked.Load())
+		t.Fatalf("system was asked %d times; want 1", asked.Load())
+	}
+}
+
+func TestSlowServersDoNotHoldIPv6SystemsAnswer(t *testing.T) {
+	var asked atomic.Int32
+	srv := &fakeServer{delay: 1500 * time.Millisecond, addr: "203.0.113.1"}
+	r := withFakes(srv, "203.0.113.9", &asked)
+	r.system = func(context.Context, string) (Result, error) {
+		asked.Add(1)
+		return Result{Addrs: []netip.Addr{
+			netip.MustParseAddr("203.0.113.9"),
+			netip.MustParseAddr("2001:db8::9"),
+		}, Source: "system"}, nil
 	}
 
-	r = withFakes(&fakeServer{delay: 1200 * time.Millisecond}, "10.10.34.35", &asked)
-	res, err = r.Lookup(context.Background(), "blocked.example")
+	start := time.Now()
+	res, err := r.LookupIPv6(context.Background(), "v6.example")
+	if err != nil || len(res.Addrs) != 1 || res.Addrs[0] != netip.MustParseAddr("2001:db8::9") || res.Source != "system (fallback)" {
+		t.Fatalf("IPv6 fallback = %+v, %v", res, err)
+	}
+	if took := time.Since(start); took < systemAfter || took > systemAfter+time.Second {
+		t.Fatalf("IPv6 fallback took %s; want the systemAfter path", took)
+	}
+	res, err = r.LookupIPv6(context.Background(), "v6.example")
+	if err != nil || !res.Cached || len(res.Addrs) != 1 || asked.Load() != 1 {
+		t.Fatalf("cached IPv6 fallback = %+v, %v; system requests=%d", res, err, asked.Load())
+	}
+}
+
+func TestSystemBlockPageFallbackIsNotCached(t *testing.T) {
+	var asked atomic.Int32
+	r := withFakes(&fakeServer{delay: 1200 * time.Millisecond}, "10.10.34.35", &asked)
+	res, err := r.Lookup(context.Background(), "blocked.example")
 	if err != nil || res.Addrs[0].String() != "10.10.34.35" {
 		t.Fatalf("got %+v %v", res, err)
 	}

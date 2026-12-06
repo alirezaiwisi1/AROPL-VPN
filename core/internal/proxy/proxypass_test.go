@@ -117,3 +117,43 @@ func TestAcquireUsablePassRefusesExhaustedQuota(t *testing.T) {
 		t.Fatalf("expected a quota error naming the reset time, got %v", err)
 	}
 }
+
+func TestFetchProxyPassReturnsCancellationDuringRetryWait(t *testing.T) {
+	var calls atomic.Int32
+	started := make(chan struct{}, 1)
+	setCoreControlPlane(t, func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		started <- struct{}{}
+		return coreResponse(r, http.StatusServiceUnavailable, "busy", nil), nil
+	})
+	previousDelay, previousBudget := GuardianRetryInitialDelay, guardianRetryBudget
+	GuardianRetryInitialDelay, guardianRetryBudget = 10*time.Second, time.Minute
+	t.Cleanup(func() {
+		GuardianRetryInitialDelay, guardianRetryBudget = previousDelay, previousBudget
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := fetchProxyPassCtx(ctx, "https://guardian.invalid", "access")
+		result <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("Guardian request did not start")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry wait did not stop after cancellation")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("Guardian requests = %d, want 1", got)
+	}
+}

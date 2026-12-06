@@ -459,6 +459,40 @@ func (c *Controller) swapSession(newSession proxySession, rawToken string, expir
 	return true
 }
 
+// swapReconnectSession replaces the session only if the snapshot Reconnect
+// dialed with is still current. Unlike ordinary swaps, a network reconnect
+// closes the old session at once because its connections belong to the old network.
+func (c *Controller) swapReconnectSession(newSession proxySession, token string, expiresAt time.Time, expected *managedSession, expectedToken string) error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		_ = newSession.Close()
+		return ErrNoUsableSession
+	}
+	if c.current != expected || expected == nil || expected.rawToken != expectedToken {
+		c.mu.Unlock()
+		_ = newSession.Close()
+		return nil
+	}
+	old := c.current
+	c.current = &managedSession{
+		session:   newSession,
+		rawToken:  token,
+		expiresAt: expiresAt,
+		accepting: true,
+		server:    c.server.Addr,
+		edge:      sessionEdge(c.server.Addr),
+	}
+	old.accepting = false
+	if old.session != nil {
+		_ = old.session.Close()
+		old.session = nil
+	}
+	c.mu.Unlock()
+	c.writeStatus("session_swapped")
+	return nil
+}
+
 func (c *Controller) disableExpiredSession(now time.Time) {
 	c.mu.Lock()
 	changed := false
@@ -507,29 +541,9 @@ func (c *Controller) Reconnect() error {
 	if err != nil {
 		return err
 	}
-	// Swap only if nothing replaced or renewed the session meanwhile (a
-	// renewal, a rebuild, or a second Reconnect): the new session would
-	// otherwise carry an older pass than the one it replaces.
-	c.mu.Lock()
-	if c.closed || c.current != old || old.rawToken != token {
-		c.mu.Unlock()
-		_ = session.Close()
-		if c.isClosed() {
-			return ErrNoUsableSession
-		}
-		return nil
-	}
-	c.mu.Unlock()
-	if !c.swapSession(session, token, expiresAt) {
-		return ErrNoUsableSession
-	}
-	c.mu.Lock()
-	if old.session != nil {
-		_ = old.session.Close()
-		old.session = nil
-	}
-	c.mu.Unlock()
-	return nil
+	// Validate the snapshot and publish in one critical section: otherwise a
+	// renewal between validation and swap could be overwritten by this older pass.
+	return c.swapReconnectSession(session, token, expiresAt, old, token)
 }
 
 // currentServer returns the server new sessions are opened to.

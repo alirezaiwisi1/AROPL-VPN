@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arman_vpn/app_info.dart';
+import 'package:arman_vpn/app_settings.dart';
+import 'package:arman_vpn/core/core_controller.dart';
 import 'package:arman_vpn/core/updates.dart';
 
 /// A release server on loopback in GitHub's place: [routes] maps
@@ -112,6 +115,160 @@ void main() {
         isNull,
       );
       expect(mirrorRequests, isEmpty);
+    });
+
+    test(
+      'revalidates cached metadata with ETag and uses changed responses',
+      () async {
+        final validators = <String?>[];
+        var etag = '"manifest-v1"';
+        var version = '1.0.4';
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((request) {
+          if (request.method == 'HEAD') {
+            request.response.statusCode = HttpStatus.found;
+            request.response.close();
+            return;
+          }
+          final validator =
+              request.headers.value(HttpHeaders.ifNoneMatchHeader);
+          validators.add(validator);
+          if (validator == etag) {
+            request.response.statusCode = HttpStatus.notModified;
+          } else {
+            request.response.headers.set(HttpHeaders.etagHeader, etag);
+            request.response.write('{"windows":"$version"}');
+          }
+          request.response.close();
+        });
+        final url = 'http://127.0.0.1:${server.port}';
+
+        expect(
+          await checkForUpdate(server: url, os: 'windows', current: '1.0.4'),
+          isNull,
+        );
+        expect(
+          await checkForUpdate(server: url, os: 'windows', current: '1.0.4'),
+          isNull,
+        );
+        etag = '"manifest-v2"';
+        version = '1.0.5';
+        expect(
+          (await checkForUpdate(server: url, os: 'windows', current: '1.0.4'))
+              ?.version,
+          '1.0.5',
+        );
+        expect(validators, [null, '"manifest-v1"', '"manifest-v1"']);
+      },
+    );
+
+    test('does not retain metadata marked no-store', () async {
+      final validators = <String?>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        validators.add(request.headers.value(HttpHeaders.ifNoneMatchHeader));
+        request.response.headers
+          ..set(HttpHeaders.etagHeader, '"no-store"')
+          ..set(HttpHeaders.cacheControlHeader, 'no-store');
+        request.response.write('{"windows":"1.0.4"}');
+        request.response.close();
+      });
+      final url = 'http://127.0.0.1:${server.port}';
+
+      for (var i = 0; i < 2; i++) {
+        expect(
+          await checkForUpdate(server: url, os: 'windows', current: '1.0.4'),
+          isNull,
+        );
+      }
+      expect(validators, [null, null]);
+    });
+
+    testWidgets(
+      'starts after a minute, retries hourly after failure, and caches success',
+      (tester) async {
+        var calls = 0;
+        Updates.checkForUpdateForTesting = () async {
+          calls++;
+          if (calls == 1) throw const SocketException('offline');
+          return null;
+        };
+        final core = CoreController(
+          () async => throw StateError('not used by this test'),
+        );
+        final settings = AppSettings();
+        Updates.start(core, settings);
+        addTearDown(() {
+          Updates.reset();
+          core.dispose();
+        });
+
+        await tester.pump(const Duration(minutes: 1));
+        expect(calls, 1);
+        await tester.pump(const Duration(minutes: 59));
+        expect(calls, 2);
+        for (var hour = 0; hour < 24; hour++) {
+          await tester.pump(const Duration(hours: 1));
+        }
+        expect(calls, 3);
+        expect(Updates.every, const Duration(days: 1));
+      },
+    );
+
+    testWidgets('does not overlap a scheduled check that is still pending', (
+      tester,
+    ) async {
+      final pending = Completer<Release?>();
+      var calls = 0;
+      Updates.checkForUpdateForTesting = () {
+        calls++;
+        return pending.future;
+      };
+      final core = CoreController(
+        () async => throw StateError('not used by this test'),
+      );
+      final settings = AppSettings();
+      Updates.start(core, settings);
+      addTearDown(() {
+        if (!pending.isCompleted) pending.complete(null);
+        Updates.reset();
+        core.dispose();
+      });
+
+      await tester.pump(const Duration(minutes: 1));
+      expect(calls, 1);
+      await tester.pump(const Duration(minutes: 59));
+      expect(calls, 1);
+      pending.complete(null);
+      await tester.pump();
+      expect(settings.updateCheckedAt, isNotNull);
+    });
+
+    testWidgets('reset ignores the result of a pending scheduled check', (
+      tester,
+    ) async {
+      final pending = Completer<Release?>();
+      Updates.checkForUpdateForTesting = () => pending.future;
+      final core = CoreController(
+        () async => throw StateError('not used by this test'),
+      );
+      final settings = AppSettings();
+      Updates.start(core, settings);
+      addTearDown(() {
+        Updates.reset();
+        core.dispose();
+      });
+
+      await tester.pump(const Duration(minutes: 1));
+      Updates.reset();
+      pending.complete(
+        const Release('1.0.5', 'https://example.invalid/releases/tag/v1.0.5'),
+      );
+      await tester.pump();
+      expect(settings.updateCheckedAt, isNull);
+      expect(Updates.available.value, isNull);
     });
 
     test('Android without a network says so, not only unavailable', () async {

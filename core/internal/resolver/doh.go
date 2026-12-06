@@ -125,6 +125,14 @@ func parseAnswer(body []byte, qtype dnsmessage.Type) ([]netip.Addr, time.Duratio
 	}
 	var addrs []netip.Addr
 	var ttl time.Duration
+	hasTTL := false
+	addTTL := func(seconds uint32) {
+		recordTTL := time.Duration(seconds) * time.Second
+		if !hasTTL || recordTTL < ttl {
+			ttl = recordTTL
+			hasTTL = true
+		}
+	}
 	for {
 		h, err := p.AnswerHeader()
 		if errors.Is(err, dnsmessage.ErrSectionDone) {
@@ -134,6 +142,9 @@ func parseAnswer(body []byte, qtype dnsmessage.Type) ([]netip.Addr, time.Duratio
 			return nil, 0, err
 		}
 		if h.Type != qtype {
+			if h.Type == dnsmessage.TypeCNAME {
+				addTTL(h.TTL)
+			}
 			if err := p.SkipAnswer(); err != nil {
 				return nil, 0, err
 			}
@@ -155,10 +166,10 @@ func parseAnswer(body []byte, qtype dnsmessage.Type) ([]netip.Addr, time.Duratio
 			addr = netip.AddrFrom16(r.AAAA).Unmap()
 		}
 		addrs = append(addrs, addr)
-		recordTTL := time.Duration(h.TTL) * time.Second
-		if ttl == 0 || recordTTL < ttl {
-			ttl = recordTTL
-		}
+		addTTL(h.TTL)
+	}
+	if len(addrs) > 0 && ttl == 0 {
+		ttl = noCacheTTL
 	}
 	return addrs, ttl, nil
 }

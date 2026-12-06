@@ -73,6 +73,17 @@ class _LogsPageState extends State<LogsPage> {
     super.dispose();
   }
 
+  void _selectConnections(bool show) {
+    setState(() => _connections = show);
+    if (show) {
+      _timer?.cancel();
+      _timer = null;
+    } else {
+      _read();
+      _timer ??= Timer.periodic(const Duration(seconds: 1), (_) => _read());
+    }
+  }
+
   Future<void> _read() async {
     if (_reading) return;
     _reading = true;
@@ -345,8 +356,7 @@ class _LogsPageState extends State<LogsPage> {
                   ),
                 ],
                 selected: {_connections},
-                onSelectionChanged: (v) =>
-                    setState(() => _connections = v.first),
+                onSelectionChanged: (v) => _selectConnections(v.first),
               ),
             ),
             const SizedBox(height: 16),

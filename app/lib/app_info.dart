@@ -60,6 +60,8 @@ String? releaseFilePart(String os) => switch (os) {
 /// The manifest filename, also served by the local update test server.
 const updatesFile = 'updates.json';
 
+final _etagResponses = <String, ({String etag, String body})>{};
+
 /// Reads the platform's update manifest, its jsDelivr mirror, then the
 /// latest GitHub release if neither supplies usable desktop metadata.
 /// Android uses stable for scheduled checks and latest for manual
@@ -321,13 +323,22 @@ Future<(int, String)> _get(
   String url, {
   String accept = 'application/json',
 }) async {
+  final cacheKey = '$accept\n$url';
+  final cached = _etagResponses[cacheKey];
   final req = await client
       .getUrl(Uri.parse(url))
       .timeout(const Duration(seconds: 20));
   req.headers
     ..set(HttpHeaders.acceptHeader, accept)
     ..set(HttpHeaders.userAgentHeader, 'arman-vpn/$appVersion');
+  if (cached != null) {
+    req.headers.set(HttpHeaders.ifNoneMatchHeader, cached.etag);
+  }
   final res = await req.close().timeout(const Duration(seconds: 20));
+  if (res.statusCode == HttpStatus.notModified && cached != null) {
+    await res.drain<void>();
+    return (HttpStatus.ok, cached.body);
+  }
   final bytes = BytesBuilder(copy: false);
   await for (final chunk in res.timeout(const Duration(seconds: 20))) {
     if (bytes.length + chunk.length > 512 * 1024) {
@@ -335,5 +346,26 @@ Future<(int, String)> _get(
     }
     bytes.add(chunk);
   }
-  return (res.statusCode, utf8.decode(bytes.takeBytes()));
+  final body = utf8.decode(bytes.takeBytes());
+  if (res.statusCode == HttpStatus.ok) {
+    final etag = res.headers.value(HttpHeaders.etagHeader);
+    final noStore =
+        (res.headers.value(HttpHeaders.cacheControlHeader) ?? '')
+            .toLowerCase()
+            .split(',')
+            .any(
+              (directive) =>
+                  directive.trim().split('=').first == 'no-store',
+            );
+    final varyStar =
+        (res.headers.value(HttpHeaders.varyHeader) ?? '')
+            .split(',')
+            .any((header) => header.trim() == '*');
+    if (etag != null && !noStore && !varyStar) {
+      _etagResponses[cacheKey] = (etag: etag, body: body);
+    } else {
+      _etagResponses.remove(cacheKey);
+    }
+  }
+  return (res.statusCode, body);
 }

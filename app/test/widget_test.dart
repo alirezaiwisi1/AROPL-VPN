@@ -387,21 +387,26 @@ class FakeApi implements CoreApi {
     return connections();
   }
 
+  int logReads = 0;
+
   @override
-  Future<List<LogEntry>> logs(int after) async => after > 0
-      ? const []
-      : [
-          LogEntry.fromJson({
-            'id': 1,
-            'level': 'INFO',
-            'message': 'proxy started',
-          }),
-          LogEntry.fromJson({
-            'id': 2,
-            'level': 'WARN',
-            'message': 'renewal slow',
-          }),
-        ];
+  Future<List<LogEntry>> logs(int after) async {
+    logReads++;
+    return after > 0
+        ? const []
+        : [
+            LogEntry.fromJson({
+              'id': 1,
+              'level': 'INFO',
+              'message': 'proxy started',
+            }),
+            LogEntry.fromJson({
+              'id': 2,
+              'level': 'WARN',
+              'message': 'renewal slow',
+            }),
+          ];
+  }
 
   @override
   Future<Map<String, Object?>> settings() async =>
@@ -1224,6 +1229,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
     expect(find.text('1 open'), findsOneWidget);
+    final readsOnConnections = api.logReads;
+    await tester.pump(const Duration(seconds: 3));
+    expect(api.logReads, readsOnConnections);
     expect(find.text('web.telegram.org:443'), findsOneWidget);
     expect(find.text('Proxy'), findsOneWidget);
     expect(find.text('Direct'), findsOneWidget);
@@ -1259,8 +1267,10 @@ void main() {
     await tester.tap(find.byTooltip('Clear'));
     await tester.pumpAndSettle();
     expect(find.text('No connections yet.'), findsOneWidget);
+    final readsBeforeLog = api.logReads;
     await tester.tap(find.text('Log'));
     await tester.pumpAndSettle();
+    expect(api.logReads, greaterThan(readsBeforeLog));
     await tester.tap(find.text('Connections'));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();

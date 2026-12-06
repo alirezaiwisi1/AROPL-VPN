@@ -610,6 +610,9 @@ func (s *dashboardServer) handleLocationPing(w http.ResponseWriter, r *http.Requ
 	)
 	encoder := json.NewEncoder(w)
 	emit := func(v any) {
+		if ctx.Err() != nil {
+			return
+		}
 		if !started {
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			w.Header().Set("Cache-Control", "no-store")
@@ -632,6 +635,9 @@ func (s *dashboardServer) handleLocationPing(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	pings, pingedAt, err := s.d.PingAll(ctx, in.Codes, in.Fresh, progress)
+	if ctx.Err() != nil {
+		return
+	}
 	result := map[string]any{"locations": pings, "pinged_at": pingedAt, "target": proxy.PingTarget}
 	switch {
 	case err != nil && !started:

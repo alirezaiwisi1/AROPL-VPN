@@ -233,6 +233,12 @@ type Daemon struct {
 	dashboard      *dashboardServer
 	pings          []proxy.LocationPing
 	pingedAt       time.Time
+	// fastestPings is the latest full-scope result for automatic selection;
+	// partial dashboard refreshes do not renew it. d.mu guards these fields.
+	fastestPings   []proxy.LocationPing
+	fastestPingsAt time.Time
+	fastestNetwork string
+	fastestPassKey [32]byte
 
 	// ffVersion is the Firefox version the server list is evaluated for.
 	ffVersion   string
