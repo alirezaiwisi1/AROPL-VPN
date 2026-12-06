@@ -116,6 +116,9 @@ type Controller struct {
 	// mu; sessionFactory dials proxyURL); the failover changes both.
 	server   Candidate
 	proxyURL *url.URL
+	// network counts Reconnects (network changes), guarded by mu: a session
+	// dialed before one is on the old network and is not published.
+	network uint64
 
 	// Guarded by mu: the latest quota state and the outcome of the last
 	// renewal, reported in the status file without any secret.
@@ -435,8 +438,22 @@ func (c *Controller) maybeCloseLocked(ms *managedSession) {
 }
 
 func (c *Controller) swapSession(newSession proxySession, rawToken string, expiresAt time.Time) bool {
+	return c.swapSessionOn(c.networkGeneration(), newSession, rawToken, expiresAt)
+}
+
+// networkGeneration is the network count a dial starts on (swapSessionOn).
+func (c *Controller) networkGeneration() uint64 {
 	c.mu.Lock()
-	if c.closed {
+	defer c.mu.Unlock()
+	return c.network
+}
+
+// swapSessionOn publishes a session dialed on network generation gen,
+// unless a Reconnect came since: that session's connection belongs to the
+// network that is gone, and would replace the one dialed on the new network.
+func (c *Controller) swapSessionOn(gen uint64, newSession proxySession, rawToken string, expiresAt time.Time) bool {
+	c.mu.Lock()
+	if c.closed || c.network != gen {
 		c.mu.Unlock()
 		_ = newSession.Close()
 		return false
@@ -535,6 +552,7 @@ func (c *Controller) Reconnect() error {
 		return ErrNoUsableSession
 	}
 	token, expiresAt := old.rawToken, old.expiresAt
+	c.network++
 	c.mu.Unlock()
 	c.udp.reset()
 	session, err := c.sessionFactory(token)
