@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -246,5 +247,24 @@ func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
 	clearWarpFallback(n)
 	if warpOnly(n) || warpActive.Load() {
 		t.Fatal("still on WARP alone after a new connect")
+	}
+}
+
+// "Always through WARP" never connects directly: when WARP does not come
+// up, the connection fails with a WarpError.
+func TestWarpAlwaysNeverDirect(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	warp.Default.Stop()
+	warpActive.Store(false)
+	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // WARP cannot get a tunnel
+	_, err := d.connectWithWarp(ctx, func() (*proxy.Controller, error) {
+		t.Fatal("connected directly")
+		return nil, nil
+	})
+	var warpErr *proxy.WarpError
+	if !errors.As(err, &warpErr) {
+		t.Fatalf("err=%v, want a WarpError", err)
 	}
 }

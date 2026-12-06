@@ -1151,6 +1151,13 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		}
 	}
 	if err := config.Save(d.paths.Config, next); err != nil {
+		// Not saved: run on what is saved again.
+		if networkChanged {
+			_ = configureAPIRelay(prev.Network)
+		}
+		if dnsChanged {
+			_ = configureDNS(prev.DNS)
+		}
 		return settingsChange{}, err
 	}
 	if dnsChanged || networkChanged {

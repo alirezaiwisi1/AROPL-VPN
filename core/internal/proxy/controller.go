@@ -163,7 +163,11 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		}
 		switch transports.current() {
 		case TransportH3:
-			return newH3ProxySession(target, token, cfg.Timeout)
+			// QUIC cannot go through an upstream SOCKS5 proxy (WARP
+			// included, which may come up after the engine started).
+			if resolver.UpstreamProxy() == "" {
+				return newH3ProxySession(target, token, cfg.Timeout)
+			}
 		case TransportH1:
 			return newH1ProxySession(target, token, cfg.Timeout)
 		}

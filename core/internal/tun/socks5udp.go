@@ -27,6 +27,7 @@ type UDPAssociation struct {
 	ctrl net.Conn
 	conn *net.UDPConn
 	once sync.Once
+	buf  []byte // Recv's, made once: it has one reader
 }
 
 // SOCKS5Associate asks the SOCKS5 proxy at addr, with its login if user is not
@@ -162,7 +163,10 @@ func (a *UDPAssociation) Send(target string, p []byte) error {
 // Recv reads the next reply into b (a longer one is cut), and who it comes
 // from, as Send's target names it.
 func (a *UDPAssociation) Recv(b []byte) (int, string, error) {
-	buf := make([]byte, 65535+262)
+	if a.buf == nil {
+		a.buf = make([]byte, 65535+262)
+	}
+	buf := a.buf
 	for {
 		n, err := a.conn.Read(buf)
 		if err != nil {
