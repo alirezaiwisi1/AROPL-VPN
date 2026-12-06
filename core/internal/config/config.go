@@ -89,7 +89,7 @@ type Tun struct {
 	// too); by default it is refused, and apps fall back to TCP.
 	QUIC bool `json:"quic,omitempty"`
 	// MTU is the VPN interface's MTU (the phone's VPN and the desktop's TUN
-	// adapter), MinTunMTU to MaxTunMTU; 0 keeps each one's own (1500 on the
+	// adapter), MinTunMTU to MaxTunMTU; 0 keeps each one's own (1280 on the
 	// phone, 9000 on the desktop).
 	MTU int `json:"mtu,omitempty"`
 }
@@ -225,6 +225,8 @@ var DefaultWarpRules = []string{
 	"domain:facebook.com", "domain:facebook.net", "domain:fb.com", "domain:fb.me",
 	"domain:fb.watch", "domain:fbcdn.net", "domain:fbcdn.com", "domain:fbsbx.com",
 	"domain:messenger.com", "domain:m.me", "domain:threads.net", "domain:threads.com",
+	// The Facebook app's own API and fallback names (hagezi's lists).
+	"domain:fbpigeon.com", "domain:m-freeway.com",
 	"31.13.24.0/21", "31.13.64.0/18", "57.144.0.0/14", "66.220.144.0/20",
 	"69.63.176.0/20", "69.171.224.0/19", "102.132.96.0/20", "129.134.0.0/17",
 	"157.240.0.0/17", "157.240.192.0/18", "163.70.128.0/17", "173.252.64.0/18",
