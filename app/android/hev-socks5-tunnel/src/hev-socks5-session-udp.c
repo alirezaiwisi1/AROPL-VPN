@@ -231,8 +231,10 @@ hev_socks5_session_udp_fwd_b (HevSocks5SessionUDP *self, char *buf,
         else
             b = pbuf_alloc_reference (msgv[i].buf, msgv[i].len, PBUF_REF);
         if (!b) {
+            /* AROPL: out of buffers is a lost packet, not the end of the
+             * inbound direction (a call's audio would stay dead). */
             LOG_D ("%p socks5 session udp fwd b buf", self);
-            return -1;
+            continue;
         }
 
         hev_task_mutex_lock (self->mutex);
@@ -250,8 +252,10 @@ hev_socks5_session_udp_fwd_b (HevSocks5SessionUDP *self, char *buf,
             continue;
         }
         if (err != ERR_OK) {
+            /* AROPL: a send to the stack that fails (ENOMEM, a full tun)
+             * drops this packet; the next one may go. */
             LOG_D ("%p socks5 session udp fwd b send", self);
-            return -1;
+            continue;
         }
     }
 

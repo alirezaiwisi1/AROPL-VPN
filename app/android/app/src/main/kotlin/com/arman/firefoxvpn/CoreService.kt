@@ -155,7 +155,6 @@ class CoreService : VpnService() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var current: Network? = null
             private var lost = false
-            private var validated = false
 
             override fun onAvailable(network: Network) {
                 // Android delivers capabilities immediately afterward; reading them here races.
@@ -168,17 +167,15 @@ class CoreService : VpnService() {
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
                 )
-                // Validation returning on the same Wi-Fi (no onAvailable/onLost
-                // pair) is often the internet coming back: reconnect at once.
-                val nowValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                // VALIDATED flipping back on the same network is no change: it
+                // flickers where Google's check is blocked, and a change starts
+                // WARP again, which cuts every UDP flow (a call's audio).
                 val changed = (current != null && current != network) ||
                     (current == null && lost) ||
-                    (reportedDown != !available) ||
-                    (current == network && !validated && nowValidated)
+                    (reportedDown != !available)
                 current = network
                 underlying = network
                 lost = false
-                validated = nowValidated
                 setUnderlyingNetworks(arrayOf(network))
                 if (changed) {
                     mobile.Mobile.networkChanged(available)
@@ -205,7 +202,6 @@ class CoreService : VpnService() {
                 current = null
                 underlying = null
                 lost = true
-                validated = false
                 setUnderlyingNetworks(null)
                 mobile.Mobile.networkChanged(false)
                 reportedDown = true
