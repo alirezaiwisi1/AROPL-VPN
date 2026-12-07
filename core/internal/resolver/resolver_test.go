@@ -561,3 +561,48 @@ func TestServersOnlyFailure(t *testing.T) {
 		t.Fatalf("cancelled: %v", err)
 	}
 }
+
+// The cache keeps no more than maxCacheEntries: expired entries go first, a
+// fresh one stays, and an existing name is replaced in place.
+func TestCacheIsBounded(t *testing.T) {
+	r := &Resolver{cache: make(map[string]cacheEntry)}
+	addr := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	result := Result{Addrs: addr, Source: "test"}
+
+	for i := range maxCacheEntries {
+		r.remember(fmt.Sprintf("old%d.example", i), result, -time.Minute) // already expired
+	}
+	if len(r.cache) != maxCacheEntries {
+		t.Fatalf("%d entries, want %d", len(r.cache), maxCacheEntries)
+	}
+	r.remember("fresh.example", result, time.Minute)
+	if len(r.cache) > maxCacheEntries {
+		t.Fatalf("%d entries after the cache was full, want at most %d", len(r.cache), maxCacheEntries)
+	}
+	if _, ok := r.cache["fresh.example"]; !ok {
+		t.Fatal("the new entry was not kept")
+	}
+	if len(r.cache) != 1 {
+		t.Errorf("%d entries, want only the fresh one once the expired ones left", len(r.cache))
+	}
+
+	// Full of entries that are all still valid: one makes room, the new
+	// entry is kept, and the size holds.
+	for i := range 3 * maxCacheEntries {
+		r.remember(fmt.Sprintf("live%d.example", i), result, time.Hour)
+		if len(r.cache) > maxCacheEntries {
+			t.Fatalf("%d entries after %d lookups, want at most %d", len(r.cache), i+1, maxCacheEntries)
+		}
+	}
+	last := fmt.Sprintf("live%d.example", 3*maxCacheEntries-1)
+	if _, ok := r.cache[last]; !ok {
+		t.Error("the newest entry was dropped")
+	}
+
+	// A name already cached is replaced, and evicts nothing.
+	n := len(r.cache)
+	r.remember(last, Result{Addrs: addr, Source: "again"}, time.Hour)
+	if len(r.cache) != n || r.cache[last].source != "again" {
+		t.Errorf("replacing a cached name changed the cache: %d entries, source %q", len(r.cache), r.cache[last].source)
+	}
+}

@@ -654,3 +654,21 @@ func TestResetConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// network.edge takes an IP or a range, but not one of every address.
+func TestValidateEdge(t *testing.T) {
+	for _, edge := range []string{"", "192.0.2.7", "192.0.2.0/24", "0.0.0.0/1", "2001:db8::/32"} {
+		cfg := Default()
+		cfg.Network.Edge = edge
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("edge %q: %v", edge, err)
+		}
+	}
+	for _, edge := range []string{"0.0.0.0/0", "::/0", "not-an-ip"} {
+		cfg := Default()
+		cfg.Network.Edge = edge
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "network.edge") {
+			t.Errorf("edge %q: got %v, want a network.edge error", edge, err)
+		}
+	}
+}
