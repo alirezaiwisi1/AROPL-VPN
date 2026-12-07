@@ -147,6 +147,15 @@ func noteRecommended(u *url.URL, recommended bool) {
 	recommendedMu.Unlock()
 }
 
+// NoteRecommended records the server selected for the recommended location
+// before a stand-in or WARP's fixed location replaces it, so a failover
+// back to it through a proxy still knows its anycast host.
+func NoteRecommended(c Candidate) {
+	if u, err := NormalizeURL(c.Addr); err == nil {
+		noteRecommended(u, c.IsRecommended())
+	}
+}
+
 func recommendedList() []string {
 	recommendedMu.Lock()
 	defer recommendedMu.Unlock()

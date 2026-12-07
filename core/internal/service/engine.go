@@ -225,6 +225,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	if err != nil {
 		return nil, fmt.Errorf("selecting proxy: %w", err)
 	}
+	proxy.NoteRecommended(selected)
 	// The recommended location has a single server; while that is
 	// avoided, another location's stands in.
 	var fallback func() []proxy.Candidate

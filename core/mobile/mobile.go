@@ -53,7 +53,7 @@ const restartPause = 5 * time.Second
 const (
 	// tunConnectTimeout bounds a connection through the proxy, which may first
 	// wake and connect to Mozilla.
-	tunConnectTimeout = 30_000
+	tunConnectTimeout = 60_000
 	// tunIdleTimeout closes a TCP connection that carried nothing for a day: an
 	// app's long quiet connection (a messenger's) stays, as the proxy has no
 	// limit of its own (config.IdleTimeout). hev's default is 5 minutes.

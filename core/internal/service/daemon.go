@@ -248,6 +248,10 @@ type Daemon struct {
 	// networkChanges counts the phone's reports, so a reconnect for an
 	// older network stops (reconnectOnNewNetwork).
 	networkChanges atomic.Uint64
+	// warpNeededOn is networkChanges+1 when Mozilla came through WARP on
+	// Automatic on this network, so the next connect (after a gool or mode
+	// toggle) skips the direct try; a network change forgets it. 0: none.
+	warpNeededOn atomic.Uint64
 	// flags guards downloading the flags the program does not carry
 	// (flags.go).
 	flags struct {
