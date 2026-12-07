@@ -1975,6 +1975,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get warpModeOffHint => 'A WARP nincs használatban.';
 
   @override
+  String get warpGool => 'Foreign WARP exit (gool)';
+
+  @override
+  String get warpGoolHint => 'WARP leaves through a second hop outside your country. Slower.';
+
+  @override
   String get failWarpGaveUp => 'A WARP nem tudott csatlakozni. Próbálja újra.';
 
   @override

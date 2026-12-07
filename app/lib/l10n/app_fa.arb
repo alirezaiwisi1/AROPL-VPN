@@ -558,6 +558,8 @@
   "warpModeOnlyHint": "موزیلا کنار می‌رود و همه چیز از WARP می‌رود.",
   "warpModeOff": "خاموش",
   "warpModeOffHint": "از WARP استفاده نمی‌شود.",
+  "warpGool": "خروجی خارجی WARP (gool)",
+  "warpGoolHint": "WARP از یک هاپ دوم بیرون از کشور شما خارج می‌شود. کندتر است.",
   "failWarpGaveUp": "WARP وصل نشد. دوباره امتحان کنید.",
   "resetSettings": "تنظیم مجدد به حالت پیش‌فرض",
   "resetSettingsText": "آیا مطمئن هستید که می‌خواهید به تنظیمات پیش‌فرض برگردید؟",

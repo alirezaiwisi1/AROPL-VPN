@@ -1944,6 +1944,12 @@ class AppLocalizationsFa extends AppLocalizations {
   String get warpModeOffHint => 'از WARP استفاده نمی‌شود.';
 
   @override
+  String get warpGool => 'خروجی خارجی WARP (gool)';
+
+  @override
+  String get warpGoolHint => 'WARP از یک هاپ دوم بیرون از کشور شما خارج می‌شود. کندتر است.';
+
+  @override
   String get failWarpGaveUp => 'WARP وصل نشد. دوباره امتحان کنید.';
 
   @override

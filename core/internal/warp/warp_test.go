@@ -60,7 +60,7 @@ func TestFollowSignals(t *testing.T) {
 	ready, none := 0, 0
 	lines := "[2026-12-01T09:00:00Z INFO  aether::socks] [+] socks5 server listening on 127.0.0.1:10830\n" +
 		"[2026-12-01T09:01:00Z WARN  aether::modes::masque] [-] no usable MASQUE gateway found: scan found nothing; rescanning shortly\n"
-	e.follow(strings.NewReader(lines), func() { ready++ }, func() { none++ })
+	e.follow(strings.NewReader(lines), "127.0.0.1:10830", func() { ready++ }, func() { none++ })
 	if ready != 1 || none != 1 {
 		t.Fatalf("ready=%d noGateway=%d", ready, none)
 	}
@@ -72,7 +72,7 @@ func TestFollowDrainsAfterAHugeLine(t *testing.T) {
 	var e Engine
 	r, w := io.Pipe()
 	done := make(chan struct{})
-	go func() { e.follow(r, func() {}, func() {}); close(done) }()
+	go func() { e.follow(r, "", func() {}, func() {}); close(done) }()
 	w.Write([]byte(strings.Repeat("x", 2<<20) + "\n"))
 	if _, err := w.Write([]byte("more output\n")); err != nil {
 		t.Fatal(err)

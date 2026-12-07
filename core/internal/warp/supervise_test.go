@@ -19,15 +19,23 @@ import (
 const fakeEngine = "ARMAN_VPN_TEST_FAKE_WARP"
 
 func TestMain(m *testing.M) {
+	bind := ""
+	for i, a := range os.Args[:len(os.Args)-1] {
+		if a == "--bind" {
+			bind = os.Args[i+1]
+		}
+	}
 	switch os.Getenv(fakeEngine) {
 	case "no-gateway":
+		fmt.Println("args: " + strings.Join(os.Args[1:], " "))
 		time.Sleep(300 * time.Millisecond)
 		fmt.Println("[2026-12-02T12:00:00Z WARN  aether::masque] [-] no usable MASQUE gateway found: test")
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	case "ready-lost": // a tunnel at 300 ms, lost at 600 ms
 		time.Sleep(300 * time.Millisecond)
-		fmt.Println("[x INFO  aether::socks] [+] socks5 server listening on 127.0.0.1:1")
+		fmt.Println("[x INFO  aether::socks] [+] socks5 server listening on 127.0.0.1:1") // gool's own, not the bind
+		fmt.Println("[x INFO  aether::socks] [+] socks5 server listening on " + bind)
 		time.Sleep(300 * time.Millisecond)
 		fmt.Println("[x WARN  aether::masque] [-] MASQUE tunnel ended: test; reconnecting")
 		time.Sleep(time.Minute)
@@ -186,5 +194,54 @@ func TestWaitReady(t *testing.T) {
 	}
 	if e.NotReadyFor() <= 0 {
 		t.Fatal("NotReadyFor while without a tunnel")
+	}
+}
+
+// The built-in ladder is plain, fragment, sni with those flags. A start on
+// the way remembered for the network that finds no gateway drops back to
+// plain (with today's arguments exactly), then the rest of the ladder.
+func TestSuperviseLadderFromRemembered(t *testing.T) {
+	dir := t.TempDir()
+	mem := evasion.NetworkMemory()
+	mem.Ready(dir, "net-a", "fragment")
+	first := mem.Start(dir, "net-a")
+	if first != "fragment" || mem.Start(dir, "net-b") != "" {
+		t.Fatalf("remembered %q", first)
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeEngine, "no-gateway")
+	SetBinary(bin)
+	e := &Engine{}
+	t.Cleanup(func() { e.Stop(); SetBinary("") })
+	addr, err := e.StartWith(dir, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Way() != "fragment" {
+		t.Fatalf("started on %q", e.Way())
+	}
+	time.Sleep(1500 * time.Millisecond) // three runs of 300 ms, then a 2 s wait
+	e.Stop()
+	var runs []string
+	for _, l := range e.Info().Lines {
+		if _, args, ok := strings.Cut(l, "args: "); ok {
+			runs = append(runs, args)
+		}
+	}
+	plain := "--masque --h2 --bind " + addr
+	want := []string{plain + " --fragment", plain, plain + " --fragment --masque-sni consumer-masque.cloudflareclient.com"}
+	if fmt.Sprint(runs) != fmt.Sprint(want) {
+		t.Fatalf("ladder:\n got %q\nwant %q", runs, want)
+	}
+	// Gool, off by default, swaps --masque alone.
+	if !SetGool(true) {
+		t.Fatal("gool was on by default")
+	}
+	defer SetGool(false)
+	if a := engineArgs("127.0.0.1:1", evasion.Tunnel{}); strings.Join(a, " ") != "--gool --h2 --bind 127.0.0.1:1" {
+		t.Fatalf("gool args %q", a)
 	}
 }

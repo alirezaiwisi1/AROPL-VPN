@@ -8,8 +8,12 @@ package evasion
 
 import (
 	"context"
+	"encoding/json"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
 )
 
 // Profile is the active connection profile. It is deliberately narrow, and
@@ -117,8 +121,9 @@ type Tunnel struct {
 }
 
 // Tunnels are the ways the WARP engine reaches its gateways, in the order
-// they are tried when none answers. The built-in profile has the engine's
-// own way alone.
+// they are tried when none answers. The built-in profile's: the engine's
+// own way, then the ClientHello in pieces (for a firewall that resets one
+// whose name it reads), then that with the WARP client's own server name.
 func Tunnels() []Tunnel {
 	if p, ok := active.(interface {
 		Tunnels() []struct {
@@ -134,7 +139,11 @@ func Tunnels() []Tunnel {
 			return out
 		}
 	}
-	return []Tunnel{{Name: "plain"}}
+	return []Tunnel{
+		{Name: "plain"},
+		{Name: "fragment", Args: []string{"--fragment"}},
+		{Name: "sni", Args: []string{"--fragment", "--masque-sni", "consumer-masque.cloudflareclient.com"}},
+	}
 }
 
 // Fetch gets a URL directly, outside any tunnel; for Networks.Operator.
@@ -142,7 +151,7 @@ type Fetch func(ctx context.Context, url string) ([]byte, error)
 
 // Networks is what the active profile keeps of the networks the WARP
 // engine ran on, in the engine's folder dir, by a key that names the
-// network. The built-in profile keeps nothing.
+// network. The built-in profile keeps only the tunnel that worked.
 type Networks interface {
 	// Operator is the network's operator: the key it is kept by, a name
 	// for people, and its country; empty when it cannot tell.
@@ -163,8 +172,48 @@ type noNetworks struct{}
 func (noNetworks) Operator(context.Context, Fetch) (string, string, string) { return "", "", "" }
 func (noNetworks) Needed(string, string) bool                               { return false }
 func (noNetworks) Note(string, string)                                      {}
-func (noNetworks) Start(string, string) string                              { return "" }
-func (noNetworks) Ready(string, string, string)                             {}
+
+// waysFile, in the engine's folder, is the tunnel that last worked by
+// network, for the built-in profile.
+const waysFile = "ways.json"
+
+var waysMu sync.Mutex
+
+func (noNetworks) Start(dir, key string) string {
+	waysMu.Lock()
+	defer waysMu.Unlock()
+	return readWays(dir)[key]
+}
+
+func (noNetworks) Ready(dir, key, tunnel string) {
+	if key == "" || tunnel == "" {
+		return
+	}
+	waysMu.Lock()
+	defer waysMu.Unlock()
+	m := readWays(dir)
+	if m[key] == tunnel {
+		return
+	}
+	if len(m) >= 64 {
+		m = map[string]string{} // shortcut: forgets every network at 64, keep the newest if that bites
+	}
+	m[key] = tunnel
+	if b, err := json.Marshal(m); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, waysFile), b, 0o600)
+	}
+}
+
+func readWays(dir string) map[string]string {
+	var m map[string]string
+	if b, err := os.ReadFile(filepath.Join(dir, waysFile)); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	if m == nil {
+		m = map[string]string{}
+	}
+	return m
+}
 
 // networkProfile is Networks as a profile carries it, with plain types.
 type networkProfile interface {

@@ -70,6 +70,26 @@ func Available() bool {
 // gateway, or the network may be gone for a while.
 var restartSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
 
+// gool is network.warp_gool: WARP's exit through a second, WireGuard, hop
+// inside the MASQUE tunnel ("--gool"), so it is not in the user's country.
+var gool atomic.Bool
+
+// SetGool sets whether the engine runs gool from its next start, and
+// reports whether that changed.
+func SetGool(on bool) bool { return gool.Swap(on) != on }
+
+// engineArgs are the engine's arguments for a run the way w on addr.
+func engineArgs(addr string, w evasion.Tunnel) []string {
+	// HTTP/2 over TCP: networks that block Mozilla's servers tend to block
+	// QUIC too. Gool's outer hop is MASQUE, so --h2 and the way's own
+	// arguments still apply to it.
+	proto := "--masque"
+	if gool.Load() {
+		proto = "--gool"
+	}
+	return append([]string{proto, "--h2", "--bind", addr}, w.Args...)
+}
+
 // DefaultPort is the engine's SOCKS5 port when it is free; another free
 // one otherwise.
 const DefaultPort = 10830
@@ -160,8 +180,7 @@ func (e *Engine) noteLine(at time.Time, msg string) {
 	if i := strings.Index(msg, "using cloudflare edge "); i >= 0 {
 		e.info.Gateway = strings.TrimSpace(msg[i+len("using cloudflare edge "):])
 	}
-	if i := strings.Index(msg, "masque exit: "); i >= 0 {
-		rest := msg[i+len("masque exit: "):]
+	if rest, ok := exitOf(msg); ok {
 		if j := strings.Index(rest, ", "); j >= 0 {
 			rest = rest[j+2:] // the address is WARP's, not the user's exit
 		}
@@ -184,6 +203,16 @@ func (e *Engine) noteLine(at time.Time, msg string) {
 	if len(e.info.Lines) > keptLines {
 		e.info.Lines = e.info.Lines[len(e.info.Lines)-keptLines:]
 	}
+}
+
+// exitOf is what follows "masque exit: " or "gool exit: " in msg.
+func exitOf(msg string) (string, bool) {
+	for _, p := range []string{"masque exit: ", "gool exit: "} {
+		if i := strings.Index(msg, p); i >= 0 {
+			return msg[i+len(p):], true
+		}
+	}
+	return "", false
 }
 
 // Default is the process's engine.
@@ -340,6 +369,10 @@ func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []ev
 	defer close(done)
 	tried := 0  // ways tried in this round without a gateway
 	rounds := 0 // rounds in a row in which no way found a gateway
+	// kept is the way remembered or last ready (0: the first): when it
+	// finds no gateway the first way is next, and kept is skipped for the
+	// rest of the round.
+	kept := way
 	for attempt := 0; ctx.Err() == nil; attempt++ {
 		if !waitNetwork(ctx) {
 			return
@@ -353,7 +386,7 @@ func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []ev
 			return
 		}
 		if end.ready {
-			tried, rounds = 0, 0
+			tried, rounds, kept = 0, 0, way
 		}
 		if end.noGateway && (networkLost.Load() != lost || netstate.ReportedDown()) {
 			// The network went away during the search: no gateway could
@@ -370,12 +403,17 @@ func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []ev
 		if end.noGateway {
 			tried++
 			next := (way + 1) % len(ways)
+			if kept > 0 && way == kept {
+				next = 0
+			} else if kept > 0 && next == kept {
+				next = (next + 1) % len(ways)
+			}
 			if tried < len(ways) {
 				logx.Warn("WARP: no gateway answers way=%s; trying way=%s", ways[way].Name, ways[next].Name)
 				way, attempt = next, -1
 				continue
 			}
-			tried, way = 0, next
+			tried, way, kept = 0, next, 0
 			rounds++
 			wait := restartSteps[min(rounds-1, len(restartSteps)-1)]
 			logx.Warn("WARP: no gateway answers any way; trying again in %s", wait)
@@ -448,10 +486,7 @@ type runEnd struct {
 func (e *Engine) run(ctx context.Context, bin, dir, addr string, w evasion.Tunnel) (runEnd, error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	// HTTP/2 over TCP: networks that block Mozilla's servers tend to block
-	// QUIC too. The last gateway that worked is tried first.
-	args := append([]string{"--masque", "--h2", "--bind", addr}, w.Args...)
-	cmd := exec.CommandContext(runCtx, bin, args...)
+	cmd := exec.CommandContext(runCtx, bin, engineArgs(addr, w)...)
 	cmd.Dir = dir
 	cmd.Env = engineEnv(bin, append(append([]string{}, engineTuning...), w.Env...)...)
 	hideWindow(cmd)
@@ -467,7 +502,7 @@ func (e *Engine) run(ctx context.Context, bin, dir, addr string, w evasion.Tunne
 	// apps with child processes ended this one.
 	logx.Info("WARP: engine process started pid=%d way=%s", cmd.Process.Pid, w.Name)
 	var end runEnd
-	e.follow(out, func() {
+	e.follow(out, addr, func() {
 		end.ready = true
 	}, func() {
 		end.noGateway = true
@@ -491,8 +526,9 @@ func engineEnv(bin string, extra ...string) []string {
 }
 
 // follow reads the engine's log until it ends: the lines that say what
-// happened go to the core's log, the rest to the verbose one.
-func (e *Engine) follow(r io.Reader, markReady, noGateway func()) {
+// happened go to the core's log, the rest to the verbose one. Only the
+// listener on addr is ready: gool opens one of its own on the way.
+func (e *Engine) follow(r io.Reader, addr string, markReady, noGateway func()) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -506,7 +542,7 @@ func (e *Engine) follow(r io.Reader, markReady, noGateway func()) {
 		// a lost tunnel, and errors. The rest (every address a search
 		// tries) is on the app's WARP page and in the verbose log.
 		switch {
-		case strings.Contains(line, "socks5 server listening"):
+		case strings.HasSuffix(msg, "socks5 server listening on "+addr):
 			e.setReady(true)
 			markReady()
 			if w := e.Way(); e.way.Load() > 0 {
@@ -526,7 +562,7 @@ func (e *Engine) follow(r io.Reader, markReady, noGateway func()) {
 		case strings.Contains(line, " ERROR "),
 			strings.Contains(msg, "no usable"), strings.Contains(msg, "deadline reached"):
 			logx.Warn("WARP: %s", msg)
-		case strings.Contains(msg, "selected MASQUE gateway"), strings.Contains(msg, "masque exit:"),
+		case strings.Contains(msg, "selected MASQUE gateway"), strings.Contains(msg, "masque exit:"), strings.Contains(msg, "gool exit:"),
 			strings.Contains(msg, "still works; skipping scan"):
 			logx.Info("WARP: %s", msg)
 		default:

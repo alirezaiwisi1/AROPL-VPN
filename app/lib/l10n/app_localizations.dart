@@ -3471,6 +3471,18 @@ abstract class AppLocalizations {
   /// **'WARP isn\'t used.'**
   String get warpModeOffHint;
 
+  /// WARP settings: a switch for network.warp_gool, WARP's exit through a second hop (the engine's gool) so it is outside the user's country.
+  ///
+  /// In en, this message translates to:
+  /// **'Foreign WARP exit (gool)'**
+  String get warpGool;
+
+  /// WARP settings: under the gool switch; it is slower.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP leaves through a second hop outside your country. Slower.'**
+  String get warpGoolHint;
+
   /// Home page, after a connect through WARP was given up (the proxy is off again).
   ///
   /// In en, this message translates to:

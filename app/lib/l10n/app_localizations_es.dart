@@ -1973,6 +1973,12 @@ class AppLocalizationsEs extends AppLocalizations {
   String get warpModeOffHint => 'No se usa WARP.';
 
   @override
+  String get warpGool => 'Foreign WARP exit (gool)';
+
+  @override
+  String get warpGoolHint => 'WARP leaves through a second hop outside your country. Slower.';
+
+  @override
   String get failWarpGaveUp => 'WARP no pudo conectarse. Inténtelo de nuevo.';
 
   @override

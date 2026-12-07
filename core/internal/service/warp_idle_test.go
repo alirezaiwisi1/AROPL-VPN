@@ -19,7 +19,13 @@ const fakeWarp = "ARMAN_VPN_TEST_FAKE_WARP"
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakeWarp); mode != "" {
-		fmt.Println("[2026-12-02T12:00:00Z INFO  aether::socks] [+] socks5 server listening on 127.0.0.1:1")
+		bind := ""
+		for i, a := range os.Args[:len(os.Args)-1] {
+			if a == "--bind" {
+				bind = os.Args[i+1]
+			}
+		}
+		fmt.Println("[2026-12-02T12:00:00Z INFO  aether::socks] [+] socks5 server listening on " + bind)
 		if mode == "drop" {
 			time.Sleep(400 * time.Millisecond)
 			fmt.Println("[2026-12-02T12:00:01Z WARN  aether::masque] [-] MASQUE tunnel ended: test; reconnecting")
