@@ -6,9 +6,10 @@ import org.junit.Test
 
 class NetworkConnectivityTest {
     @Test
-    fun internetMustBeValidatedBeforeTheVpnTreatsItAsAvailable() {
-        assertTrue(hasPublicInternet(internet = true, validated = true))
-        assertFalse(hasPublicInternet(internet = true, validated = false))
-        assertFalse(hasPublicInternet(internet = false, validated = true))
+    fun anInternetNetworkCountsWithoutValidationButNotASignInPage() {
+        // Not validated (Google's check blocked) still counts: the core tries.
+        assertTrue(hasPublicInternet(internet = true, captivePortal = false))
+        assertFalse(hasPublicInternet(internet = true, captivePortal = true))
+        assertFalse(hasPublicInternet(internet = false, captivePortal = false))
     }
 }

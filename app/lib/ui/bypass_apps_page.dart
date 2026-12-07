@@ -228,6 +228,15 @@ class _BypassAppsPageState extends State<BypassAppsPage> {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
+                          if (routing.lockdownHint case final hint?) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              hint,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.error,
+                              ),
+                            ),
+                          ],
                           if (!routing.onlyChosen &&
                               routing.suggested.isNotEmpty) ...[
                             const SizedBox(height: 8),

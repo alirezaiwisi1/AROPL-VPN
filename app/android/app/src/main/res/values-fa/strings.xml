@@ -11,4 +11,8 @@
     <string name="widget_description">اتصال یا قطع اتصال با یک ضربه</string>
     <string name="widget_connect">برای اتصال ضربه بزنید</string>
     <string name="widget_disconnect">برای قطع اتصال ضربه بزنید</string>
+    <!-- Shown in the notification while Private DNS is strict (a hostname). -->
+    <string name="private_dns_strict">DNS خصوصی روی نام یک سرور تنظیم شده و سایت‌ها باز نمی‌شوند. در تنظیمات اندروید، DNS خصوصی را روی «خودکار» بگذارید.</string>
+    <!-- One line on the routing page while Android's VPN lockdown is on. -->
+    <string name="lockdown_hint">گزینهٔ «مسدود کردن اتصال‌های بدون VPN» اندروید روشن است: برنامه‌هایی که از VPN کنار گذاشته شده‌اند اینترنت ندارند.</string>
 </resources>

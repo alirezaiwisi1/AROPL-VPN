@@ -10,6 +10,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -25,8 +26,13 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal fun hasPublicInternet(internet: Boolean, validated: Boolean): Boolean =
-    internet && validated
+/**
+ * Whether a network counts as up for the core: it offers the internet and is
+ * no sign-in page. Android's VALIDATED is not needed: its check (Google's) is
+ * blocked on some filtered networks where the VPN's servers still work.
+ */
+internal fun hasPublicInternet(internet: Boolean, captivePortal: Boolean): Boolean =
+    internet && !captivePortal
 
 /**
  * The Go core (core/mobile, built into libs/core.aar by gomobile) runs in
@@ -84,7 +90,7 @@ class CoreService : VpnService() {
             }
             // It could not start: without it the VPN would hold the phone's
             // traffic and carry none of it.
-            if (Tun2Socks.ended()) {
+            if (Tun2Socks.ended() || (wantsTunnel && !Tun2Socks.started())) {
                 Log.e(TAG, "the VPN's tunnel ended; turning the VPN off")
                 turnOff(this@CoreService)
                 return
@@ -118,6 +124,18 @@ class CoreService : VpnService() {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
+    /** The network the VPN runs over, as watchNetwork last saw it. */
+    @Volatile
+    private var underlying: Network? = null
+
+    /** This session started the VPN's tunnel (watchCountry checks it stays up). */
+    @Volatile
+    private var wantsTunnel = false
+
+    /** Private DNS's server when it is set by name (strict), for the notification; null when not. */
+    @Volatile
+    private var privateDns: String? = null
+
     /**
      * Tells the core about the phone's network (apps may not read the route
      * table): lost, and back or another one, so the core reconnects to
@@ -135,6 +153,7 @@ class CoreService : VpnService() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var current: Network? = null
             private var lost = false
+            private var validated = false
 
             override fun onAvailable(network: Network) {
                 // Android delivers capabilities immediately afterward; reading them here races.
@@ -145,15 +164,19 @@ class CoreService : VpnService() {
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
                 val available = hasPublicInternet(
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
                 )
-                // Validation can disappear and return while Wi-Fi stays connected,
-                // without another onAvailable/onLost pair.
+                // Validation returning on the same Wi-Fi (no onAvailable/onLost
+                // pair) is often the internet coming back: reconnect at once.
+                val nowValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 val changed = (current != null && current != network) ||
                     (current == null && lost) ||
-                    (reportedDown != !available)
+                    (reportedDown != !available) ||
+                    (current == network && !validated && nowValidated)
                 current = network
+                underlying = network
                 lost = false
+                validated = nowValidated
                 setUnderlyingNetworks(arrayOf(network))
                 if (changed) {
                     mobile.Mobile.networkChanged(available)
@@ -165,10 +188,22 @@ class CoreService : VpnService() {
                 }
             }
 
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                // The user may set Private DNS to Automatic while connected.
+                if (network != current || !wantsTunnel || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+                val dns = properties.privateDnsServerName
+                if (dns != privateDns) {
+                    privateDns = dns
+                    refreshNotification()
+                }
+            }
+
             override fun onLost(network: Network) {
                 if (network != current) return // another one took over already
                 current = null
+                underlying = null
                 lost = true
+                validated = false
                 setUnderlyingNetworks(null)
                 mobile.Mobile.networkChanged(false)
                 reportedDown = true
@@ -208,7 +243,7 @@ class CoreService : VpnService() {
             caps != null &&
                 hasPublicInternet(
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
                 ) &&
                 !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         }
@@ -243,6 +278,8 @@ class CoreService : VpnService() {
                 if (usesVpn(this)) {
                     if (!startTunnel()) turnOff(this)
                 } else {
+                    wantsTunnel = false
+                    privateDns = null
                     stopTunnel()
                 }
             }
@@ -259,6 +296,16 @@ class CoreService : VpnService() {
             turnOff(this)
             return START_NOT_STICKY
         }
+        promoted = true
+        // Turned off before this ran: Android required the foreground first.
+        if (stopWhenPromoted) {
+            stopWhenPromoted = false
+            turnOff(this)
+            return START_NOT_STICKY
+        }
+        // From the start: a network change during startup reaches the core,
+        // and the first connect is not refused on last session's "no network".
+        watchNetwork()
         if (!startupRequested) {
             startupRequested = true
             startupGeneration++
@@ -300,7 +347,8 @@ class CoreService : VpnService() {
             main.post {
                 if (startupWorkerGeneration == generation) startupWorkerGeneration = null
                 if (generation != startupGeneration) {
-                    stopTunnel()
+                    // A newer start may own the tunnel now; only an abandoned one is stopped.
+                    if (!startupRequested && !on) stopTunnel()
                     if (!startupRequested && mobile.Mobile.running()) mobile.Mobile.setOn(false)
                     return@post
                 }
@@ -313,12 +361,10 @@ class CoreService : VpnService() {
                 }
                 on = true
                 connected = false
-                offline = reportedDown
                 QuickTile.refresh(this)
                 ConnectWidget.updateAll(this)
                 main.removeCallbacks(watchCountry)
                 main.post(watchCountry)
-                watchNetwork()
                 finishStart(null)
             }
         }
@@ -351,6 +397,8 @@ class CoreService : VpnService() {
     override fun onDestroy() {
         CrashReport.note("the VPN service ends")
         destroyed = true
+        promoted = false
+        lockdown = false
         cancelPendingStart(STARTUP_CANCELLED)
         main.removeCallbacks(watchCountry)
         // A notification posted at the last moment goes too.
@@ -388,16 +436,53 @@ class CoreService : VpnService() {
             applyApps(builder)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
             val tun = builder.establish() ?: return false
+            // A new interface forgets the last one's underlying network.
+            underlying?.let { setUnderlyingNetworks(arrayOf(it)) }
             if (!Tun2Socks.start(config, tun)) {
                 Log.e(TAG, "the VPN's tunnel did not start")
                 return false
             }
             tunnelUpAt = System.currentTimeMillis()
+            wantsTunnel = true
+            noteSystemVpnSettings()
             true
         } catch (e: Throwable) { // An Error too: the native library may not load.
             Log.e(TAG, "the VPN did not start", e)
             main.post { Toast.makeText(this, e.message ?: e.toString(), Toast.LENGTH_LONG).show() }
             false
+        }
+    }
+
+    /**
+     * Android settings that break the VPN's traffic, for the log and the user:
+     * Private DNS set to a server's name sends DNS to it on port 853, which
+     * the VPN does not carry, so nothing resolves; "Block connections without
+     * VPN" (lockdown) cuts off the apps left out of the VPN.
+     */
+    private fun noteSystemVpnSettings() {
+        val dns = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val connectivity = getSystemService(ConnectivityManager::class.java)
+                val network = underlying ?: connectivity.activeNetwork
+                network?.let { connectivity.getLinkProperties(it)?.privateDnsServerName }
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (dns != null) {
+            Log.w(TAG, "Private DNS is set to $dns: DNS cannot go through the VPN")
+            CrashReport.note("private DNS strict (hostname): DNS will fail through the VPN")
+        }
+        if (dns != privateDns) {
+            privateDns = dns
+            refreshNotification()
+        }
+        lockdown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isLockdownEnabled
+        if (lockdown) {
+            Log.w(TAG, "lockdown is on: apps left out of the VPN have no network")
+            CrashReport.note("always-on lockdown: apps left out of the VPN are blocked")
         }
     }
 
@@ -503,7 +588,8 @@ class CoreService : VpnService() {
         // proxy address (proxy mode) also while connecting, so the user sees
         // it is the proxy, not the VPN.
         val first = if (shownSpeed.isEmpty()) state else "$state  ·  $shownSpeed"
-        val text = if (shownProxy.isEmpty()) first else "$first\n${getString(R.string.notification_proxy, shownProxy)}"
+        val withProxy = if (shownProxy.isEmpty()) first else "$first\n${getString(R.string.notification_proxy, shownProxy)}"
+        val text = privateDns?.let { "$withProxy\n${getString(R.string.private_dns_strict)}" } ?: withProxy
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
@@ -548,6 +634,22 @@ class CoreService : VpnService() {
         const val MODE_PROXY = "proxy"
 
         private const val NO_NETWORK = "-"
+
+        /** The VPN service is in the foreground (Android's condition for stopping it). */
+        @Volatile
+        private var promoted = false
+
+        /** Turned off before the service's first start command ran: it stops once in the foreground. */
+        @Volatile
+        private var stopWhenPromoted = false
+
+        /**
+         * Android's "Block connections without VPN" is on, as the running VPN
+         * saw it: apps left out of it have no network (the routing page says so).
+         */
+        @Volatile
+        var lockdown = false
+            private set
 
         private const val SHOW_SPEED = "show_speed"
 
@@ -780,6 +882,13 @@ class CoreService : VpnService() {
             }
             if (onComplete != null) pendingStartCallbacks.add(onComplete)
             if (startupRequested) return
+            if (stopWhenPromoted) {
+                // The start command still on its way serves this start instead.
+                stopWhenPromoted = false
+                startupRequested = true
+                startupGeneration++
+                return
+            }
             startupRequested = true
             startupGeneration++
             val intent = Intent(context, CoreService::class.java)
@@ -805,12 +914,15 @@ class CoreService : VpnService() {
 
         /** Turns the VPN and the proxy off; the core keeps its API. */
         fun turnOff(context: Context) {
+            // Stopping a service started for the foreground before it got
+            // there makes Android kill the whole app: it stops itself then.
+            val early = startupRequested && !promoted
             cancelPendingStart(STARTUP_CANCELLED)
             stopTunnel()
             if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
             on = false
             connected = false
-            context.stopService(Intent(context, CoreService::class.java))
+            if (early) stopWhenPromoted = true else context.stopService(Intent(context, CoreService::class.java))
             QuickTile.refresh(context)
             ConnectWidget.updateAll(context)
         }
