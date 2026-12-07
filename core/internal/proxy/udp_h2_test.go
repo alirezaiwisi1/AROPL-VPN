@@ -789,3 +789,69 @@ func TestControllerRedialsADeadUDPConnection(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// A packet that waits in the queue while its stream ends is never written, so
+// the server never returns the part of the connection's send window it took:
+// writeCapsule gives it back, or the window shrinks for good.
+func TestADroppedCapsuleGivesItsWindowBack(t *testing.T) {
+	p := newFakeUDPProxy(t)
+	c := p.dial(t)
+	s := openStream(t, c, "peer.example", "443")
+	_ = s.Close() // the stream ends: its queued packets are dropped
+
+	const size = 1200
+	c.mu.Lock()
+	before := c.sendWindow
+	// What WritePacket does when it queues a capsule.
+	c.queued += size
+	c.sendWindow -= size
+	c.mu.Unlock()
+
+	if err := c.writeCapsule(udpH2Packet{stream: s, capsule: make([]byte, size)}); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	window, queued := c.sendWindow, c.queued
+	c.mu.Unlock()
+	if window != before {
+		t.Errorf("connection send window %d after a dropped capsule, want %d", window, before)
+	}
+	if queued != 0 {
+		t.Errorf("%d bytes still counted as queued", queued)
+	}
+}
+
+// A capsule that is written keeps its window taken: the server returns it.
+func TestAWrittenCapsuleKeepsItsWindowTaken(t *testing.T) {
+	p := newFakeUDPProxy(t)
+	p.noEcho.Store(true)
+	c := p.dial(t)
+	s := openStream(t, c, "peer.example", "443")
+	defer s.Close()
+
+	c.mu.Lock()
+	before := c.sendWindow
+	c.mu.Unlock()
+	if err := s.WritePacket(make([]byte, 1000)); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		p.mu.Lock()
+		n := len(p.packets)
+		p.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the packet did not arrive")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	c.mu.Lock()
+	window := c.sendWindow
+	c.mu.Unlock()
+	if window >= before {
+		t.Errorf("send window %d after a packet went out, want less than %d", window, before)
+	}
+}

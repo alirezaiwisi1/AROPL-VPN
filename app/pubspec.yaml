@@ -2,7 +2,7 @@ name: arman_vpn
 description: "Cross-platform shell for the Go VPN core"
 publish_to: 'none'
 
-version: 1.0.32+255
+version: 1.0.33+261
 
 environment:
   sdk: ^3.13.5

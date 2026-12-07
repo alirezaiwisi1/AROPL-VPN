@@ -504,6 +504,24 @@ func TestAnycastThroughProxy(t *testing.T) {
 	}
 }
 
+// An edge range of the whole internet is refused, and picking in a /1 stays
+// inside the range.
+func TestWideEdgeRanges(t *testing.T) {
+	for _, spec := range []string{"0.0.0.0/0", "::/0"} {
+		if _, _, err := ParseEdge(spec); err == nil {
+			t.Errorf("ParseEdge(%q) accepted a range of every address", spec)
+		}
+	}
+	for _, prefix := range []string{"0.0.0.0/1", "128.0.0.0/1", "192.0.2.0/24", "192.0.2.7/32"} {
+		p := netip.MustParsePrefix(prefix)
+		for range 200 {
+			if a := pickIn(p); !p.Contains(a) {
+				t.Fatalf("pickIn(%s) = %s, outside the range", prefix, a)
+			}
+		}
+	}
+}
+
 // NoteRecommended remembers the recommended location's anycast host (before
 // a stand-in or WARP's fixed location replaces it), and only that one.
 func TestNoteRecommendedRemembersTheAnycastHost(t *testing.T) {

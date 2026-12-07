@@ -390,11 +390,20 @@ func (c *udpH2Conn) writeLoop() {
 // writeCapsule writes a queued packet as DATA frames, unless its stream ended
 // meanwhile.
 func (c *udpH2Conn) writeCapsule(p udpH2Packet) error {
+	dropped := p.stream.stopped.Load() || p.stream.isDone()
 	c.mu.Lock()
 	c.queued -= len(p.capsule)
+	if dropped {
+		// WritePacket took this capsule's size from the connection's send
+		// window when it queued it. Nothing goes out, so the server will
+		// never give it back: without this, every packet that waits while
+		// its stream ends would shrink the window for good, until the
+		// connection's packets were all dropped.
+		c.sendWindow += int64(len(p.capsule))
+	}
 	maxFrame := int(c.maxFrameSize)
 	c.mu.Unlock()
-	if p.stream.stopped.Load() || p.stream.isDone() {
+	if dropped {
 		return nil
 	}
 	id := p.stream.id.Load()
