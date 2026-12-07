@@ -8,6 +8,7 @@
 package mobile
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -68,6 +69,10 @@ const (
 // the VPN's rule takes a place until tunUDPIdleTimeout, and an app sending to
 // many peers would otherwise fill them.
 const tunMaxSessions = 3000
+
+// tunCacheSize is how many names the library maps at once; it must fit in one
+// fakeSlice (2^14 - 1, hev refuses more).
+const tunCacheSize = 10000
 
 // Start runs the daemon with its data in dataDir (created when missing),
 // with the proxy on or off (SetOn). It returns once the daemon is started;
@@ -380,10 +385,11 @@ func TunConfig(mtu int32) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	config, err := tun2socksConfig(mtu, addr, user, password)
+	config, err := tun2socksConfig(mtu, addr, user, password, tunStarts)
 	if err != nil {
 		return "", err
 	}
+	tunStarts++
 	if err := securefile.WritePrivate(tunConfigFile, []byte(config)); err != nil {
 		return "", err
 	}
@@ -403,18 +409,34 @@ func StopTun() {
 	}
 }
 
-// tun2socksConfig is the library's configuration. DNS sent to the VPN's server
-// (CoreService.kt) is answered by the library with fake addresses, from the
-// range the core knows as such (tun.IsFake), and a connection to one reaches
-// the proxy with the name it stands for. pipeline: it sends the SOCKS5 handshake
+// tunStarts counts the tunnels TunConfig made (under mu).
+var tunStarts uint32
+
+// fakeSlice is the n-th tunnel's part of the fake range: one of its eight /18s
+// in turn. The library's map starts empty each time, so an address an app
+// cached from the last tunnel falls outside the new part: the library passes
+// it on as an address, the core refuses it as a forgotten fake, and the app
+// asks DNS again, instead of reaching whatever name the address means now.
+func fakeSlice(n uint32) (network, netmask string) {
+	network, _ = tun.FakeNet()
+	a := net.ParseIP(network).To4()
+	binary.BigEndian.PutUint32(a, binary.BigEndian.Uint32(a)+n%8<<14)
+	return a.String(), "255.255.192.0"
+}
+
+// tun2socksConfig is the library's configuration for the n-th tunnel. DNS sent
+// to the VPN's server (CoreService.kt) is answered by the library with fake
+// addresses, from a part (fakeSlice) of the range the core knows as such
+// (tun.IsFake), and a connection to one reaches the proxy with the name it
+// stands for. pipeline: it sends the SOCKS5 handshake
 // in one go; otherwise the kernel holds each of its first two messages for 200
 // ms (MSG_MORE), which every new connection would wait for.
-func tun2socksConfig(mtu int32, listener, user, password string) (string, error) {
+func tun2socksConfig(mtu int32, listener, user, password string, n uint32) (string, error) {
 	host, port, err := net.SplitHostPort(listener)
 	if err != nil {
 		return "", err
 	}
-	network, netmask := tun.FakeNet()
+	network, netmask := fakeSlice(n)
 	return fmt.Sprintf(`tunnel:
   mtu: %d
 socks5:
@@ -429,11 +451,11 @@ mapdns:
   port: 53
   network: %s
   netmask: %s
-  cache-size: 10000
+  cache-size: %d
 misc:
   connect-timeout: %d
   tcp-read-write-timeout: %d
   udp-read-write-timeout: %d
   max-session-count: %d
-`, mtu, host, port, user, password, network, netmask, tunConnectTimeout, tunIdleTimeout, tunUDPIdleTimeout, tunMaxSessions), nil
+`, mtu, host, port, user, password, network, netmask, tunCacheSize, tunConnectTimeout, tunIdleTimeout, tunUDPIdleTimeout, tunMaxSessions), nil
 }
