@@ -111,9 +111,9 @@ func superviseLines(t *testing.T, before func(), d time.Duration) int {
 // With several ways, rounds that found no gateway wait longer each time
 // (they stayed at the first step).
 func TestSuperviseBacksOffRounds(t *testing.T) {
-	old := restartSteps
-	restartSteps = []time.Duration{10 * time.Millisecond, 5 * time.Second}
-	t.Cleanup(func() { restartSteps = old })
+	old := roundSteps
+	roundSteps = []time.Duration{10 * time.Millisecond, 5 * time.Second}
+	t.Cleanup(func() { roundSteps = old })
 	// Two rounds of two runs (300 ms each), then a 5 s wait.
 	if n := superviseLines(t, func() {}, 2500*time.Millisecond); n > 4 {
 		t.Fatalf("%d runs in 2.5 s; the second round's wait was skipped", n)

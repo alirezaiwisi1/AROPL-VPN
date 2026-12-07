@@ -175,7 +175,6 @@ Only the relay's local `?health=1` endpoint is requested. Success requires HTTP 
 | Log buffer and stream | [loghub.go](../internal/logx/loghub.go) |
 | Supervisor and account/settings operations | [daemon.go](../internal/service/daemon.go), [engine.go](../internal/service/engine.go) |
 | Page, styles, script | [web/](../internal/service/web/index.html) |
-| The app's updates (download, install) | [update.go](../internal/service/update.go), [internal/update](../internal/update/update.go) |
 | TUN mode state and the TUN's SOCKS listener | [tun.go](../internal/service/tun.go) |
 
 Tests: `internal/service/dashboard_test.go` (request policy, login, settings, accounts, sign-in with code retry, logs, connection test).

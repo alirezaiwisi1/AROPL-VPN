@@ -70,6 +70,10 @@ func Available() bool {
 // gateway, or the network may be gone for a while.
 var restartSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
 
+// roundSteps space the rounds in which no way found a gateway (WARP blocked
+// on a connected network): longer at the end, as each round scans for minutes.
+var roundSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
+
 // gool is network.warp_gool: WARP's exit through a second, WireGuard, hop
 // inside the MASQUE tunnel ("--gool"), so it is not in the user's country.
 var gool atomic.Bool
@@ -415,7 +419,7 @@ func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []ev
 			}
 			tried, way, kept = 0, next, 0
 			rounds++
-			wait := restartSteps[min(rounds-1, len(restartSteps)-1)]
+			wait := roundSteps[min(rounds-1, len(roundSteps)-1)]
 			logx.Warn("WARP: no gateway answers any way; trying again in %s", wait)
 			select {
 			case <-ctx.Done():

@@ -135,7 +135,7 @@ Sources: core side `internal/desktop/tun.go` (`tunSync`: dial, hello, update an 
 
 ## Change the app's updates
 
-Sources: `internal/update` (download, check, `Apply`, swap, the update folder; `process_windows.go`, `process_unix.go`, `process_linux.go`, and `process_darwin.go` for the lock, the wait, and the starts; `untar.go` for the Linux and macOS archives), `internal/service/update.go` (API, download transports), `internal/desktop/app.go` (the updater, the reconnect, the TUN service refresh), `internal/signing`, `tools/sign`; the app's `app/lib/core/updates.dart`; CI's release job signs `SHA256SUMS.txt`.
+Sources: the app's `app/lib/core/updates.dart` (finds the release and opens its APK; the desktop updater in `internal/update` is gone); CI's release job signs `SHA256SUMS.txt`.
 
 - Install only what the signed list names, and only a newer version; re-check the package before installing. Never run the release's Setup for an update (its rollback keeps replaced files).
 - Never touch `user-data`, the portable marker, or Setup's uninstaller, nor anything in the app's folder that the new version does not replace; every failure must leave the old version whole and runnable.

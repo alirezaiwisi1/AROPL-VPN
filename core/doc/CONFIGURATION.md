@@ -60,7 +60,6 @@ Should Mozilla start enforcing the lock, the server of a chosen location refuses
 | `logs/arman-vpn-YYYY-MM-DD.log` | `logx` (`dailyFile`) | Log lines, one file per local day; the last seven days are kept and the oldest is deleted when the eighth day starts; a day's file stops at 10 MiB | No (redacted) |
 | `routing/geosite.dat`, `routing/geoip.dat` | `routing.Download` | v2ray domain and network lists for routing, downloaded again every `routing.update_interval` | No |
 | `dashboard.key` | Dashboard | Random key that signs the dashboard's session cookies; deleting it signs every browser out | Yes (dashboard access) |
-| `update/` | [internal/update](../internal/update/update.go) | The desktop app's own update (Windows, Linux, macOS): `<version>/` (the release's signed `SHA256SUMS.txt`, its `.sig`, and the app's zip or tar.gz, once downloaded; kept until installed or replaced), and while one installs `new/` (the unpacked package; `new.part/` while it unpacks), `backup/` (the replaced files), `updater/` (the copy of the core running `-update`), `pending.json`, and `result.json`; the next start removes all but a newer downloaded version | No |
 | `.tray.lock` | Linux tray | Single-instance lock | No |
 
 All files are written atomically with owner-only permissions on POSIX (`securefile.WritePrivate`); on Windows they inherit the data folder's permissions, with no special access list.

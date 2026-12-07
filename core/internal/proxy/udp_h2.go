@@ -62,15 +62,21 @@ const (
 	udpH2DefaultStreams = 100
 )
 
+// udpH2PingEvery spaces the keepalive PINGs; a connection silent for
+// udpH2DeadAfter counts as dead (its flows reopen on their next packet).
+// udpH2IdleClose closes a connection without streams: nothing is kept open
+// toward Mozilla when no program sends UDP. Atomic time.Durations: tests
+// shorten them while an earlier test's keepalive still reads them.
+var udpH2PingEvery, udpH2DeadAfter, udpH2IdleClose atomic.Int64
+
+func init() {
+	udpH2PingEvery.Store(int64(5 * time.Second))
+	udpH2DeadAfter.Store(int64(15 * time.Second))
+	udpH2IdleClose.Store(int64(time.Minute))
+}
+
 // Vars so that tests can shorten them.
 var (
-	// udpH2PingEvery spaces the keepalive PINGs; a connection silent for
-	// udpH2DeadAfter counts as dead (its flows reopen on their next packet).
-	udpH2PingEvery = 5 * time.Second
-	udpH2DeadAfter = 15 * time.Second
-	// udpH2IdleClose closes a connection without streams: nothing is kept
-	// open toward Mozilla when no program sends UDP.
-	udpH2IdleClose = time.Minute
 	// udpH2WriteTimeout bounds one write to the network.
 	udpH2WriteTimeout = 15 * time.Second
 	// udpH2OpenTimeout bounds waiting for the answer to a CONNECT-UDP.
@@ -314,7 +320,7 @@ func (c *udpH2Conn) ended() bool {
 // keepAlive PINGs the server so that a connection the network stopped
 // carrying is found, and closes the connection when nothing uses it.
 func (c *udpH2Conn) keepAlive() {
-	ticker := time.NewTicker(udpH2PingEvery)
+	ticker := time.NewTicker(time.Duration(udpH2PingEvery.Load()))
 	defer ticker.Stop()
 	for {
 		select {
@@ -322,7 +328,7 @@ func (c *udpH2Conn) keepAlive() {
 			return
 		case <-ticker.C:
 		}
-		if since := time.Since(time.Unix(0, c.lastRead.Load())); since > udpH2DeadAfter && (c.uploading == nil || !c.uploading()) {
+		if since := time.Since(time.Unix(0, c.lastRead.Load())); since > time.Duration(udpH2DeadAfter.Load()) && (c.uploading == nil || !c.uploading()) {
 			logx.Debug("upstream UDP connection silent; closing it proxy=%s silent=%s", c.authority, since.Round(time.Second))
 			c.fail(errUDPConnClosed)
 			return
@@ -332,7 +338,7 @@ func (c *udpH2Conn) keepAlive() {
 		quiet := time.Since(c.idleSince)
 		draining := c.draining
 		c.mu.Unlock()
-		if idle && (draining || quiet > udpH2IdleClose) {
+		if idle && (draining || quiet > time.Duration(udpH2IdleClose.Load())) {
 			logx.Debug("upstream UDP connection unused; closing it proxy=%s", c.authority)
 			c.fail(errUDPConnClosed)
 			return

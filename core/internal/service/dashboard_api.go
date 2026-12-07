@@ -19,7 +19,6 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/serverlist"
-	"github.com/armanlife/arman-vpn-client/core/internal/update"
 	"github.com/armanlife/arman-vpn-client/core/internal/version"
 )
 
@@ -167,9 +166,6 @@ type StatusView struct {
 	// core on Windows); Tun is then the TUN mode's state.
 	TunSupported bool       `json:"tun_supported,omitempty"`
 	Tun          *TunStatus `json:"tun,omitempty"`
-	// Update is the desktop app's update (update.go), when this copy
-	// updates itself.
-	Update *update.Status `json:"update,omitempty"`
 	// AutoConnecting: the app's auto-connect tests the connection, and the
 	// system proxy waits for a passed test (autoconnect.go).
 	AutoConnecting bool `json:"auto_connecting,omitempty"`
@@ -229,10 +225,6 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.SystemProxyRetake = d.systemProxyRetakes.Load()
 	view.TunSupported = d.TunSupported
 	view.Tun = d.tunStatus(cfg)
-	if d.Updater != nil {
-		status := d.Updater.Status()
-		view.Update = &status
-	}
 	view.Notices = d.notices.Since(time.Now().Add(-noticeWindow))
 	engine := d.engine
 	if engine != nil {

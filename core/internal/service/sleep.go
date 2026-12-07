@@ -208,6 +208,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	server, _ := e.selection()
 	var controller *proxy.Controller
 	var err error
+	expireWarpFallback(d.config().Network)
 	if netstate.ReportedDown() {
 		err = proxy.ErrNoNetwork
 	} else if warpOnly(d.config().Network) {

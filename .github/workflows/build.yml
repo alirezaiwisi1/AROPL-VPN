@@ -105,8 +105,9 @@ jobs:
         run: |
           go vet ./...
           go test $(go list ./... | grep -v '/internal/service$')
-          # The service's goroutines share settings: with the race detector.
-          go test -race ./internal/service/
+          # The service's goroutines share settings, and the proxy's
+          # sessions and flows run side by side: with the race detector.
+          go test -race ./internal/service/ ./internal/proxy/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
