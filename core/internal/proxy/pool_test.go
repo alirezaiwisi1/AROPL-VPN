@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 )
 
 func TestProxySessionPoolDistributesTunnels(t *testing.T) {
@@ -367,5 +369,30 @@ func TestProxySessionPoolReplenishesBrokenSession(t *testing.T) {
 	}
 	if got := replacement.openCount.Load(); got == 0 {
 		t.Fatal("expected replenished session to receive a tunnel")
+	}
+}
+
+// With no network reported, a dead slot is not dialed for: nothing to
+// connect over (and no handshake every 10 s through an outage).
+func TestProxySessionPoolDoesNotReplenishWithoutNetwork(t *testing.T) {
+	netstate.Report(false)
+	t.Cleanup(func() { netstate.Report(true) })
+	var created atomic.Int32
+	pool, err := newProxySessionPool(1, func() (proxySession, error) {
+		if created.Add(1) == 1 {
+			return &fakeProxySession{openErr: errors.New("transport closed")}, nil
+		}
+		return &fakeProxySession{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if conn, err := pool.OpenTunnel("example.com:443"); err == nil {
+		_ = conn.Close()
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := created.Load(); got != 1 {
+		t.Fatalf("created %d sessions with no network", got)
 	}
 }

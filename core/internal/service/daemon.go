@@ -24,7 +24,6 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
 	"github.com/armanlife/arman-vpn-client/core/internal/serverlist"
 	"github.com/armanlife/arman-vpn-client/core/internal/sysinfo"
-	"github.com/armanlife/arman-vpn-client/core/internal/update"
 	"github.com/armanlife/arman-vpn-client/core/internal/version"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
@@ -186,9 +185,6 @@ type Daemon struct {
 	// (GET /api/tun/programs); nil where there is none to make (only the
 	// desktop app's core on Windows and Linux lists them).
 	RunningPrograms func() ([]RunningProgram, error)
-	// Updater installs new versions of the desktop app (update.go); nil
-	// when this copy does not update itself (update.Supported).
-	Updater *update.Manager
 	// tun is the TUN mode's listener and state (tun.go).
 	tun struct {
 		mu             sync.Mutex
@@ -786,6 +782,20 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
+	if always {
+		return
+	}
+	// The old session stays dead on a phone (no idle sleep): drop it, so the
+	// next connection wakes the engine (wake → connectWithWarp, and WARP).
+	engine.idle.mu.Lock()
+	drop := engine.controller == controller && d.networkChanges.Load() == change
+	if drop {
+		engine.controller, engine.idle.sleeping = nil, time.Now()
+	}
+	engine.idle.mu.Unlock()
+	if drop {
+		_ = controller.Close()
+	}
 }
 
 // waitWarpFor waits (up to warpReadyWait) for WARP's tunnel, until the

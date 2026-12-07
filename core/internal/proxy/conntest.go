@@ -176,6 +176,7 @@ func RunConnectionTest(opener tunnelOpener, target string, exitTimeout, timeout 
 func (c *Controller) HTTPClient(timeout time.Duration) *http.Client {
 	transport := &http.Transport{
 		Proxy:               nil,
+		DisableKeepAlives:   true, // a transport per use: an idle tunnel would stay open
 		TLSHandshakeTimeout: timeout,
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 		DialContext: func(ctx context.Context, _, authority string) (net.Conn, error) {

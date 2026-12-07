@@ -161,10 +161,14 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 
 // tunnelDeadEnd reports an address that leads nowhere through the VPN: the VPN
 // interface's own, a filtering DNS's answer from before the VPN started, or a
-// fake address forgotten since (its name is gone with a restart).
+// fake address forgotten since (its name is gone with a restart); and Meta's
+// IPv6 network, so the Facebook app falls back to IPv4 at once.
 func tunnelDeadEnd(ip netip.Addr) bool {
-	return tun.IsVPNAddress(ip) || tun.IsFilterAddress(ip) || tun.IsFake(ip)
+	return tun.IsVPNAddress(ip) || tun.IsFilterAddress(ip) || tun.IsFake(ip) || metaIPv6.Contains(ip)
 }
+
+// metaIPv6 is Meta's IPv6 network (AS32934, config.DefaultWarpRules).
+var metaIPv6 = netip.MustParsePrefix("2a03:2880::/32")
 
 // TunnelAllowsUDP reports whether the VPN sends UDP to host:port to the proxy:
 // DNS, which the proxy answers itself; a port the VPN carries (VPNUDPPorts),

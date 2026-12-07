@@ -173,10 +173,11 @@ class CoreService : VpnService() {
                 val changed = (current != null && current != network) ||
                     (current == null && lost) ||
                     (reportedDown != !available)
+                // Only for another network: a signal or bandwidth update needs no binder call.
+                if (current != network) setUnderlyingNetworks(arrayOf(network))
                 current = network
                 underlying = network
                 lost = false
-                setUnderlyingNetworks(arrayOf(network))
                 if (changed) {
                     mobile.Mobile.networkChanged(available)
                     reportedDown = !available

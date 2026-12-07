@@ -724,9 +724,10 @@ func TestWatchedConnKnowsAnUpload(t *testing.T) {
 // association the far side dropped) gets a new tunnel while the client
 // still sends, instead of staying deaf until it goes quiet.
 func TestSOCKSUDPRecyclesAFlowThatOnlySends(t *testing.T) {
-	oldCheck, oldDead := udpFlowCheck, udpHalfDead
-	udpFlowCheck, udpHalfDead = 20*time.Millisecond, 100*time.Millisecond
-	t.Cleanup(func() { udpFlowCheck, udpHalfDead = oldCheck, oldDead })
+	oldCheck, oldDead := udpFlowCheck.Load(), udpHalfDead.Load()
+	udpFlowCheck.Store(int64(20 * time.Millisecond))
+	udpHalfDead.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { udpFlowCheck.Store(oldCheck); udpHalfDead.Store(oldDead) })
 	opener := &fakeUDPOpener{}
 	_, addr := socksUDPServer(t, opener)
 	a := associate(t, addr)
@@ -764,9 +765,10 @@ func TestSOCKSUDPRecyclesAFlowThatOnlySends(t *testing.T) {
 
 // A flow that never had a reply (a one-way stream) is left alone.
 func TestSOCKSUDPKeepsAFlowThatNeverHadAReply(t *testing.T) {
-	oldCheck, oldDead := udpFlowCheck, udpHalfDead
-	udpFlowCheck, udpHalfDead = 20*time.Millisecond, 100*time.Millisecond
-	t.Cleanup(func() { udpFlowCheck, udpHalfDead = oldCheck, oldDead })
+	oldCheck, oldDead := udpFlowCheck.Load(), udpHalfDead.Load()
+	udpFlowCheck.Store(int64(20 * time.Millisecond))
+	udpHalfDead.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { udpFlowCheck.Store(oldCheck); udpHalfDead.Store(oldDead) })
 	opener := &deafOpener{}
 	_, addr := socksUDPServer(t, opener)
 	a := associate(t, addr)
