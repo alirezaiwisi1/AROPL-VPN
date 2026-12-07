@@ -19,13 +19,20 @@ import (
 // destination. Each destination is a flow with a tunnel of its own, opened
 // with its first packet. The association ends with the TCP connection.
 
+// udpFlowIdle closes a destination without packets for this long;
+// udpFlowCheck spaces the looks for idle flows. udpHalfDead recycles a
+// flow's tunnel that got replies before but none for this long while the
+// client still sends (a WARP association or stream the far side dropped
+// silently): a call's incoming audio would stay dead. Tests change them.
+var (
+	udpFlowIdle  = 2 * time.Minute
+	udpFlowCheck = 15 * time.Second
+	udpHalfDead  = 25 * time.Second
+)
+
 const (
 	socksCmdUDP = 0x03
 
-	// udpFlowIdle closes a destination without packets for this long.
-	udpFlowIdle = 2 * time.Minute
-	// udpFlowCheck spaces the looks for idle flows.
-	udpFlowCheck = 15 * time.Second
 	// udpMaxFlows bounds one association's destinations; the one unused for
 	// longest makes room for a new one.
 	udpMaxFlows = 128
@@ -207,6 +214,8 @@ func (a *udpAssociation) closeIdle() {
 			if time.Since(time.Unix(0, f.lastUsed.Load())) > udpFlowIdle {
 				delete(a.flows, target)
 				go f.close()
+			} else if f.halfDead() {
+				go f.recycle()
 			}
 		}
 		a.mu.Unlock()
@@ -232,6 +241,9 @@ type udpFlow struct {
 	// header starts each reply to the client.
 	header   []byte
 	lastUsed atomic.Int64
+	// lastRecv is when the current tunnel last brought a reply; 0 before
+	// its first.
+	lastRecv atomic.Int64
 
 	mu      sync.Mutex
 	tunnel  UDPTunnel
@@ -320,6 +332,7 @@ func (f *udpFlow) open() {
 		return
 	}
 	f.tunnel, f.tracked = tunnel, tracked
+	f.lastRecv.Store(0)
 	f.mu.Unlock()
 	transport := ""
 	if a.s.Transport != nil {
@@ -348,7 +361,9 @@ func (f *udpFlow) readTunnel(tunnel UDPTunnel, tracked *trackedConn) {
 			f.tunnelEnded(tunnel, err)
 			return
 		}
-		f.lastUsed.Store(time.Now().UnixNano())
+		now := time.Now().UnixNano()
+		f.lastUsed.Store(now)
+		f.lastRecv.Store(now)
 		tracked.addDown(n)
 		a.mu.Lock()
 		peer := a.peer
@@ -358,6 +373,31 @@ func (f *udpFlow) readTunnel(tunnel UDPTunnel, tracked *trackedConn) {
 			return
 		}
 	}
+}
+
+// halfDead: the tunnel had replies, none for udpHalfDead, and the client
+// sent since the last look.
+func (f *udpFlow) halfDead() bool {
+	recv := f.lastRecv.Load()
+	return recv != 0 && time.Since(time.Unix(0, recv)) > udpHalfDead &&
+		time.Since(time.Unix(0, f.lastUsed.Load())) < udpFlowCheck
+}
+
+// recycle closes a half-dead tunnel; the client's next packet opens a new
+// one at once.
+func (f *udpFlow) recycle() {
+	f.mu.Lock()
+	tunnel, tracked := f.tunnel, f.tracked
+	if tunnel == nil || f.closed {
+		f.mu.Unlock()
+		return
+	}
+	f.tunnel, f.tracked = nil, nil
+	f.lastRecv.Store(0)
+	f.mu.Unlock()
+	_ = tunnel.Close()
+	f.a.s.Conns.end(tracked)
+	logx.Info("UDP tunnel recycled: no reply while sending client=%s target=%s", f.a.clientAddr, logx.Target(f.target))
 }
 
 // tunnelEnded forgets a tunnel that ended; the next packet opens a new one.

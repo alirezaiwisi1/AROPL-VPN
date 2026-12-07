@@ -160,6 +160,9 @@ func (a *UDPAssociation) Send(target string, p []byte) error {
 	return err
 }
 
+// recvMaxFails is how many read errors in a row end Recv.
+const recvMaxFails = 20
+
 // Recv reads the next reply into b (a longer one is cut), and who it comes
 // from, as Send's target names it.
 func (a *UDPAssociation) Recv(b []byte) (int, string, error) {
@@ -167,17 +170,18 @@ func (a *UDPAssociation) Recv(b []byte) (int, string, error) {
 		a.buf = make([]byte, 65535+262)
 	}
 	buf := a.buf
-	for {
+	for fails := 0; ; {
 		n, err := a.conn.Read(buf)
 		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
+			// An ICMP unreachable from the relay's socket, on some systems,
+			// is one lost packet; a relay that keeps refusing is gone.
+			if fails++; errors.Is(err, net.ErrClosed) || fails >= recvMaxFails {
 				return 0, "", err
 			}
-			// An ICMP unreachable from the relay's socket, on some systems;
-			// a closed relay also ends the TCP connection.
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
+		fails = 0
 		from, payload, ok := parseSOCKS5UDP(buf[:n])
 		if !ok {
 			continue
