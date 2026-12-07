@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
+	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
@@ -232,23 +233,24 @@ func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 }
 
 // warpRace readies the fake engine for connectWithWarp: off, not carrying
-// the connections, in a folder of its own.
+// the connections (newTestDaemon gives it a folder of its own).
 func warpRace(t *testing.T) *Daemon {
 	t.Helper()
 	d := startFakeWarp(t, "ready", time.Minute)
 	warp.Default.Stop()
 	warpActive.Store(false)
-	oldDir := warpDir
-	warpDir = t.TempDir()
-	t.Cleanup(func() { warpDir = oldDir; warp.SetGool(false) })
+	t.Cleanup(func() { warp.SetGool(false) })
 	d.cfg.Network.WarpEnabled = true
 	return d
 }
 
-// WARP getting its tunnel first ends the direct try at once, connects
-// through WARP, and the network is remembered as needing it.
+// WARP with its tunnel ends a direct try still hanging after warpWinAfter,
+// connects through WARP, and the network is remembered as needing it.
 func TestWarpRaceWarpFirstCancelsDirect(t *testing.T) {
 	d := warpRace(t)
+	old := warpWinAfter
+	warpWinAfter = 300 * time.Millisecond
+	t.Cleanup(func() { warpWinAfter = old })
 	var calls int
 	var directCancelled, throughWarp bool
 	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
@@ -269,6 +271,33 @@ func TestWarpRaceWarpFirstCancelsDirect(t *testing.T) {
 	}
 	if d.warpNeededOn.Load() != d.networkChanges.Load()+1 {
 		t.Fatal("the network was not remembered as needing WARP")
+	}
+}
+
+// A healthy direct connect slower than WARP (3 s, within warpWinAfter)
+// wins: WARP does not end it, is stopped, and nothing is remembered.
+func TestWarpRaceSlowHealthyDirectWins(t *testing.T) {
+	d := warpRace(t)
+	var calls int
+	var directCancelled bool
+	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
+		calls++
+		select {
+		case <-ctx.Done():
+			directCancelled = true
+			return nil, ctx.Err()
+		case <-time.After(3 * time.Second):
+			return nil, nil
+		}
+	})
+	if err != nil || calls != 1 || directCancelled || warpActive.Load() {
+		t.Fatalf("err=%v calls=%d directCancelled=%t warpActive=%t", err, calls, directCancelled, warpActive.Load())
+	}
+	if !waitWarp(false, 3*time.Second) {
+		t.Fatal("the WARP engine still runs after the direct connection won")
+	}
+	if d.warpNeededOn.Load() != 0 || evasion.NetworkMemory().Needed(warpDir(), d.operator(context.Background()).key) {
+		t.Fatal("the network was remembered as needing WARP")
 	}
 }
 
@@ -296,7 +325,7 @@ func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	if err != nil || calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
-	d.networkChanges.Add(1)
+	d.networkChange(true)
 	if d.warpNeededOn.Load() == d.networkChanges.Load()+1 {
 		t.Fatal("still remembered on another network")
 	}
