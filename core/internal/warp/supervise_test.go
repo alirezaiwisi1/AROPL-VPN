@@ -2,12 +2,15 @@ package warp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
+	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 )
 
 // fakeEngine makes this test binary stand in for the engine: run with it
@@ -16,9 +19,17 @@ import (
 const fakeEngine = "ARMAN_VPN_TEST_FAKE_WARP"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(fakeEngine) == "no-gateway" {
+	switch os.Getenv(fakeEngine) {
+	case "no-gateway":
 		time.Sleep(300 * time.Millisecond)
 		fmt.Println("[2026-12-02T12:00:00Z WARN  aether::masque] [-] no usable MASQUE gateway found: test")
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "ready-lost": // a tunnel at 300 ms, lost at 600 ms
+		time.Sleep(300 * time.Millisecond)
+		fmt.Println("[x INFO  aether::socks] [+] socks5 server listening on 127.0.0.1:1")
+		time.Sleep(300 * time.Millisecond)
+		fmt.Println("[x WARN  aether::masque] [-] MASQUE tunnel ended: test; reconnecting")
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
@@ -40,7 +51,7 @@ func superviseWay(t *testing.T, during func()) int32 {
 	e.ways.Store(&ways)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ways, 0, done, make(chan struct{}))
+	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ways, 0, done)
 	time.Sleep(100 * time.Millisecond)
 	during()
 	time.Sleep(time.Second) // the scan fails at 300 ms; the next way would start at once
@@ -58,5 +69,122 @@ func TestSuperviseWayAfterNetworkLoss(t *testing.T) {
 	}
 	if way := superviseWay(t, NoteNetworkLost); way != 0 {
 		t.Fatalf("no gateway while the network was away: way %d, want the same one", way)
+	}
+}
+
+// superviseLines runs supervise on the fake engine (no gateway, two ways)
+// for d and returns how many of its log lines came, one per run.
+func superviseLines(t *testing.T, before func(), d time.Duration) int {
+	t.Helper()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeEngine, "no-gateway")
+	ways := []evasion.Tunnel{{Name: "plain"}, {Name: "fragment"}}
+	e := &Engine{}
+	e.ways.Store(&ways)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ways, 0, done)
+	before()
+	time.Sleep(d)
+	cancel()
+	<-done
+	n := 0
+	for _, l := range e.Info().Lines {
+		if strings.Contains(l, noGatewayLine) {
+			n++
+		}
+	}
+	return n
+}
+
+// With several ways, rounds that found no gateway wait longer each time
+// (they stayed at the first step).
+func TestSuperviseBacksOffRounds(t *testing.T) {
+	old := restartSteps
+	restartSteps = []time.Duration{10 * time.Millisecond, 5 * time.Second}
+	t.Cleanup(func() { restartSteps = old })
+	// Two rounds of two runs (300 ms each), then a 5 s wait.
+	if n := superviseLines(t, func() {}, 2500*time.Millisecond); n > 4 {
+		t.Fatalf("%d runs in 2.5 s; the second round's wait was skipped", n)
+	}
+}
+
+// While the phone reports no network, the engine is not started again.
+func TestSuperviseWaitsForNetwork(t *testing.T) {
+	oldPoll := networkPoll
+	networkPoll = 20 * time.Millisecond
+	t.Cleanup(func() { networkPoll = oldPoll; netstate.Report(true) })
+	netstate.Report(false)
+	if n := superviseLines(t, func() {}, time.Second); n != 0 {
+		t.Fatalf("%d runs while the network is down", n)
+	}
+	if n := superviseLines(t, func() { time.Sleep(100 * time.Millisecond); netstate.Report(true) }, time.Second); n == 0 {
+		t.Fatal("no run once the network is back")
+	}
+}
+
+// startFake starts e on the fake engine in mode.
+func startFake(t *testing.T, e *Engine, mode string) {
+	t.Helper()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeEngine, mode)
+	SetBinary(bin)
+	t.Cleanup(func() { e.Stop(); SetBinary("") })
+	if _, err := e.StartWith(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitReadyAsync runs WaitReady with a 3 s bound and gives its answer.
+func waitReadyAsync(e *Engine) chan error {
+	ch := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		ch <- e.WaitReady(ctx)
+	}()
+	return ch
+}
+
+// WaitReady ends when the engine is stopped, follows a restart, and
+// answers only while there is a tunnel now.
+func TestWaitReady(t *testing.T) {
+	e := &Engine{}
+	startFake(t, e, "no-gateway")
+	ch := waitReadyAsync(e)
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	e.Stop()
+	if err := <-ch; !errors.Is(err, errStopped) || time.Since(start) > time.Second {
+		t.Fatalf("stopped: %v after %s", err, time.Since(start))
+	}
+
+	e = &Engine{}
+	startFake(t, e, "ready-lost")
+	ch = waitReadyAsync(e)
+	time.Sleep(100 * time.Millisecond)
+	dir := t.TempDir()
+	e.Stop()
+	if _, err := e.StartWith(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ch; err != nil {
+		t.Fatalf("restarted: %v", err)
+	}
+
+	time.Sleep(700 * time.Millisecond) // the tunnel is lost by now
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := e.WaitReady(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lost tunnel: %v", err)
+	}
+	if e.NotReadyFor() <= 0 {
+		t.Fatal("NotReadyFor while without a tunnel")
 	}
 }

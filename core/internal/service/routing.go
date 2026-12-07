@@ -137,6 +137,7 @@ func (d *Daemon) DirectApps() []string {
 // answers itself; a port Mozilla's proxy carries (and GitHub's SSH, which goes
 // to its HTTPS port); or a destination that goes directly (any port): the local
 // network's, or one the routing sends so.
+// While WARP alone carries the connections, any port goes.
 // Others are refused at once rather than tried: Mozilla would refuse them, and
 // they must not go out directly. So are the addresses that lead nowhere
 // (tunnelDeadEnd), so that the app asks for the name again.
@@ -146,6 +147,10 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 	}
 	if ip, err := netip.ParseAddr(host); err == nil && tunnelDeadEnd(ip) {
 		return false
+	}
+	// WARP alone carries any port: Mozilla is not in the path.
+	if warpOnly(d.config().Network) && warpActive.Load() {
+		return true
 	}
 	if proxy.Carried(host, port) || proxy.LocalAddress(host) {
 		return true
