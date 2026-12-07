@@ -170,3 +170,22 @@ func TestReleasingConnKeepsHalfClose(t *testing.T) {
 		t.Fatalf("released %d", released)
 	}
 }
+
+// On a phone (no idle sleep) a session that cannot reconnect on the new
+// network is dropped, so the next connection wakes the engine (and WARP)
+// instead of failing on the dead one.
+func TestFailedReconnectOnNewNetworkDropsTheSession(t *testing.T) {
+	d, e, wakes := sleepyEngine(t, 0)
+	old := networkSettleSteps
+	networkSettleSteps = []time.Duration{0}
+	t.Cleanup(func() { networkSettleSteps = old })
+	d.reconnectOnNewNetwork(e, e.currentController(), d.networkChanges.Load(), false)
+	if e.currentController() != nil {
+		t.Fatal("the dead session was kept")
+	}
+	if _, release, err := d.useController(e, wakeForClient); err != nil || wakes.Load() != 1 {
+		t.Fatalf("err=%v wakes=%d", err, wakes.Load())
+	} else {
+		release()
+	}
+}

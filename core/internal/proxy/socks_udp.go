@@ -23,12 +23,15 @@ import (
 // udpFlowCheck spaces the looks for idle flows. udpHalfDead recycles a
 // flow's tunnel that got replies before but none for this long while the
 // client still sends (a WARP association or stream the far side dropped
-// silently): a call's incoming audio would stay dead. Tests change them.
-var (
-	udpFlowIdle  = 2 * time.Minute
-	udpFlowCheck = 15 * time.Second
-	udpHalfDead  = 25 * time.Second
-)
+// silently): a call's incoming audio would stay dead. Tests change them
+// (atomic: an earlier test's closeIdle still reads them).
+var udpFlowIdle, udpFlowCheck, udpHalfDead atomic.Int64 // time.Duration
+
+func init() {
+	udpFlowIdle.Store(int64(2 * time.Minute))
+	udpFlowCheck.Store(int64(15 * time.Second))
+	udpHalfDead.Store(int64(25 * time.Second))
+}
 
 const (
 	socksCmdUDP = 0x03
@@ -202,7 +205,7 @@ func (a *udpAssociation) flow(target string) *udpFlow {
 
 // closeIdle closes the flows without packets, until the association ends.
 func (a *udpAssociation) closeIdle() {
-	ticker := time.NewTicker(udpFlowCheck)
+	ticker := time.NewTicker(time.Duration(udpFlowCheck.Load()))
 	defer ticker.Stop()
 	for range ticker.C {
 		a.mu.Lock()
@@ -211,7 +214,7 @@ func (a *udpAssociation) closeIdle() {
 			return
 		}
 		for target, f := range a.flows {
-			if time.Since(time.Unix(0, f.lastUsed.Load())) > udpFlowIdle {
+			if time.Since(time.Unix(0, f.lastUsed.Load())) > time.Duration(udpFlowIdle.Load()) {
 				delete(a.flows, target)
 				go f.close()
 			} else if f.halfDead() {
@@ -379,8 +382,8 @@ func (f *udpFlow) readTunnel(tunnel UDPTunnel, tracked *trackedConn) {
 // sent since the last look.
 func (f *udpFlow) halfDead() bool {
 	recv := f.lastRecv.Load()
-	return recv != 0 && time.Since(time.Unix(0, recv)) > udpHalfDead &&
-		time.Since(time.Unix(0, f.lastUsed.Load())) < udpFlowCheck
+	return recv != 0 && time.Since(time.Unix(0, recv)) > time.Duration(udpHalfDead.Load()) &&
+		time.Since(time.Unix(0, f.lastUsed.Load())) < time.Duration(udpFlowCheck.Load())
 }
 
 // recycle closes a half-dead tunnel; the client's next packet opens a new

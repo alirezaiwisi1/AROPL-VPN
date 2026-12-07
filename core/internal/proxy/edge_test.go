@@ -20,6 +20,7 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
+	"github.com/armanlife/arman-vpn-client/core/internal/serverlist"
 )
 
 // testAddresses is a profile with other addresses of the servers, from the
@@ -500,5 +501,19 @@ func TestAnycastThroughProxy(t *testing.T) {
 	}
 	if anycastThroughProxy(cityServer) {
 		t.Fatal("a city's server through a proxy")
+	}
+}
+
+// NoteRecommended remembers the recommended location's anycast host (before
+// a stand-in or WARP's fixed location replaces it), and only that one.
+func TestNoteRecommendedRemembersTheAnycastHost(t *testing.T) {
+	resetEdges(t)
+	NoteRecommended(Candidate{Addr: "https://" + recommendedServer, CountryCode: serverlist.RecommendedCountryCode})
+	NoteRecommended(Candidate{Addr: "https://" + cityServer, CountryCode: "de"})
+	if !isRecommendedHost("p.m1.fastly-masque.net") {
+		t.Fatal("the recommended server was not noted")
+	}
+	if isRecommendedHost("muc139.m1.fastly-masque.net") {
+		t.Fatal("a city's server was noted as recommended")
 	}
 }

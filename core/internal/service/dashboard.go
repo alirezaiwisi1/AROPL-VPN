@@ -257,8 +257,6 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/routing/test", s.handleRoutingTest)
 	mux.HandleFunc("GET /api/tun/programs", s.handleTunPrograms)
 	mux.HandleFunc("POST /api/app/exit", s.handleAppExit)
-	mux.HandleFunc("POST /api/update/download", s.handleUpdateDownload)
-	mux.HandleFunc("POST /api/update/install", s.handleUpdateInstall)
 
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/connections", s.handleConnections)

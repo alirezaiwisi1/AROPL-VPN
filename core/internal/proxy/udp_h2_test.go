@@ -472,9 +472,11 @@ func TestGoAwayStopsNewStreams(t *testing.T) {
 
 func shortUDPTimes(t *testing.T) {
 	t.Helper()
-	ping, dead, idle := udpH2PingEvery, udpH2DeadAfter, udpH2IdleClose
-	udpH2PingEvery, udpH2DeadAfter, udpH2IdleClose = 20*time.Millisecond, 150*time.Millisecond, 200*time.Millisecond
-	t.Cleanup(func() { udpH2PingEvery, udpH2DeadAfter, udpH2IdleClose = ping, dead, idle })
+	ping, dead, idle := udpH2PingEvery.Load(), udpH2DeadAfter.Load(), udpH2IdleClose.Load()
+	udpH2PingEvery.Store(int64(20 * time.Millisecond))
+	udpH2DeadAfter.Store(int64(150 * time.Millisecond))
+	udpH2IdleClose.Store(int64(200 * time.Millisecond))
+	t.Cleanup(func() { udpH2PingEvery.Store(ping); udpH2DeadAfter.Store(dead); udpH2IdleClose.Store(idle) })
 }
 
 // A connection that stops answering is found, and ends its streams.
@@ -483,7 +485,7 @@ func TestASilentConnectionIsClosed(t *testing.T) {
 	p := newFakeUDPProxy(t)
 	c := p.dial(t)
 	s := openStream(t, c, "peer.example", "443")
-	time.Sleep(3 * udpH2DeadAfter)
+	time.Sleep(3 * time.Duration(udpH2DeadAfter.Load()))
 	if c.ended() {
 		t.Fatal("a connection that answers its PINGs died")
 	}
@@ -504,7 +506,7 @@ func TestAnUnusedConnectionCloses(t *testing.T) {
 	p := newFakeUDPProxy(t)
 	c := p.dial(t)
 	s := openStream(t, c, "peer.example", "443")
-	time.Sleep(2 * udpH2IdleClose)
+	time.Sleep(2 * time.Duration(udpH2IdleClose.Load()))
 	if c.ended() {
 		t.Fatal("a connection with a stream closed")
 	}

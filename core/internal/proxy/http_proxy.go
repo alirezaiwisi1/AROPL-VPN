@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/egress"
@@ -92,7 +93,7 @@ func (s *SOCKSServer) serveHTTP(client *bufferedConn, clientAddr string, start t
 	req.Close = true
 	// A server that accepts and then goes quiet, or a client that stops
 	// reading, would hold the connection and its tunnel forever.
-	idle := time.AfterFunc(httpForwardIdle, func() {
+	idle := time.AfterFunc(time.Duration(httpForwardIdle.Load()), func() {
 		_ = upstream.Close()
 		_ = client.Close()
 	})
@@ -114,7 +115,9 @@ func (s *SOCKSServer) serveHTTP(client *bufferedConn, clientAddr string, start t
 
 // httpForwardIdle ends a plain http:// request when nothing moved to or from
 // the server for that long.
-var httpForwardIdle = 2 * time.Minute
+var httpForwardIdle atomic.Int64 // time.Duration; atomic: tests shorten it
+
+func init() { httpForwardIdle.Store(int64(2 * time.Minute)) }
 
 // idleResetConn pushes timer back by httpForwardIdle on every read or write.
 type idleResetConn struct {
@@ -124,13 +127,13 @@ type idleResetConn struct {
 
 func (c idleResetConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
-	c.timer.Reset(httpForwardIdle)
+	c.timer.Reset(time.Duration(httpForwardIdle.Load()))
 	return n, err
 }
 
 func (c idleResetConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
-	c.timer.Reset(httpForwardIdle)
+	c.timer.Reset(time.Duration(httpForwardIdle.Load()))
 	return n, err
 }
 

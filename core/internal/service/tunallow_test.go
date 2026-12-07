@@ -63,7 +63,7 @@ func TestTunnelRefusesDeadEnds(t *testing.T) {
 	d := newTestDaemon(t)
 	writeTestGeoIP(t, d, map[string][]string{"private": {"10.0.0.0/8"}})
 	d.applyRouting(config.Routing{Enabled: true, Direct: []string{"geoip:private"}})
-	for _, host := range []string{"10.10.34.36", "2001:4188:2:600:10:10:34:36", "172.19.0.2", "198.18.0.7"} {
+	for _, host := range []string{"10.10.34.36", "2001:4188:2:600:10:10:34:36", "172.19.0.2", "198.18.0.7", "2a03:2880:f12f:83:face:b00c:0:25de"} {
 		if d.TunnelAllows(host, "443") {
 			t.Errorf("TCP to %s is allowed", host)
 		}

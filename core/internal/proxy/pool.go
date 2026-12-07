@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 )
 
-const upstreamSessionRetryDelay = 10 * time.Second
+// replenishSteps space the tries to fill a dead slot: the n-th failure in a
+// row waits the n-th step (the last from then on), as redialSteps do.
+var replenishSteps = []time.Duration{10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute}
 
 type pooledProxySession struct {
 	mu      sync.Mutex
@@ -311,6 +314,12 @@ func (p *proxySessionPool) retireSlot(i int, expected *pooledProxySession) {
 }
 
 func (p *proxySessionPool) replenishSlot(i int) {
+	failures := 0
+	wait := func() bool {
+		d := replenishSteps[min(failures, len(replenishSteps)-1)]
+		failures++
+		return p.waitOrClosed(d)
+	}
 	for {
 		p.mu.Lock()
 		if p.closed || i < 0 || i >= len(p.sessions) || p.sessions[i] != nil {
@@ -319,10 +328,17 @@ func (p *proxySessionPool) replenishSlot(i int) {
 		}
 		p.mu.Unlock()
 
+		if netstate.ReportedDown() {
+			// No network: nothing to dial over; looked at again later.
+			if !p.waitOrClosed(replenishSteps[0]) {
+				return
+			}
+			continue
+		}
 		session, err := p.create()
 		if err != nil {
 			logx.Warn("replenishing upstream session failed slot=%d err=%s", i+1, logx.Err(err))
-			if !p.waitOrClosed(upstreamSessionRetryDelay) {
+			if !wait() {
 				return
 			}
 			continue
@@ -330,7 +346,7 @@ func (p *proxySessionPool) replenishSlot(i int) {
 		if err := p.applyCurrentToken(session); err != nil {
 			_ = session.Close()
 			logx.Warn("applying renewed token to replenished upstream session failed slot=%d err=%s", i+1, logx.Err(err))
-			if !p.waitOrClosed(upstreamSessionRetryDelay) {
+			if !wait() {
 				return
 			}
 			continue

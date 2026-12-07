@@ -335,34 +335,4 @@ void main() {
       expect(CoreLocator.listenUri('[::]:8080').host, '127.0.0.1');
     });
   });
-
-  test(
-    'the data folder of a version before 1.0.9 moves to the new name, once',
-    () {
-      final sep = Platform.pathSeparator;
-      for (final names in [
-        ['Firefox VPN Client', 'Arman VPN'],
-        ['firefox-vpn-client', 'arman-vpn'],
-      ]) {
-        final base = Directory.systemTemp.createTempSync('legacy');
-        addTearDown(() => base.deleteSync(recursive: true));
-        final old = Directory('${base.path}$sep${names[0]}')..createSync();
-        File('${old.path}${sep}config.json').writeAsStringSync('{}');
-        final dir = '${base.path}$sep${names[1]}';
-        CoreLocator.moveLegacyDataDir(dir);
-        expect(File('$dir${sep}config.json').existsSync(), isTrue);
-        expect(old.existsSync(), isFalse);
-        // A new folder exists: the old one stays apart.
-        old.createSync();
-        CoreLocator.moveLegacyDataDir(dir);
-        expect(old.existsSync(), isTrue);
-      }
-      // user-data beside the app keeps its name.
-      final base = Directory.systemTemp.createTempSync('legacy');
-      addTearDown(() => base.deleteSync(recursive: true));
-      Directory('${base.path}${sep}Firefox VPN Client').createSync();
-      CoreLocator.moveLegacyDataDir('${base.path}${sep}user-data');
-      expect(Directory('${base.path}${sep}user-data').existsSync(), isFalse);
-    },
-  );
 }

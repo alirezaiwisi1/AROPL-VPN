@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/netip"
 	"net/url"
@@ -987,33 +986,7 @@ func DefaultDataDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data := defaultDataDirFor(dir, runtime.GOOS, os.Getenv, fileExists)
-	MoveLegacyDataDir(data)
-	return data, nil
-}
-
-// The app's data folder on macOS and Linux before 1.0.9, when the program
-// was called Firefox VPN: beside the new one, by its new name.
-var legacyDataFolders = map[string]string{AppFolder: "Firefox VPN Client", linuxDataFolder: "firefox-vpn-client"}
-
-// MoveLegacyDataDir moves the app's data folder of a version before 1.0.9
-// to dir, the app's data folder now, when the old one exists and the new
-// one does not yet (the app does the same: app/lib/core/core_api.dart).
-// Other folders (Windows' and a portable copy's user-data beside the app)
-// keep their name.
-func MoveLegacyDataDir(dir string) {
-	old, ok := legacyDataFolders[filepath.Base(dir)]
-	if !ok {
-		return
-	}
-	legacy := filepath.Join(filepath.Dir(dir), old)
-	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if info, err := os.Lstat(legacy); err != nil || !info.IsDir() {
-		return
-	}
-	_ = os.Rename(legacy, dir)
+	return defaultDataDirFor(dir, runtime.GOOS, os.Getenv, fileExists), nil
 }
 
 // ProgramDir is the program's folder: the desktop app's when this core

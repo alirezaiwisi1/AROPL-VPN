@@ -209,9 +209,9 @@ func TestHeadersOnADrainingConnectionFailFast(t *testing.T) {
 // A server that accepts a plain http:// request and never answers lets go
 // of the client after httpForwardIdle.
 func TestHTTPProxyPlainRequestIdleEnds(t *testing.T) {
-	old := httpForwardIdle
-	httpForwardIdle = 200 * time.Millisecond
-	t.Cleanup(func() { httpForwardIdle = old })
+	old := httpForwardIdle.Load()
+	httpForwardIdle.Store(int64(200 * time.Millisecond))
+	t.Cleanup(func() { httpForwardIdle.Store(old) })
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -27,6 +27,9 @@ var (
 	upstreamKeepAliveInterval    = 5 * time.Second
 	upstreamKeepAlivePingTimeout = 4 * time.Second
 	upstreamKeepAliveRetry       = 1 * time.Second
+	// upstreamKeepAliveIdleInterval replaces the interval while no stream is
+	// open, so an idle phone's radio can rest; mobile NATs keep ≥30 s.
+	upstreamKeepAliveIdleInterval = 25 * time.Second
 )
 
 const (
@@ -209,7 +212,11 @@ func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
 			lastCheck = time.Now()
 			if err == nil {
 				misses = 0
-				timer.Reset(upstreamKeepAliveInterval)
+				if s.cc.State().StreamsActive == 0 {
+					timer.Reset(upstreamKeepAliveIdleInterval)
+				} else {
+					timer.Reset(upstreamKeepAliveInterval)
+				}
 				continue
 			}
 			if ctx.Err() != nil {

@@ -27,13 +27,13 @@ import (
 
 // WARP as the way to Mozilla when Mozilla's servers do not answer directly
 // (network.warp_enabled, on by default). A connection is tried directly
-// while the WARP engine starts beside it; when the direct one fails, or
-// WARP has its tunnel and the direct one is still not through after
-// warpWinAfter, the connection is made again through WARP (warpActive),
-// which then carries everything until the network changes (and is
-// remembered for it: Daemon.warpNeededOn). What the build's profile keeps of
-// the networks (evasion.Networks) may send one through WARP from the start.
-// An upstream proxy the user set takes precedence.
+// first; when it has not got through within warpHeadStart, the WARP engine
+// starts beside it, and when the direct one fails, the connection is made
+// again through WARP (warpActive), which then carries everything until the
+// network changes (and is remembered for it: Daemon.warpNeededOn). What the
+// build's profile keeps of the networks (evasion.Networks) may send one
+// through WARP from the start. An upstream proxy the user set takes
+// precedence.
 
 var (
 	// warpDir is where the WARP engine keeps its identity and last gateway,
@@ -46,9 +46,14 @@ var (
 	warpStarting atomic.Bool
 )
 
-// prewarmWarp starts the WARP engine beside a direct connection. Tests
-// change it.
-var prewarmWarp = func(d *Daemon, ctx context.Context) error { _, err := d.startWarp(ctx); return err }
+// warpHeadStart is how long a direct connection is given before the WARP
+// engine starts beside it: on most networks it has connected by then, and
+// the engine's first search costs a few dozen connections. prewarmWarp
+// starts it. Tests change both.
+var (
+	warpHeadStart = 5 * time.Second
+	prewarmWarp   = func(d *Daemon, ctx context.Context) error { _, err := d.startWarp(ctx); return err }
+)
 
 const (
 	// warpReadyWait bounds the wait for the engine: on a network where its
@@ -61,12 +66,6 @@ const (
 // cannot interrupt proxy.NewController (no ctx), so a session build already
 // started runs to its end. Tests change it.
 var warpAlwaysMozillaWait = 45 * time.Second
-
-// warpWinAfter is how long from the race's start the direct try keeps its
-// chance once WARP has its tunnel: a healthy but slower direct connect (a
-// first server list, Fastest, a token refresh) is not ended by WARP. Tests
-// change it.
-var warpWinAfter = 8 * time.Second
 
 // warpResetGrace is how long an engine without a tunnel is left to its own
 // search (a new network's, or its own reconnect) before a connection starts
@@ -102,6 +101,22 @@ func warpOnly(n config.Network) bool {
 // network change (clearWarpFallback).
 var warpOnlyFallback atomic.Bool
 
+// warpFallbackRetry is how long WARP alone stands in for "always through
+// WARP" before a wake tries Mozilla again; warpOnlyFallbackAt is when it
+// began (Unix ns). Tests change the first.
+var (
+	warpFallbackRetry  = 10 * time.Minute
+	warpOnlyFallbackAt atomic.Int64
+)
+
+// expireWarpFallback lets "always through WARP" try Mozilla again once WARP
+// alone has stood in for warpFallbackRetry.
+func expireWarpFallback(n config.Network) {
+	if warpOnlyFallback.Load() && time.Since(time.Unix(0, warpOnlyFallbackAt.Load())) > warpFallbackRetry {
+		clearWarpFallback(n)
+	}
+}
+
 // operatorLookAt is when the WARP page last started an operator lookup
 // (Unix seconds).
 var operatorLookAt atomic.Int64
@@ -121,6 +136,7 @@ func fallBackToWarpOnly(n config.Network) bool {
 	if !warpAlways(n) || !warpActive.Load() || warpOnlyFallback.Swap(true) {
 		return false
 	}
+	warpOnlyFallbackAt.Store(time.Now().UnixNano())
 	// In WARP alone now: done before connectWarpOnly, whose own call would
 	// otherwise see the switch and drop the WARP it has just brought up.
 	if err := configureAPIRelay(n); err != nil {
@@ -183,56 +199,49 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 		if d.useWarp(ctx, n) {
 			return connect(ctx)
 		}
-		d.warpNeededOn.Store(0) // WARP broke here: the race below tries direct too
+		d.warpNeededOn.Store(0) // WARP broke here: try direct too
 	}
-	// A race: the direct connection, and WARP starting beside it. WARP
-	// with its tunnel ends the direct try once warpWinAfter has passed; the
-	// direct connection succeeding first stops WARP, so it does not run on
-	// an open network.
-	// shortcut: the WARP side connects to Mozilla only once it won (the
-	// route is global, and both sides would change the engine), so its
-	// Guardian and first session come after; a per-connection route would
-	// run them side by side.
-	direct, cancelDirect := context.WithCancel(ctx)
-	defer cancelDirect()
-	warpCtx, cancelWarp := context.WithCancel(ctx)
-	defer cancelWarp()
-	raced := make(chan struct{})
-	start := time.Now()
-	go func() {
-		defer close(raced)
-		if prewarmWarp(d, warpCtx) != nil {
-			return
-		}
-		wait, cancel := context.WithTimeout(warpCtx, warpReadyWait)
-		defer cancel()
-		if warp.Default.WaitReady(wait) != nil {
-			return
-		}
-		select {
-		case <-time.After(time.Until(start.Add(warpWinAfter))):
-			cancelDirect() // so a cancel here always means the grace ran out
-		case <-warpCtx.Done():
-		}
-	}()
-	controller, err := connect(direct)
-	if err == nil || ctx.Err() != nil {
-		cancelWarp()
-		<-raced
+	// The direct connection first; WARP starts beside it when it has not
+	// got through in warpHeadStart.
+	// The start may still run when the direct connection is done (the
+	// operator lookup takes seconds): whichever finishes second stops the
+	// engine, so a prewarm never outlives a direct connection.
+	var mu sync.Mutex
+	var started, settled bool
+	unneeded := func() {
 		if !warpActive.Load() && !warpStarting.Load() {
 			warp.Default.Stop() // not needed after all
 		}
+	}
+	timer := time.AfterFunc(warpHeadStart, func() {
+		mu.Lock()
+		skip := settled
+		mu.Unlock()
+		if skip || prewarmWarp(d, ctx) != nil {
+			return
+		}
+		mu.Lock()
+		started = true
+		stop := settled
+		mu.Unlock()
+		if stop {
+			unneeded()
+		}
+	})
+	controller, err := connect(ctx)
+	timer.Stop()
+	if err == nil || ctx.Err() != nil {
+		mu.Lock()
+		settled = true
+		stop := started
+		mu.Unlock()
+		if stop {
+			unneeded()
+		}
 		return controller, err
 	}
-	if direct.Err() != nil {
-		logx.Info("WARP got its tunnel and Mozilla did not connect directly in %s; connecting through WARP", warpWinAfter)
-	} else {
-		logx.Warn("Mozilla did not connect directly; trying through WARP err=%s", logx.Err(err))
-	}
-	up := d.useWarp(ctx, n)
-	cancelWarp()
-	<-raced
-	if !up {
+	logx.Warn("Mozilla did not connect directly; trying through WARP err=%s", logx.Err(err))
+	if !d.useWarp(ctx, n) {
 		return nil, err
 	}
 	memory.Note(warpDir(), network)
@@ -418,8 +427,9 @@ func (d *Daemon) currentOperator() netOperator {
 // own answer.
 func fetchDirect(ctx context.Context, url string) ([]byte, error) {
 	client := &http.Client{Transport: &http.Transport{
-		DialContext: egress.ClientDialer(0).DialContext,
-		Proxy:       nil,
+		DialContext:       egress.ClientDialer(0).DialContext,
+		Proxy:             nil,
+		DisableKeepAlives: true,
 	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -521,8 +531,9 @@ func testWarp(ctx context.Context, socks string) warpTestResult {
 // leaves (ip, country, Cloudflare's data center) and how long it took.
 func traceThrough(ctx context.Context, dial func(ctx context.Context, network, address string) (net.Conn, error)) warpTestResult {
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
-		DialContext: dial,
-		Proxy:       nil,
+		DialContext:       dial,
+		Proxy:             nil,
+		DisableKeepAlives: true,
 	}}
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.cloudflare.com/cdn-cgi/trace", nil)
