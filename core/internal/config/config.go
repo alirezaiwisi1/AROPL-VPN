@@ -361,6 +361,10 @@ type Network struct {
 	// country), and UDP does not go through. Off by default; the app asks
 	// before turning it on.
 	WarpOnly bool `json:"warp_only,omitempty"`
+	// WarpGool sends WARP's exit through a second, WireGuard, hop inside
+	// the MASQUE tunnel (the engine's gool), so Cloudflare gives it an exit
+	// outside the user's country. Slower; off by default.
+	WarpGool bool `json:"warp_gool,omitempty"`
 	// WarpAlways reaches Mozilla through WARP from the start, never
 	// directly, even on a network where Mozilla answers. With WarpEnabled.
 	WarpAlways            bool   `json:"warp_always,omitempty"`

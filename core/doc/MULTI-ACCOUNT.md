@@ -68,6 +68,7 @@ Files are written atomically with owner-only permissions on POSIX systems. On Wi
 | `network.warp_enabled` | `true` | WARP when Mozilla does not answer directly ([OPERATOR.md](OPERATOR.md#warp-cloudflare)); needs the engine beside the core and no upstream proxy on |
 | `network.warp_always` | `false` | With `warp_enabled`: Mozilla through WARP from the start, never directly |
 | `network.warp_only` | `false` | WARP alone, without Mozilla: sites see the user's own country, UDP does not go through |
+| `network.warp_gool` | `false` | WARP's exit through a second hop inside the tunnel (the engine's `--gool`), so it is outside the user's country; slower |
 | `network.upstream_proxy_enabled` | `false` | Uses `network.upstream_proxy`; off keeps it and its login, and connects directly. Saving an address where there was none turns it on |
 | `network.upstream_proxy_type` | empty | The upstream proxy's kind: `socks5`, `http` (HTTP CONNECT), or empty to find out which it speaks, SOCKS5 first, at the first connection and again after one fails. A pasted `http://` or `socks5://` address sets it on saving |
 | `network.upstream_proxy` | empty | `host:port` of the user's own SOCKS5 or HTTP proxy, for a network that blocks or slows Mozilla: while on, every connection to Mozilla and to the control plane goes through it. Not this program's own port. HTTP/3 is not used then. [OPERATOR.md](OPERATOR.md#upstream-proxy) |

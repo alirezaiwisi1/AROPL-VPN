@@ -1881,6 +1881,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get warpModeOffHint => '不使用 WARP。';
 
   @override
+  String get warpGool => 'Foreign WARP exit (gool)';
+
+  @override
+  String get warpGoolHint => 'WARP leaves through a second hop outside your country. Slower.';
+
+  @override
   String get failWarpGaveUp => 'WARP 无法连接。请重试。';
 
   @override
@@ -3771,6 +3777,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get warpModeOffHint => '不使用 WARP。';
+
+  @override
+  String get warpGool => 'Foreign WARP exit (gool)';
+
+  @override
+  String get warpGoolHint => 'WARP leaves through a second hop outside your country. Slower.';
 
   @override
   String get failWarpGaveUp => 'WARP 無法連線。請重試。';

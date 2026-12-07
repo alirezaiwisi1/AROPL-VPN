@@ -1959,6 +1959,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get warpModeOffHint => 'Không dùng WARP.';
 
   @override
+  String get warpGool => 'Foreign WARP exit (gool)';
+
+  @override
+  String get warpGoolHint => 'WARP leaves through a second hop outside your country. Slower.';
+
+  @override
   String get failWarpGaveUp => 'WARP không kết nối được. Hãy thử lại.';
 
   @override

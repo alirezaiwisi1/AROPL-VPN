@@ -194,6 +194,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.fragment, l.tlsFragment),
   (SettingsSection.warp, l.warp),
   (SettingsSection.warp, l.warpMode),
+  (SettingsSection.warp, l.warpGool),
   (SettingsSection.routing, l.blockAds),
   (SettingsSection.routing, l.blockRules),
   (SettingsSection.routing, l.bypassApps),
@@ -1043,6 +1044,20 @@ class _SettingsPageState extends State<SettingsPage> {
               l.warpModeOffHint,
             ],
           ),
+          // network.warp_gool: WARP's exit outside the user's country.
+          _Row(
+            icon: Icons.public_rounded,
+            label: l.warpGool,
+            child: Switch(
+              value: _bool(['network', 'warp_gool']),
+              onChanged: _saving || !available || mode == 'off'
+                  ? null
+                  : (on) => _save({
+                      ['network', 'warp_gool']: on,
+                    }),
+            ),
+          ),
+          Text(l.warpGoolHint, style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 12),
           WarpDetails(core: _core),
         ],
