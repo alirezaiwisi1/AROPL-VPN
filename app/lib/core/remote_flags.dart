@@ -13,6 +13,10 @@ const bundledFlags = {
   'az', 'bd', 'cn', 'hu', 'id', 'ru', 'sa', 'tr', 'tw', 'vn', //
 };
 
+/// The carried flags that are PNG images, not SVG: Iran's is the user's
+/// own image (assets/flags/LICENSE).
+const pngFlags = {'ir'};
+
 /// Flags the app does not carry (a location Mozilla added later), asked
 /// from the core once per run; the core downloads and keeps them.
 abstract final class RemoteFlags {

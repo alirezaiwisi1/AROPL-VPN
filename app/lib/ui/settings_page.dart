@@ -617,10 +617,10 @@ class _SettingsPageState extends State<SettingsPage> {
           // globe the size of one.
           leading: (code) => code.isEmpty
               ? const SizedBox(
-                  width: 24,
+                  width: 36,
                   child: Icon(Icons.language_rounded, size: 20),
                 )
-              : CountryFlag(code: languageFlags[code]!, width: 24),
+              : CountryFlag(code: languageFlags[code]!, width: 36),
           options: [
             ('', l.languageSystem, null),
             for (final code in AppSettings.supportedLanguages)
@@ -1685,7 +1685,15 @@ Future<T?> _pickOne<T>(
                           children: [
                             leading(v),
                             const SizedBox(width: 12),
-                            Flexible(child: Text(label, style: style)),
+                            Flexible(
+                              child: Text(
+                                label,
+                                style: style,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ],
                         ),
                   subtitle: hints == null ? null : Text(hints[i]),
@@ -1836,6 +1844,8 @@ class _Choice<T> extends StatelessWidget {
       label: title,
       value: current?.$2 ?? '',
       onTap: onChanged == null ? null : () => _open(context),
+      // The current choice's flag at the end (a language's).
+      child: leading?.call(value),
     );
   }
 }
