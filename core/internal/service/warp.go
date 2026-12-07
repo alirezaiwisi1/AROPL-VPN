@@ -59,6 +59,11 @@ const (
 	warpReadyWait = 130 * time.Second
 )
 
+// warpResetGrace is how long an engine without a tunnel is left to its own
+// search (a new network's, or its own reconnect) before a connection starts
+// it again. Tests change it.
+var warpResetGrace = 60 * time.Second
+
 var (
 	// warpIdleGrace is how long WARP's tunnel is kept after the proxy is
 	// turned off, so turning it on again within it (a site that opens only
@@ -130,11 +135,12 @@ func warpRoute(n config.Network) (kind, address, username, password string, viaW
 // connection fails (and from the start on a network that needed it).
 func (d *Daemon) connectWithWarp(ctx context.Context, connect func() (*proxy.Controller, error)) (*proxy.Controller, error) {
 	n := d.config().Network
-	if warpWanted(n) && warpActive.Load() && !warp.Default.Ready() {
-		// The engine carries the connections but has no tunnel: it may be
-		// stuck in a search on a way that does not fit this network. It
-		// starts again from what worked on the network, as after a start.
-		resetWarp(n, "it has no tunnel")
+	if warpWanted(n) && warpActive.Load() && warp.Default.NotReadyFor() > warpResetGrace {
+		// The engine carries the connections but has had no tunnel for a
+		// while: it may be stuck in a search on a way that does not fit this
+		// network. It starts again from what worked on the network, as after
+		// a start.
+		resetWarp(n, "it has no tunnel", !warpAlways(n))
 	}
 	if !warpWanted(n) || warpActive.Load() {
 		return connect()
@@ -163,7 +169,7 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func() (*proxy.Con
 	var mu sync.Mutex
 	var started, settled bool
 	unneeded := func() {
-		if !warpActive.Load() {
+		if !warpActive.Load() && !warpStarting.Load() {
 			warp.Default.Stop() // not needed after all
 		}
 	}
@@ -243,15 +249,20 @@ func dropWarp(n config.Network) {
 	logx.Info("WARP: connections go directly again")
 }
 
-// resetWarp stops the engine and sends the connections directly until WARP
-// is started again (the next connection decides).
-func resetWarp(n config.Network, why string) {
+// resetWarp stops the engine and, when direct, sends the connections
+// directly until WARP is started again (the next connection decides).
+// Without direct they keep to the stopped engine's port, and fail until
+// then: WARP or nothing.
+func resetWarp(n config.Network, why string, direct bool) {
 	if warp.Default.Address() == "" && !warpActive.Load() {
 		return
 	}
 	logx.Info("WARP: stopping it; %s", why)
 	warpActive.Store(false)
 	warp.Default.Stop()
+	if !direct {
+		return
+	}
 	if err := configureAPIRelay(n); err != nil {
 		logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
 	}
@@ -303,7 +314,7 @@ func (d *Daemon) endIdleWarp(gen uint64, why string) {
 		return
 	}
 	d.warpIdle.Add(1)
-	resetWarp(d.config().Network, why)
+	resetWarp(d.config().Network, why, true)
 }
 
 // operatorLookup is how long the operator lookup may take.
@@ -649,10 +660,20 @@ func warpIdleStop() {
 		warpIdle.timer.Stop()
 	}
 	warpIdle.timer = time.AfterFunc(warpTestLinger, func() {
-		if !warpActive.Load() {
+		if !warpActive.Load() && !warpStarting.Load() {
 			warp.Default.Stop()
 		}
 	})
+}
+
+// stopWarpIdle drops warpIdleStop's wait: the process hosts the next start
+// too (the phone), which must not lose its engine to it.
+func stopWarpIdle() {
+	warpIdle.mu.Lock()
+	defer warpIdle.mu.Unlock()
+	if warpIdle.timer != nil {
+		warpIdle.timer.Stop()
+	}
 }
 
 // handleWarpClear forgets the WARP engine's log lines.
@@ -668,12 +689,13 @@ func (d *Daemon) startWarp(ctx context.Context) (string, error) {
 	if addr := warp.Default.Address(); addr != "" {
 		return addr, nil
 	}
-	// A preparation ahead of time gives way: the engine registers by
-	// itself when it has to.
-	d.stopWarpProvision()
 	key := d.operator(ctx).key
 	d.warpKey.Store(&key)
 	way := evasion.NetworkMemory().Start(warpDir, key)
+	// A preparation ahead of time gives way: the engine registers by
+	// itself when it has to. Just before the start, as one may begin
+	// during the operator lookup.
+	d.stopWarpProvision()
 	return warp.Default.StartWith(warpDir, way)
 }
 
@@ -711,9 +733,9 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	n := d.config().Network
 	warpStarting.Store(true)
 	defer warpStarting.Store(false)
-	if warp.Default.Address() != "" && !warp.Default.Ready() {
+	if warp.Default.Address() != "" && warp.Default.NotReadyFor() > warpResetGrace {
 		// Running without a tunnel (see connectWithWarp): from the start.
-		resetWarp(n, "it has no tunnel")
+		resetWarp(n, "it has no tunnel", false)
 	}
 	if _, err := d.startWarp(ctx); err != nil {
 		return nil, err

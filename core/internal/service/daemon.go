@@ -399,6 +399,7 @@ func (d *Daemon) Shutdown() {
 		logx.Warn("service shutdown timed out")
 	}
 	d.stopWarpProvision()
+	stopWarpIdle()
 	warp.Default.Stop()
 	// The phone's process hosts the next start too: with the engine gone,
 	// that one must not take WARP for carrying the connections (it then
@@ -690,27 +691,28 @@ func (d *Daemon) networkChange(up bool) {
 		}
 		return
 	}
-	if always {
-		// Mozilla stays behind WARP: WARP starts again on the new network,
-		// and the session follows once it has a tunnel (below).
-		go d.restartWarp(change)
-	}
+	// Mozilla stays behind WARP when always: WARP starts again on the new
+	// network, and the session follows once it has a tunnel
+	// (reconnectOnNewNetwork).
 	engine.resetTransport()
 	controller := engine.currentController()
 	if controller == nil {
+		if always {
+			go d.restartWarp(change)
+		}
 		// Asleep: the next connection connects on the new network, without
 		// waiting out a failure on the old one.
 		engine.wakeAgainNow()
 		return
 	}
-	go d.reconnectOnNewNetwork(engine, controller, change)
+	go d.reconnectOnNewNetwork(engine, controller, change, always)
 }
 
 // networkWatchInterval is how often a computer's networks are read for a
 // change (networkNow); reading them sends nothing. Tests replace both.
 var (
 	networkWatchInterval = 2 * time.Second
-	networkNow           = netstate.Current
+	networkNow           = netstate.Key
 )
 
 // watchNetwork notices on a computer what the phone app reports: another
@@ -751,8 +753,16 @@ var networkSettleSteps = []time.Duration{0, time.Second, 2 * time.Second, 4 * ti
 
 // reconnectOnNewNetwork opens a new upstream session on the network that
 // came back, retrying while it settles, until a later network change,
-// another engine, or another controller takes over.
-func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64) {
+// another engine, or another controller takes over. Through WARP (always),
+// WARP starts again first and its tunnel is waited for: until then every
+// try would go to its closed port.
+func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64, always bool) {
+	if always {
+		d.restartWarp(change)
+		if err := d.waitWarpFor(change); err != nil {
+			logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
+		}
+	}
 	controller.RetryNow()
 	var err error
 	for _, wait := range networkSettleSteps {
@@ -774,6 +784,29 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
+}
+
+// waitWarpFor waits (up to warpReadyWait) for WARP's tunnel, until the
+// network changes from change or the daemon stops.
+func (d *Daemon) waitWarpFor(change uint64) error {
+	ctx, cancel := context.WithTimeout(context.Background(), warpReadyWait)
+	defer cancel()
+	go func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for d.networkChanges.Load() == change {
+			select {
+			case <-ctx.Done():
+				return
+			case <-d.stop:
+				cancel()
+				return
+			case <-tick.C:
+			}
+		}
+		cancel()
+	}()
+	return warp.Default.WaitReady(ctx)
 }
 
 // ExitCountry is the country code the traffic leaves from: the selected

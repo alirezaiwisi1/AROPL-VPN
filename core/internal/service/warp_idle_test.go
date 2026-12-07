@@ -115,10 +115,14 @@ func TestWarpStopsOnNetworkChangeWhileOff(t *testing.T) {
 	}
 }
 
-// A connection while WARP carries the connections but has no tunnel does
-// not wait on that engine: it is stopped, and the connection decides anew.
+// A connection while WARP carries the connections but has had no tunnel
+// past the grace does not wait on that engine: it is stopped, and the
+// connection decides anew.
 func TestWarpWithoutTunnelStartsAgain(t *testing.T) {
 	d := startFakeWarp(t, "drop", time.Minute)
+	old := warpResetGrace
+	warpResetGrace = 0
+	t.Cleanup(func() { warpResetGrace = old })
 	deadline := time.Now().Add(3 * time.Second)
 	for warp.Default.Ready() {
 		if time.Now().After(deadline) {
@@ -266,5 +270,39 @@ func TestWarpAlwaysNeverDirect(t *testing.T) {
 	var warpErr *proxy.WarpError
 	if !errors.As(err, &warpErr) {
 		t.Fatalf("err=%v, want a WarpError", err)
+	}
+}
+
+// While WARP alone carries the connections, TCP to any port goes; what
+// leads nowhere still does not.
+func TestTunnelAllowsAnyPortThroughWarpAlone(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	d.cfg.Network.WarpOnly = true
+	if !d.TunnelAllows("chat.example", "5222") {
+		t.Fatal("port 5222 refused through WARP alone")
+	}
+	if d.TunnelAllows("198.18.0.7", "5222") {
+		t.Fatal("a dead end allowed")
+	}
+	warpActive.Store(false)
+	if d.TunnelAllows("chat.example", "5222") {
+		t.Fatal("port 5222 allowed before WARP carries the connections")
+	}
+}
+
+// An engine that just lost its tunnel (its own reconnect, or a search on a
+// new network) is left to it: a connection does not start it again.
+func TestWarpNotResetWithinGrace(t *testing.T) {
+	d := startFakeWarp(t, "drop", time.Minute)
+	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
+	time.Sleep(600 * time.Millisecond) // the tunnel is lost
+	if warp.Default.Ready() {
+		t.Fatal("the fake tunnel was not lost")
+	}
+	if _, err := d.connectWithWarp(context.Background(), func() (*proxy.Controller, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if warp.Default.Address() == "" || !warpActive.Load() {
+		t.Fatal("the engine was reset within the grace")
 	}
 }

@@ -100,13 +100,15 @@ const keptLines = 60
 
 // Engine is one running WARP engine.
 type Engine struct {
-	mu      sync.Mutex
-	dir     string
-	addr    string
-	cancel  context.CancelFunc
-	done    chan struct{}
-	ready   atomic.Bool
-	readyCh chan struct{}
+	mu     sync.Mutex
+	dir    string
+	addr   string
+	cancel context.CancelFunc
+	done   chan struct{}
+	ready  atomic.Bool
+	// lostAt is when the engine last had no tunnel: started, or the tunnel
+	// lost (Unix nanoseconds; NotReadyFor).
+	lostAt atomic.Int64
 	// ways are the ways this run of the engine has, and way the index of
 	// the one it runs with now.
 	ways atomic.Pointer[[]evasion.Tunnel]
@@ -245,13 +247,13 @@ func (e *Engine) StartWith(dir, first string) (string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.dir, e.addr, e.cancel = dir, addr, cancel
 	e.done = make(chan struct{})
-	e.readyCh = make(chan struct{})
 	e.ready.Store(false)
+	e.lostAt.Store(time.Now().UnixNano())
 	ways := evasion.Tunnels()
 	start := wayIndex(ways, first)
 	e.ways.Store(&ways)
 	e.way.Store(int32(start))
-	go e.supervise(ctx, bin, dir, addr, ways, start, e.done, e.readyCh)
+	go e.supervise(ctx, bin, dir, addr, ways, start, e.done)
 	if start > 0 {
 		logx.Info("WARP: starting the engine socks=%s way=%s", addr, ways[start].Name)
 	} else {
@@ -274,7 +276,7 @@ func (e *Engine) stopLocked() {
 	e.cancel()
 	<-e.done
 	e.cancel, e.addr, e.dir = nil, "", ""
-	e.ready.Store(false)
+	e.setReady(false)
 	logx.Info("WARP: engine stopped")
 }
 
@@ -288,41 +290,70 @@ func (e *Engine) Address() string {
 // Ready reports whether the engine has a working tunnel now.
 func (e *Engine) Ready() bool { return e.ready.Load() }
 
-// WaitReady waits until the engine has a working tunnel, or ctx ends.
-func (e *Engine) WaitReady(ctx context.Context) error {
-	e.mu.Lock()
-	ch := e.readyCh
-	e.mu.Unlock()
-	if ch == nil {
-		return errors.New("the WARP engine is not running")
+// setReady says whether the engine has a tunnel, noting when it lost one.
+func (e *Engine) setReady(ready bool) {
+	if e.ready.Swap(ready) && !ready {
+		e.lostAt.Store(time.Now().UnixNano())
 	}
-	select {
-	case <-ch:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+}
+
+// NotReadyFor is how long the engine has been without a tunnel (since it
+// started, or lost the last one); 0 while it has one.
+func (e *Engine) NotReadyFor() time.Duration {
+	if e.Ready() {
+		return 0
+	}
+	return time.Since(time.Unix(0, e.lostAt.Load()))
+}
+
+// errStopped is WaitReady's answer once the engine no longer runs.
+var errStopped = errors.New("the WARP engine is not running")
+
+// WaitReady waits until the engine has a working tunnel now, or ctx ends,
+// or the engine is stopped. A restart (Stop, then StartWith) is followed.
+func (e *Engine) WaitReady(ctx context.Context) error {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		e.mu.Lock()
+		running, done := e.cancel != nil, e.done
+		e.mu.Unlock()
+		if !running {
+			return errStopped
+		}
+		if e.Ready() {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done: // stopped: a newer run, if any, is looked at above
+		case <-tick.C:
+		}
 	}
 }
 
 // supervise runs the engine, again after each exit, until ctx ends. When
 // no gateway answers one way, the next way is tried at once; when none
 // answers any way, the round starts again after a wait.
-func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []evasion.Tunnel, way int, done, readyCh chan struct{}) {
+func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []evasion.Tunnel, way int, done chan struct{}) {
 	defer close(done)
-	var once sync.Once
-	markReady := func() { once.Do(func() { close(readyCh) }) }
-	tried := 0 // ways tried in this round without a gateway
+	tried := 0  // ways tried in this round without a gateway
+	rounds := 0 // rounds in a row in which no way found a gateway
 	for attempt := 0; ctx.Err() == nil; attempt++ {
+		if !waitNetwork(ctx) {
+			return
+		}
 		e.way.Store(int32(way))
 		started := time.Now()
 		lost := networkLost.Load()
-		end, err := e.run(ctx, bin, dir, addr, ways[way], markReady)
-		e.ready.Store(false)
+		end, err := e.run(ctx, bin, dir, addr, ways[way])
+		e.setReady(false)
 		if ctx.Err() != nil {
 			return
 		}
 		if end.ready {
-			tried = 0
+			tried, rounds = 0, 0
 		}
 		if end.noGateway && (networkLost.Load() != lost || netstate.ReportedDown()) {
 			// The network went away during the search: no gateway could
@@ -345,7 +376,8 @@ func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []ev
 				continue
 			}
 			tried, way = 0, next
-			wait := restartSteps[min(attempt, len(restartSteps)-1)]
+			rounds++
+			wait := restartSteps[min(rounds-1, len(restartSteps)-1)]
 			logx.Warn("WARP: no gateway answers any way; trying again in %s", wait)
 			select {
 			case <-ctx.Done():
@@ -365,6 +397,26 @@ func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []ev
 		case <-time.After(wait):
 		}
 	}
+}
+
+// networkPoll is how often a run waiting for the phone's network looks again.
+var networkPoll = time.Second
+
+// waitNetwork waits while the phone reports no network: a run then has
+// nothing to reach. False when ctx ends first.
+func waitNetwork(ctx context.Context) bool {
+	if !netstate.ReportedDown() {
+		return true
+	}
+	logx.Info("WARP: waiting for a network before starting the engine again")
+	for netstate.ReportedDown() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(networkPoll):
+		}
+	}
+	return true
 }
 
 // engineTuning is how every run of the engine is set:
@@ -393,7 +445,7 @@ type runEnd struct {
 
 // run runs the engine once, the way w, and returns when it exits, or once
 // a scan found no gateway that answers (which ends it).
-func (e *Engine) run(ctx context.Context, bin, dir, addr string, w evasion.Tunnel, markReady func()) (runEnd, error) {
+func (e *Engine) run(ctx context.Context, bin, dir, addr string, w evasion.Tunnel) (runEnd, error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// HTTP/2 over TCP: networks that block Mozilla's servers tend to block
@@ -417,7 +469,6 @@ func (e *Engine) run(ctx context.Context, bin, dir, addr string, w evasion.Tunne
 	var end runEnd
 	e.follow(out, func() {
 		end.ready = true
-		markReady()
 	}, func() {
 		end.noGateway = true
 		cancel()
@@ -456,7 +507,7 @@ func (e *Engine) follow(r io.Reader, markReady, noGateway func()) {
 		// tries) is on the app's WARP page and in the verbose log.
 		switch {
 		case strings.Contains(line, "socks5 server listening"):
-			e.ready.Store(true)
+			e.setReady(true)
 			markReady()
 			if w := e.Way(); e.way.Load() > 0 {
 				logx.Info("WARP: ready way=%s %s", w, msg)
@@ -470,7 +521,7 @@ func (e *Engine) follow(r io.Reader, markReady, noGateway func()) {
 			logx.Warn("WARP: %s", msg)
 			noGateway()
 		case strings.Contains(line, "tunnel ended"), strings.Contains(line, "reconnecting"):
-			e.ready.Store(false)
+			e.setReady(false)
 			logx.Warn("WARP: %s", msg)
 		case strings.Contains(line, " ERROR "),
 			strings.Contains(msg, "no usable"), strings.Contains(msg, "deadline reached"):
