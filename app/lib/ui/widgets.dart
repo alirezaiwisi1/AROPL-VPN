@@ -465,6 +465,15 @@ class CountryFlag extends StatelessWidget {
             )
           : code.length != 2
           ? fallback
+          : pngFlags.contains(code.toLowerCase())
+          ? Image.asset(
+              'assets/flags/${code.toLowerCase()}.png',
+              width: width,
+              height: height,
+              fit: BoxFit.cover,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) => fallback,
+            )
           : bundledFlags.contains(code.toLowerCase())
           ? SvgPicture.asset(
               'assets/flags/${code.toLowerCase()}.svg',
@@ -553,12 +562,14 @@ class LanguageLabel extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      CountryFlag(code: languageFlags[code] ?? '', width: 24),
+      CountryFlag(code: languageFlags[code] ?? '', width: 36),
       const SizedBox(width: 12),
       Flexible(
         child: Text(
           languageNames[code]!,
           style: languageStyle(code),
+          maxLines: 1,
+          softWrap: false,
           overflow: TextOverflow.ellipsis,
         ),
       ),

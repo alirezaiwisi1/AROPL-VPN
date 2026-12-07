@@ -32,7 +32,7 @@ flutter:
     # The AROPL shield beside the app's name (tool/app_icons.py).
     - assets/logo.png
     # Country flags from flag-icons (MIT, assets/flags/LICENSE), the same
-    # SVG files as the core's web dashboard.
+    # SVG files as the core's web dashboard; Iran's is the project's own PNG.
     - assets/flags/
     # Cloudflare's cloud, which stands for WARP (its own logo).
     - assets/brand/cloudflare.svg
