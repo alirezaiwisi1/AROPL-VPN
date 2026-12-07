@@ -213,7 +213,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	} else if warpOnly(d.config().Network) {
 		controller, err = d.connectWarpOnly(ctx, e)
 	} else {
-		controller, err = d.connectWithWarp(ctx, func() (*proxy.Controller, error) {
+		controller, err = d.connectWithWarp(ctx, func(ctx context.Context) (*proxy.Controller, error) {
 			if first {
 				return d.connectEngine(ctx, e)
 			}

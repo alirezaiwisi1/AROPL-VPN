@@ -27,10 +27,10 @@ import (
 
 // WARP as the way to Mozilla when Mozilla's servers do not answer directly
 // (network.warp_enabled, on by default). A connection is tried directly
-// first; when it has not got through within warpHeadStart, the WARP engine
-// starts beside it, and when the direct one fails, the connection is made
-// again through WARP (warpActive), which then carries everything until the
-// network changes. What the build's profile keeps of the networks
+// while the WARP engine starts beside it; when WARP gets its tunnel first or
+// the direct one fails, the connection is made again through WARP
+// (warpActive), which then carries everything until the network changes
+// (and is remembered for it: Daemon.warpNeededOn). What the build's profile keeps of the networks
 // (evasion.Networks) may send one through WARP from the start. An upstream
 // proxy the user set takes precedence.
 
@@ -44,20 +44,20 @@ var (
 	warpStarting atomic.Bool
 )
 
-// warpHeadStart is how long a direct connection is given before the WARP
-// engine starts beside it: on most networks it has connected by then, and
-// the engine's first search costs a few dozen connections. prewarmWarp
-// starts it. Tests change both.
-var (
-	warpHeadStart = 5 * time.Second
-	prewarmWarp   = func(d *Daemon, ctx context.Context) error { _, err := d.startWarp(ctx); return err }
-)
+// prewarmWarp starts the WARP engine beside a direct connection. Tests
+// change it.
+var prewarmWarp = func(d *Daemon, ctx context.Context) error { _, err := d.startWarp(ctx); return err }
 
 const (
 	// warpReadyWait bounds the wait for the engine: on a network where its
 	// last gateway no longer answers it tries three ways, up to 45 s each.
 	warpReadyWait = 150 * time.Second
 )
+
+// warpAlwaysMozillaWait is how long Mozilla through WARP is given on
+// network.warp_always once WARP is up, before WARP alone takes over.
+// Tests change it.
+var warpAlwaysMozillaWait = 20 * time.Second
 
 // warpResetGrace is how long an engine without a tunnel is left to its own
 // search (a new network's, or its own reconnect) before a connection starts
@@ -133,7 +133,8 @@ func warpRoute(n config.Network) (kind, address, username, password string, viaW
 
 // connectWithWarp connects as connect does, through WARP when the direct
 // connection fails (and from the start on a network that needed it).
-func (d *Daemon) connectWithWarp(ctx context.Context, connect func() (*proxy.Controller, error)) (*proxy.Controller, error) {
+// connect gets the context its try must stop on.
+func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Context) (*proxy.Controller, error)) (*proxy.Controller, error) {
 	n := d.config().Network
 	if warpWanted(n) && warpActive.Load() && warp.Default.NotReadyFor() > warpResetGrace {
 		// The engine carries the connections but has had no tunnel for a
@@ -143,69 +144,75 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func() (*proxy.Con
 		resetWarp(n, "it has no tunnel", !warpAlways(n))
 	}
 	if !warpWanted(n) || warpActive.Load() {
-		return connect()
+		return connect(ctx)
 	}
 	if warpAlways(n) {
-		// Never directly: WARP or nothing.
-		logx.Info("WARP: Mozilla is reached through WARP alone (network.warp_always)")
+		// Never directly: Mozilla through WARP, and when it is not up in
+		// warpAlwaysMozillaWait the caller goes on WARP alone
+		// (fallBackToWarpOnly).
+		logx.Info("WARP: Mozilla is reached only through WARP (network.warp_always)")
 		if !d.useWarp(ctx, n) {
 			return nil, &proxy.WarpError{Err: errors.New("WARP did not connect")}
 		}
-		return connect()
+		mozilla, cancel := context.WithTimeout(ctx, warpAlwaysMozillaWait)
+		defer cancel()
+		return connect(mozilla)
 	}
 	memory := evasion.NetworkMemory()
 	network := d.operator(ctx).key
-	if memory.Needed(warpDir, network) {
+	change := d.networkChanges.Load()
+	if d.warpNeededOn.Load() == change+1 || memory.Needed(warpDir, network) {
 		logx.Info("WARP: this network needed WARP before; connecting through it network=%q", network)
 		if d.useWarp(ctx, n) {
-			return connect()
+			return connect(ctx)
 		}
 	}
-	// The direct connection first; WARP starts beside it when it has not
-	// got through in warpHeadStart.
-	// The start may still run when the direct connection is done (the
-	// operator lookup takes seconds): whichever finishes second stops the
-	// engine, so a prewarm never outlives a direct connection.
-	var mu sync.Mutex
-	var started, settled bool
-	unneeded := func() {
+	// A race: the direct connection, and WARP starting beside it. WARP
+	// getting its tunnel first ends the direct try; the direct connection
+	// succeeding first stops WARP, so it does not run on an open network.
+	// shortcut: the WARP side connects to Mozilla only once it won (the
+	// route is global, and both sides would change the engine), so its
+	// Guardian and first session come after; a per-connection route would
+	// run them side by side.
+	direct, cancelDirect := context.WithCancel(ctx)
+	defer cancelDirect()
+	warpCtx, cancelWarp := context.WithCancel(ctx)
+	defer cancelWarp()
+	raced := make(chan struct{})
+	go func() {
+		defer close(raced)
+		if prewarmWarp(d, warpCtx) != nil {
+			return
+		}
+		wait, cancel := context.WithTimeout(warpCtx, warpReadyWait)
+		defer cancel()
+		if warp.Default.WaitReady(wait) == nil {
+			cancelDirect()
+		}
+	}()
+	controller, err := connect(direct)
+	if err == nil || ctx.Err() != nil {
+		cancelWarp()
+		<-raced
 		if !warpActive.Load() && !warpStarting.Load() {
 			warp.Default.Stop() // not needed after all
 		}
-	}
-	timer := time.AfterFunc(warpHeadStart, func() {
-		mu.Lock()
-		skip := settled
-		mu.Unlock()
-		if skip || prewarmWarp(d, ctx) != nil {
-			return
-		}
-		mu.Lock()
-		started = true
-		stop := settled
-		mu.Unlock()
-		if stop {
-			unneeded()
-		}
-	})
-	controller, err := connect()
-	timer.Stop()
-	if err == nil || ctx.Err() != nil {
-		mu.Lock()
-		settled = true
-		stop := started
-		mu.Unlock()
-		if stop {
-			unneeded()
-		}
 		return controller, err
 	}
-	logx.Warn("Mozilla did not connect directly; trying through WARP err=%s", logx.Err(err))
-	if !d.useWarp(ctx, n) {
+	if direct.Err() != nil {
+		logx.Info("WARP got its tunnel before Mozilla connected directly; connecting through WARP")
+	} else {
+		logx.Warn("Mozilla did not connect directly; trying through WARP err=%s", logx.Err(err))
+	}
+	up := d.useWarp(ctx, n)
+	cancelWarp()
+	<-raced
+	if !up {
 		return nil, err
 	}
 	memory.Note(warpDir, network)
-	return connect()
+	d.warpNeededOn.Store(change + 1)
+	return connect(ctx)
 }
 
 // useWarp starts the WARP engine, waits for its tunnel, and sends the

@@ -138,7 +138,7 @@ func TestWarpWithoutTunnelStartsAgain(t *testing.T) {
 	}
 	d.cfg.Network.WarpEnabled = true
 	var throughWarp bool
-	_, err := d.connectWithWarp(context.Background(), func() (*proxy.Controller, error) {
+	_, err := d.connectWithWarp(context.Background(), func(context.Context) (*proxy.Controller, error) {
 		throughWarp = warpActive.Load()
 		return nil, nil
 	})
@@ -198,7 +198,7 @@ func TestWarpForgottenAfterShutdown(t *testing.T) {
 	}
 }
 
-// A WARP prewarm still starting when the direct connection succeeds is
+// A WARP start still running when the direct connection succeeds is
 // stopped once it has started: it does not outlive the direct connection.
 func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
@@ -207,26 +207,98 @@ func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 	d.cfg.Network.WarpEnabled = true
 	dir := t.TempDir()
 	release, finished := make(chan struct{}), make(chan struct{})
-	oldHead, oldPrewarm := warpHeadStart, prewarmWarp
-	warpHeadStart = 10 * time.Millisecond
+	oldPrewarm := prewarmWarp
 	prewarmWarp = func(*Daemon, context.Context) error {
 		defer close(finished)
 		<-release // the direct connection succeeds meanwhile
 		_, err := warp.Default.StartWith(dir, "")
 		return err
 	}
-	t.Cleanup(func() { warpHeadStart, prewarmWarp = oldHead, oldPrewarm })
-	_, err := d.connectWithWarp(context.Background(), func() (*proxy.Controller, error) {
-		time.Sleep(100 * time.Millisecond) // past the head start
+	t.Cleanup(func() { prewarmWarp = oldPrewarm })
+	go func() { time.Sleep(100 * time.Millisecond); close(release) }()
+	_, err := d.connectWithWarp(context.Background(), func(context.Context) (*proxy.Controller, error) {
 		return nil, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	close(release)
 	<-finished
 	if !waitWarp(false, 3*time.Second) {
-		t.Fatal("the prewarmed WARP engine still runs after the direct connection succeeded")
+		t.Fatal("the WARP engine still runs after the direct connection succeeded")
+	}
+	if d.warpNeededOn.Load() != 0 {
+		t.Fatal("the network was noted as needing WARP")
+	}
+}
+
+// warpRace readies the fake engine for connectWithWarp: off, not carrying
+// the connections, in a folder of its own.
+func warpRace(t *testing.T) *Daemon {
+	t.Helper()
+	d := startFakeWarp(t, "ready", time.Minute)
+	warp.Default.Stop()
+	warpActive.Store(false)
+	oldDir := warpDir
+	warpDir = t.TempDir()
+	t.Cleanup(func() { warpDir = oldDir; warp.SetGool(false) })
+	d.cfg.Network.WarpEnabled = true
+	return d
+}
+
+// WARP getting its tunnel first ends the direct try at once, connects
+// through WARP, and the network is remembered as needing it.
+func TestWarpRaceWarpFirstCancelsDirect(t *testing.T) {
+	d := warpRace(t)
+	var calls int
+	var directCancelled, throughWarp bool
+	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
+		calls++
+		if calls == 1 {
+			select {
+			case <-ctx.Done(): // the direct try hangs, as on a blocked network
+				directCancelled = true
+			case <-time.After(10 * time.Second):
+			}
+			return nil, ctx.Err()
+		}
+		throughWarp = warpActive.Load()
+		return nil, nil
+	})
+	if err != nil || calls != 2 || !directCancelled || !throughWarp {
+		t.Fatalf("err=%v calls=%d directCancelled=%t throughWarp=%t", err, calls, directCancelled, throughWarp)
+	}
+	if d.warpNeededOn.Load() != d.networkChanges.Load()+1 {
+		t.Fatal("the network was not remembered as needing WARP")
+	}
+}
+
+// The remembered "needs WARP" survives a gool toggle (which restarts the
+// engine): the next connect goes through WARP with no direct try. A new
+// network forgets it.
+func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
+	d := warpRace(t)
+	d.warpNeededOn.Store(d.networkChanges.Load() + 1)
+	warp.SetGool(false)
+	n := d.cfg.Network
+	n.WarpGool = true
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	d.cfg.Network = n
+	var calls int
+	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
+		calls++
+		if !warpActive.Load() {
+			t.Error("tried directly after the gool toggle")
+		}
+		return nil, nil
+	})
+	if err != nil || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+	d.networkChanges.Add(1)
+	if d.warpNeededOn.Load() == d.networkChanges.Load()+1 {
+		t.Fatal("still remembered on another network")
 	}
 }
 
@@ -269,13 +341,38 @@ func TestWarpAlwaysNeverDirect(t *testing.T) {
 	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // WARP cannot get a tunnel
-	_, err := d.connectWithWarp(ctx, func() (*proxy.Controller, error) {
+	_, err := d.connectWithWarp(ctx, func(context.Context) (*proxy.Controller, error) {
 		t.Fatal("connected directly")
 		return nil, nil
 	})
 	var warpErr *proxy.WarpError
 	if !errors.As(err, &warpErr) {
 		t.Fatalf("err=%v, want a WarpError", err)
+	}
+}
+
+// "Always through WARP" with WARP up: one try, through WARP, bounded by
+// warpAlwaysMozillaWait so WARP alone takes over when Mozilla is slow.
+func TestWarpAlwaysTriesOnlyThroughWarp(t *testing.T) {
+	d := warpRace(t)
+	d.cfg.Network.WarpAlways = true
+	if err := configureAPIRelay(d.cfg.Network); err != nil { // as a save does
+		t.Fatal(err)
+	}
+	old := warpAlwaysMozillaWait
+	warpAlwaysMozillaWait = 50 * time.Millisecond
+	t.Cleanup(func() { warpAlwaysMozillaWait = old })
+	var calls int
+	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
+		calls++
+		if !warpActive.Load() {
+			t.Error("tried directly on warp_always")
+		}
+		<-ctx.Done() // Mozilla through WARP is slow
+		return nil, ctx.Err()
+	})
+	if calls != 1 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("calls=%d err=%v", calls, err)
 	}
 }
 
@@ -305,7 +402,7 @@ func TestWarpNotResetWithinGrace(t *testing.T) {
 	if warp.Default.Ready() {
 		t.Fatal("the fake tunnel was not lost")
 	}
-	if _, err := d.connectWithWarp(context.Background(), func() (*proxy.Controller, error) { return nil, nil }); err != nil {
+	if _, err := d.connectWithWarp(context.Background(), func(context.Context) (*proxy.Controller, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if warp.Default.Address() == "" || !warpActive.Load() {
