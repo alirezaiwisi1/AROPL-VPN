@@ -69,6 +69,11 @@ type h2ProxySession struct {
 	// alive is cleared once a keepalive PING fails or the session is closed,
 	// so the pool can skip it before binding a client connection to it.
 	alive atomic.Bool
+	// goAwayErr is set by a GOAWAY with an error code: not a graceful drain.
+	goAwayErr atomic.Bool
+	// goneAway is set once an open is refused after the server's GOAWAY;
+	// Go 1.27's HTTP/2 client does not show a GOAWAY in its State.
+	goneAway atomic.Bool
 	// stopKeepAlive stops the keepalive goroutine on Close.
 	stopKeepAlive context.CancelFunc
 }
@@ -115,23 +120,29 @@ func dialH2ProxySessionContext(ctx context.Context, proxyURL *url.URL, token str
 		_ = proxyTLS.Close()
 		return nil, err
 	}
+	session := &h2ProxySession{
+		raw:       proxyTLS,
+		watched:   raw,
+		opened:    time.Now(),
+		proxyHost: proxyHost,
+		token:     token,
+		timeout:   timeout,
+	}
+	// x/net calls this only for a GOAWAY whose code is not NO_ERROR.
+	transport.CountError = func(name string) {
+		if strings.HasPrefix(name, "recv_goaway_") {
+			session.goAwayErr.Store(true)
+		}
+	}
 	cc, err := transport.NewClientConn(proxyTLS)
 	if err != nil {
 		_ = proxyTLS.Close()
 		return nil, err
 	}
+	session.cc = cc
 
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &h2ProxySession{
-		raw:           proxyTLS,
-		cc:            cc,
-		watched:       raw,
-		opened:        time.Now(),
-		proxyHost:     proxyHost,
-		token:         token,
-		timeout:       timeout,
-		stopKeepAlive: cancel,
-	}
+	session.stopKeepAlive = cancel
 	session.alive.Store(true)
 	go session.runKeepAlive(ctx)
 
@@ -238,7 +249,21 @@ func (s *h2ProxySession) IsAlive() bool {
 		return false
 	}
 	st := s.cc.State()
-	return !st.Closed && !st.Closing
+	return !st.Closed && !st.Closing && !s.goneAway.Load()
+}
+
+// draining reports a connection the server is closing gracefully (GOAWAY
+// NO_ERROR): it takes no new tunnels, but nothing is wrong with the server.
+func (s *h2ProxySession) draining() bool {
+	st := s.cc.State()
+	return s.alive.Load() && (st.Closing || s.goneAway.Load()) && !st.Closed && !s.goAwayErr.Load()
+}
+
+// refusedAfterGoAway reports an open the HTTP/2 client refused because the
+// server sent GOAWAY. Its errors are unexported, hence the text.
+func refusedAfterGoAway(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "client conn not usable") || strings.Contains(msg, "graceful shutdown GOAWAY")
 }
 
 // saturated reports whether every stream the server allows is in use or
@@ -258,6 +283,15 @@ const saturatedOpenWait = 10 * time.Second
 var errSessionSaturated = errors.New("upstream session has no free stream")
 
 func (s *h2ProxySession) OpenTunnel(authority string) (net.Conn, error) {
+	conn, err := s.openTunnel(authority)
+	if refusedStream(err) {
+		// Not processed by the server: safe to send once more (RFC 9113 8.7).
+		conn, err = s.openTunnel(authority)
+	}
+	return conn, err
+}
+
+func (s *h2ProxySession) openTunnel(authority string) (net.Conn, error) {
 	reqBody := newTunnelWriteBuffer(defaultTunnelWriteBufSize)
 	busy := s.saturated()
 	timeout := s.timeout
@@ -279,8 +313,16 @@ func (s *h2ProxySession) OpenTunnel(authority string) (net.Conn, error) {
 	if err != nil {
 		reqBody.failRead(io.ErrClosedPipe)
 		var timeoutErr *tunnelOpenTimeoutError
-		if busy && errors.As(err, &timeoutErr) {
+		// busy was sampled before the request: it may have lost the race
+		// for the last free stream since.
+		if errors.As(err, &timeoutErr) && (busy || s.saturated()) {
 			return nil, fmt.Errorf("%w: %w", errSessionSaturated, err)
+		}
+		if refusedAfterGoAway(err) {
+			s.goneAway.Store(true)
+		}
+		if s.draining() {
+			return nil, fmt.Errorf("%w: %w", errSessionDraining, err)
 		}
 		return nil, s.health.observe(authority, err)
 	}

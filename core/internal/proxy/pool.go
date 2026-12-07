@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"net"
@@ -161,9 +162,23 @@ func (p *proxySessionPool) openTunnel(authority, clientKey string) (net.Conn, er
 	}
 
 	start := p.nextSlot(clientKey)
-	var lastErr error
+	// Full slots go last, so one client's tunnels (all of TUN's) spread to
+	// a slot with a free stream.
+	order := make([]int, 0, len(p.sessions))
+	var full []int
 	for i := 0; i < len(p.sessions); i++ {
 		slot := (start + i) % len(p.sessions)
+		if pooled := p.slot(slot); pooled != nil && pooled.saturated() {
+			full = append(full, slot)
+		} else {
+			order = append(order, slot)
+		}
+	}
+	if len(full) > 1 {
+		full = full[:1] // one wait for a stream is enough: the others are full too
+	}
+	var lastErr error
+	for _, slot := range append(order, full...) {
 		pooled := p.slot(slot)
 		if pooled == nil {
 			continue
@@ -188,6 +203,9 @@ func (p *proxySessionPool) openTunnel(authority, clientKey string) (net.Conn, er
 		}
 		pooled.release()
 		lastErr = err
+		if errors.Is(err, errSessionSaturated) {
+			continue
+		}
 		if !shouldRebuildProxySession(err) {
 			return nil, err
 		}
@@ -357,6 +375,13 @@ func (p *pooledProxySession) acquire() (proxySession, bool) {
 	}
 	p.refs++
 	return p.session, true
+}
+
+// saturated reports whether the slot's session has no free stream.
+func (p *pooledProxySession) saturated() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.session != nil && isSessionSaturated(p.session)
 }
 
 // needsRetire reports whether this slot holds a session that is unusable but

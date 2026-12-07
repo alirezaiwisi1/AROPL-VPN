@@ -408,7 +408,7 @@ func Default() Config {
 			Listen:              DefaultProxyListen,
 			Transport:           "h2",
 			IPVersion:           "auto",
-			UpstreamConnections: 1,
+			UpstreamConnections: 3,
 			MaxConnections:      256,
 			IdleSleep:           Duration(DefaultIdleSleep),
 		},

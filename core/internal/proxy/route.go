@@ -40,6 +40,7 @@ type RouteCounts struct {
 	Proxy   int64 `json:"proxy"`
 	Direct  int64 `json:"direct"`
 	Blocked int64 `json:"blocked"`
+	Warp    int64 `json:"warp"`
 }
 
 // RoutedOpener opens each tunnel through Mozilla's proxy, directly through
@@ -63,9 +64,9 @@ type RoutedOpener struct {
 	dnsNoted atomic.Bool
 	// pushViaMozillaUntil (Unix nanoseconds) is set when Google's push
 	// server could not be reached directly (openPush).
-	pushViaMozillaUntil      atomic.Int64
-	proxied, direct, blocked atomic.Int64
-	meter                    *trafficMeter
+	pushViaMozillaUntil            atomic.Int64
+	proxied, direct, blocked, warp atomic.Int64
+	meter                          *trafficMeter
 	// closed: the engine stopped, and its clients' UDP associations must end,
 	// so that they ask the next engine.
 	closed atomic.Bool
@@ -203,7 +204,7 @@ func (o *RoutedOpener) SetRouter(r *routing.Router) { o.router.Store(r) }
 
 // Counts returns the connections by route so far.
 func (o *RoutedOpener) Counts() RouteCounts {
-	return RouteCounts{Proxy: o.proxied.Load(), Direct: o.direct.Load(), Blocked: o.blocked.Load()}
+	return RouteCounts{Proxy: o.proxied.Load(), Direct: o.direct.Load(), Blocked: o.blocked.Load(), Warp: o.warp.Load()}
 }
 
 func (o *RoutedOpener) OpenTunnel(authority string) (net.Conn, error) {
@@ -306,7 +307,6 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 	if host, _, err := net.SplitHostPort(authority); err == nil {
 		switch o.decide(host) {
 		case routing.Direct:
-			o.direct.Add(1)
 			logx.Debug("route direct target=%s", logx.Target(authority))
 			ctx, cancel := context.WithTimeout(context.Background(), directDialTimeout)
 			defer cancel()
@@ -316,13 +316,13 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 			}
 			conn, err := dial(ctx, "tcp", authority)
 			if errors.Is(err, ErrThisMachine) {
-				o.direct.Add(-1)
 				o.blocked.Add(1)
 				logx.Debug("route blocked: this machine itself target=%s", logx.Target(authority))
 			}
 			if err != nil {
 				return nil, err
 			}
+			o.direct.Add(1)
 			return countRouted(conn, &o.meter.directUp, &o.meter.directDown, RouteDirect), nil
 		case routing.Block:
 			o.blocked.Add(1)
@@ -336,6 +336,7 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 				defer cancel()
 				conn, err := (*dial)(ctx, "tcp", authority)
 				if err == nil {
+					o.warp.Add(1)
 					logx.Debug("route WARP target=%s", logx.Target(authority))
 					return countRouted(conn, &o.meter.up, &o.meter.down, RouteWarp), nil
 				}
