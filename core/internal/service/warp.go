@@ -55,8 +55,8 @@ var (
 
 const (
 	// warpReadyWait bounds the wait for the engine: on a network where its
-	// last gateway no longer answers it searches anew, for up to 120 s.
-	warpReadyWait = 130 * time.Second
+	// last gateway no longer answers it tries three ways, up to 45 s each.
+	warpReadyWait = 150 * time.Second
 )
 
 // warpResetGrace is how long an engine without a tunnel is left to its own
@@ -689,9 +689,7 @@ func (d *Daemon) startWarp(ctx context.Context) (string, error) {
 	if addr := warp.Default.Address(); addr != "" {
 		return addr, nil
 	}
-	key := d.operator(ctx).key
-	d.warpKey.Store(&key)
-	way := evasion.NetworkMemory().Start(warpDir, key)
+	way := evasion.NetworkMemory().Start(warpDir, d.operator(ctx).key)
 	// A preparation ahead of time gives way: the engine registers by
 	// itself when it has to. Just before the start, as one may begin
 	// during the operator lookup.
@@ -705,9 +703,8 @@ func (d *Daemon) startWarp(ctx context.Context) (string, error) {
 // (a lost tunnel, a new network) does not stay on screen. With Mozilla
 // through WARP, only a failed test is run again.
 func (d *Daemon) warpReady() {
-	if key := d.warpKey.Load(); key != nil && *key != "" {
-		evasion.NetworkMemory().Ready(warpDir, *key, warp.Default.Way())
-	}
+	// The network now, not the one it started on: it may have changed since.
+	evasion.NetworkMemory().Ready(warpDir, d.operator(context.Background()).key, warp.Default.Way())
 	if !warpActive.Load() {
 		return
 	}

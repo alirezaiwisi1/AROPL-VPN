@@ -116,8 +116,6 @@ type Daemon struct {
 	edgeScan edgeScan
 	// operatorCache is the operator of the network (warp.go).
 	operatorCache operatorCache
-	// warpKey is the operator the WARP engine was started for (warp.go).
-	warpKey atomic.Pointer[string]
 	// warpRestart lets one restart of WARP on a new network run at a time.
 	warpRestart sync.Mutex
 	// warpIdle counts the proxy's turns on and off, so the WARP kept after

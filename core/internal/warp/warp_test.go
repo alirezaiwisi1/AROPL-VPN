@@ -58,7 +58,9 @@ func TestPickPort(t *testing.T) {
 func TestFollowSignals(t *testing.T) {
 	var e Engine
 	ready, none := 0, 0
-	lines := "[2026-12-01T09:00:00Z INFO  aether::socks] [+] socks5 server listening on 127.0.0.1:10830\n" +
+	// gool logs its inner port first; only the engine's own address is ready.
+	lines := "[2026-12-01T08:59:59Z INFO  gool] socks5 server listening on 127.0.0.1:38137\n" +
+		"[2026-12-01T09:00:00Z INFO  aether::socks] [+] socks5 server listening on 127.0.0.1:10830\n" +
 		"[2026-12-01T09:01:00Z WARN  aether::modes::masque] [-] no usable MASQUE gateway found: scan found nothing; rescanning shortly\n"
 	e.follow(strings.NewReader(lines), "127.0.0.1:10830", func() { ready++ }, func() { none++ })
 	if ready != 1 || none != 1 {

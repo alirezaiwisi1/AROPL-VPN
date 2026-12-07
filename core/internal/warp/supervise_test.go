@@ -205,7 +205,8 @@ func TestSuperviseLadderFromRemembered(t *testing.T) {
 	mem := evasion.NetworkMemory()
 	mem.Ready(dir, "net-a", "fragment")
 	first := mem.Start(dir, "net-a")
-	if first != "fragment" || mem.Start(dir, "net-b") != "" {
+	// An unseen network starts on the way that worked last anywhere.
+	if first != "fragment" || mem.Start(dir, "net-b") != "fragment" {
 		t.Fatalf("remembered %q", first)
 	}
 	bin, err := os.Executable()

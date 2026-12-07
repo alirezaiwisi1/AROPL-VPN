@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
 )
 
 // Profile is the active connection profile. It is deliberately narrow, and
@@ -177,30 +179,42 @@ func (noNetworks) Note(string, string)                                      {}
 // network, for the built-in profile.
 const waysFile = "ways.json"
 
+// anyNetwork is the key of the tunnel that last worked on any network: the
+// one to start with on a network without a key (Android 10+ cannot read
+// the route) or one not seen before.
+const anyNetwork = "*"
+
 var waysMu sync.Mutex
 
 func (noNetworks) Start(dir, key string) string {
 	waysMu.Lock()
 	defer waysMu.Unlock()
-	return readWays(dir)[key]
+	m := readWays(dir)
+	if way := m[key]; way != "" {
+		return way
+	}
+	return m[anyNetwork]
 }
 
 func (noNetworks) Ready(dir, key, tunnel string) {
-	if key == "" || tunnel == "" {
+	if tunnel == "" {
 		return
 	}
 	waysMu.Lock()
 	defer waysMu.Unlock()
 	m := readWays(dir)
-	if m[key] == tunnel {
+	if m[anyNetwork] == tunnel && (key == "" || m[key] == tunnel) {
 		return
 	}
 	if len(m) >= 64 {
 		m = map[string]string{} // shortcut: forgets every network at 64, keep the newest if that bites
 	}
-	m[key] = tunnel
+	m[anyNetwork] = tunnel
+	if key != "" {
+		m[key] = tunnel
+	}
 	if b, err := json.Marshal(m); err == nil {
-		_ = os.WriteFile(filepath.Join(dir, waysFile), b, 0o600)
+		_ = securefile.WritePrivate(filepath.Join(dir, waysFile), b)
 	}
 }
 
