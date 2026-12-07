@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -578,9 +580,16 @@ class CoreService : VpnService() {
      * the country [code] the traffic leaves from, or "Connecting…" while it
      * is unknown; a Stop action.
      */
+    /** The app's Iran flag (Flutter's assets/flags/ir.png, as in the app); null if unreadable. */
+    private val irFlag: Bitmap? by lazy {
+        runCatching { assets.open("flutter_assets/assets/flags/ir.png").use(BitmapFactory::decodeStream) }.getOrNull()
+    }
+
     private fun notification(code: String): Notification {
         val state = when {
             code == NO_NETWORK -> getString(R.string.notification_no_network)
+            // Iran's flag is the app's own picture (the large icon), not the emoji.
+            code.equals("IR", true) -> Locale.Builder().setRegion(code).build().displayCountry
             code.length == 2 -> "${flag(code)}  ${Locale.Builder().setRegion(code).build().displayCountry}"
             else -> getString(R.string.notification_connecting)
         }
@@ -610,6 +619,7 @@ class CoreService : VpnService() {
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
+            .setLargeIcon(if (code.equals("IR", true)) irFlag else null)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, getString(R.string.notification_stop), stop).build())
