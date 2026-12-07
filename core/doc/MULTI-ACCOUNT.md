@@ -51,7 +51,7 @@ Files are written atomically with owner-only permissions on POSIX systems. On Wi
 | `proxy.server` | empty | Exact upstream `host:port`; mutually exclusive with `country` |
 | `proxy.transport` | `h2` | `h2` (HTTP/2 over TCP), `h3` (HTTP/3 over QUIC), or `h1` (HTTP/1.1 over TLS: a TLS connection to Mozilla per tunnel carrying one CONNECT, with one spare kept ready; for networks that slow or cut long connections; UDP keeps its own HTTP/2 connection). It is the transport tried first: when it does not connect, or keeps failing, the others are used instead (SESSIONS.md, Transport fallback); the setting stays |
 | `proxy.ip_version` | `auto` | The IP version of the connections to Mozilla's servers alone (the sign-in, the DNS, and the API keep their own): `auto` tries IPv4 first and IPv6 when IPv4 does not connect (IPv6 addresses are looked up only then); `dual` both at once, interleaved, the first to connect taken; `ipv6_first` IPv6 first, then IPv4; `ipv4` and `ipv6` keep to one. A step that another follows gets half the time left. Through `network.upstream_proxy` the proxy picks |
-| `proxy.upstream_connections` | `1` | Upstream sessions; client-IP affinity above 1 |
+| `proxy.upstream_connections` | `3` | Upstream sessions; client-IP affinity above 1 |
 | `proxy.max_connections` | `256` | Concurrent SOCKS clients; `0` disables the limit |
 | (fixed) `config.ConnectTimeout` | `20s` | Upstream dial/handshake and CONNECT opening budget; not in `config.json` |
 | (fixed) `config.HandshakeTimeout` / `IdleTimeout` | `10s` / `0` | SOCKS/HTTP handshake limit / established-tunnel idle limit (`0`: never); not in `config.json`. The fixed settings are together in [config.go](../internal/config/config.go), with `ExitCheckTimeout` (20 s, the public IP check) |

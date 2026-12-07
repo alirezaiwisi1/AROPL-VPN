@@ -404,12 +404,19 @@ func (c *udpH2Conn) writeCapsule(p udpH2Packet) error {
 
 // writeHeaders starts a stream with its CONNECT-UDP request.
 func (c *udpH2Conn) writeHeaders(s *udpH2Stream, token, host, port string) error {
-	if s.isDone() {
-		c.mu.Lock()
+	c.mu.Lock()
+	draining := c.draining
+	if s.isDone() || draining {
 		c.pendingOpens--
 		c.mu.Unlock()
+		// A server that sent GOAWAY ignores a new stream: fail it now, so
+		// the open moves to another connection instead of timing out.
+		if draining {
+			s.finish(errUDPConnClosed)
+		}
 		return nil
 	}
+	c.mu.Unlock()
 	c.hbuf.Reset()
 	enc := func(name, value string, sensitive bool) {
 		_ = c.henc.WriteField(hpack.HeaderField{Name: name, Value: value, Sensitive: sensitive})
@@ -612,6 +619,11 @@ func (c *udpH2Conn) open(ctx context.Context, token, host, port string) (*udpH2S
 	case <-c.done:
 		return nil, errUDPConnClosed
 	case <-ctx.Done():
+		// A connection that left an open unanswered takes no new ones; it
+		// closes once its streams end (keepAlive).
+		c.mu.Lock()
+		c.draining = true
+		c.mu.Unlock()
 		c.endStream(s, ctx.Err())
 		return nil, &tunnelOpenTimeoutError{timeout: udpH2OpenTimeout}
 	}
@@ -783,15 +795,17 @@ func (s *udpH2Stream) WritePacket(p []byte) error {
 		c.mu.Unlock()
 		return nil
 	}
+	sent := false
 	select {
 	case c.data <- udpH2Packet{stream: s, capsule: capsule}:
 		c.queued += size
 		c.sendWindow -= int64(size)
 		s.sendWindow -= int64(size)
+		sent = true
 	default:
 	}
 	c.mu.Unlock()
-	if s.traffic != nil {
+	if sent && s.traffic != nil {
 		s.traffic(len(p))
 	}
 	return nil

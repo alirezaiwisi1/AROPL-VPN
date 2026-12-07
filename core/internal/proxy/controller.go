@@ -274,6 +274,9 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 			// The keepalive already saw this session die; rebuild it instead of
 			// spending a request to rediscover that.
 			lastErr = errProxySessionUnhealthy
+			if isSessionDraining(session) {
+				lastErr = errSessionDraining
+			}
 			cause = lastErr
 			failedSession = ms
 			c.markSessionUnusable(ms)
@@ -350,7 +353,7 @@ func (c *Controller) noteDeadPath(ms *managedSession, cause error) {
 		return
 	}
 	var answered *proxyConnectHTTPError
-	if errors.As(cause, &answered) || errors.Is(cause, ErrNoUsableSession) || closedByUs(cause) {
+	if errors.As(cause, &answered) || errors.Is(cause, ErrNoUsableSession) || errors.Is(cause, errSessionDraining) || closedByUs(cause) {
 		return
 	}
 	stallEdge(ms.server, ms.edge)
