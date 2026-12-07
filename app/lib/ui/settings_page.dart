@@ -194,6 +194,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.fragment, l.tlsFragment),
   (SettingsSection.warp, l.warp),
   (SettingsSection.warp, l.warpMode),
+  (SettingsSection.warp, l.warpGool),
   (SettingsSection.routing, l.blockAds),
   (SettingsSection.routing, l.blockRules),
   (SettingsSection.routing, l.bypassApps),
