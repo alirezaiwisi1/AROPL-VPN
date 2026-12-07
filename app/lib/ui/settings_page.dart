@@ -1843,9 +1843,9 @@ class _Choice<T> extends StatelessWidget {
       icon: icon,
       label: title,
       value: current?.$2 ?? '',
+      onTap: onChanged == null ? null : () => _open(context),
       // The current choice's flag at the end (a language's).
       child: leading?.call(value),
-      onTap: onChanged == null ? null : () => _open(context),
     );
   }
 }
