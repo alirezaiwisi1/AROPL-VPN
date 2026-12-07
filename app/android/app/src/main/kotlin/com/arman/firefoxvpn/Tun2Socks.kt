@@ -56,6 +56,10 @@ object Tun2Socks {
      * It was started and ended without [stop], which it does only when it
      * could not start: its configuration, or no memory.
      */
+    /** It runs on a device: started and not stopped. */
+    @Synchronized
+    fun started(): Boolean = device != null
+
     @Synchronized
     fun ended(): Boolean = device != null && !TProxyIsRunning()
 }

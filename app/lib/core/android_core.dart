@@ -25,7 +25,12 @@ class AppRouting {
     required this.only,
     required this.suggested,
     Set<String>? declined,
+    this.lockdownHint,
   }) : declined = declined ?? {};
+
+  /// Set while Android's "Block connections without VPN" is on (the running
+  /// VPN saw it): the apps left out have no internet. Localized by Android.
+  final String? lockdownHint;
 
   /// Proxy selected apps; otherwise bypass them.
   bool onlyChosen;
@@ -302,6 +307,7 @@ class AndroidCore {
       only: set('only'),
       suggested: set('region'),
       declined: set('declined'),
+      lockdownHint: m['lockdownHint'] as String?,
     );
   }
 

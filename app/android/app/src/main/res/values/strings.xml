@@ -13,4 +13,8 @@
     <string name="widget_description">Connect or disconnect with one tap</string>
     <string name="widget_connect">Tap to connect</string>
     <string name="widget_disconnect">Tap to disconnect</string>
+    <!-- Shown in the notification while Private DNS is strict (a hostname). -->
+    <string name="private_dns_strict">Private DNS is set to a server name, so websites will not load. Set Private DNS to Automatic in Android\'s settings.</string>
+    <!-- One line on the routing page while Android's VPN lockdown is on. -->
+    <string name="lockdown_hint">Android\'s \"Block connections without VPN\" is on: apps left out of the VPN have no internet.</string>
 </resources>

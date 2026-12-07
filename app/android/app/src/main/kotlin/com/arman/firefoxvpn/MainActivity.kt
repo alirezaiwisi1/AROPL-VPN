@@ -172,6 +172,7 @@ class MainActivity : FlutterActivity() {
                         "only" to CoreService.appSet(this, CoreService.ONLY).toList(),
                         "declined" to CoreService.appSet(this, CoreService.DECLINED).toList(),
                         "region" to CoreService.regionAppList(),
+                        "lockdownHint" to if (CoreService.lockdown) getString(R.string.lockdown_hint) else null,
                     )
                 }
                 "setAppRouting" -> {
