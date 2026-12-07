@@ -891,10 +891,12 @@ func (c Config) Validate() error {
 		return fmt.Errorf("network.hello_split: %q is not auto, off, sni, first-byte, or record", c.Network.HelloSplit)
 	}
 	if e := strings.TrimSpace(c.Network.Edge); e != "" {
-		if _, err := netip.ParsePrefix(e); err != nil {
+		if p, err := netip.ParsePrefix(e); err != nil {
 			if _, err := netip.ParseAddr(e); err != nil {
 				return fmt.Errorf("network.edge: %q is not an IP or a range such as 192.0.2.0/24", c.Network.Edge)
 			}
+		} else if p.Bits() == 0 {
+			return fmt.Errorf("network.edge: %q is every address of the internet, too wide for an edge: name an IP or a range such as 192.0.2.0/24", c.Network.Edge)
 		}
 	}
 	if err := ValidateUpstreamProxy(c.Network, c.Proxy.Listen); err != nil {

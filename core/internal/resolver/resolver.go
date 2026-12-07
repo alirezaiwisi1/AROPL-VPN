@@ -239,8 +239,34 @@ func (r *Resolver) Lookup(ctx context.Context, host string) (Result, error) {
 
 func (r *Resolver) remember(host string, result Result, ttl time.Duration) {
 	r.mu.Lock()
-	r.cache[host] = cacheEntry{addrs: result.Addrs, source: result.Source, expires: time.Now().Add(ttl)}
+	r.storeLocked(host, cacheEntry{addrs: result.Addrs, source: result.Source, expires: time.Now().Add(ttl)})
 	r.mu.Unlock()
+}
+
+// maxCacheEntries bounds the cache: entries only ever expired, never left it,
+// so a phone that runs for days and looks up thousands of different names
+// (every direct connection of every app) kept all of them.
+const maxCacheEntries = 2048
+
+// storeLocked caches entry under key, making room first when the cache is
+// full: expired entries go, and then any others, so it never holds more than
+// maxCacheEntries. r.mu is held.
+func (r *Resolver) storeLocked(key string, entry cacheEntry) {
+	if _, ok := r.cache[key]; !ok && len(r.cache) >= maxCacheEntries {
+		now := time.Now()
+		for k, e := range r.cache {
+			if !now.Before(e.expires) {
+				delete(r.cache, k)
+			}
+		}
+		for k := range r.cache {
+			if len(r.cache) < maxCacheEntries {
+				break
+			}
+			delete(r.cache, k)
+		}
+	}
+	r.cache[key] = entry
 }
 
 // ipv6Key is a name's cache key for its IPv6 addresses (LookupIPv6).
@@ -321,7 +347,7 @@ func (r *Resolver) lookupWithSystemKey(
 		} else {
 			r.serversFailed = time.Time{}
 			if ttl, ok := cacheTTL(ttl); ok {
-				r.cache[cacheKey] = cacheEntry{addrs: result.Addrs, source: result.Source, expires: time.Now().Add(ttl)}
+				r.storeLocked(cacheKey, cacheEntry{addrs: result.Addrs, source: result.Source, expires: time.Now().Add(ttl)})
 			}
 		}
 		r.mu.Unlock()
