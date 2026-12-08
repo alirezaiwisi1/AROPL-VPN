@@ -44,6 +44,16 @@ class CoreUnavailable implements Exception {
   final CoreProblem problem;
   final String detail;
 
+  // The same problem each poll is no change on the screen.
+  @override
+  bool operator ==(Object other) =>
+      other is CoreUnavailable &&
+      other.problem == problem &&
+      other.detail == detail;
+
+  @override
+  int get hashCode => Object.hash(problem, detail);
+
   @override
   String toString() =>
       detail.isEmpty ? problem.name : '${problem.name}: $detail';

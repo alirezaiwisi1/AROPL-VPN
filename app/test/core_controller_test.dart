@@ -279,4 +279,20 @@ void main() {
     expect(notifications, 1);
     core.dispose();
   });
+
+  test('the same problem on every poll redraws once', () async {
+    var notifications = 0;
+    final core = CoreController(
+      () async => throw CoreUnavailable(CoreProblem.exited, 'core exited'),
+      pollInterval: const Duration(hours: 1),
+    );
+    core.addListener(() => notifications++);
+
+    await core.refresh();
+    await core.refresh();
+    await core.refresh();
+    expect(core.unavailable?.problem, CoreProblem.exited);
+    expect(notifications, 1);
+    core.dispose();
+  });
 }
