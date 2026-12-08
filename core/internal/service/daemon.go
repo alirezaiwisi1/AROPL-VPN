@@ -117,6 +117,9 @@ type Daemon struct {
 	operatorCache operatorCache
 	// warpRestart lets one restart of WARP on a new network run at a time.
 	warpRestart sync.Mutex
+	// mozillaSOCKS is the SOCKS5 proxy to Mozilla that WARP through Mozilla
+	// dials through (warp_beside.go).
+	mozillaSOCKS mozillaSOCKS
 	// warpIdle counts the proxy's turns on and off, so the WARP kept after
 	// one off (idleWarp) is stopped only if no turn came since.
 	warpIdle atomic.Uint64
@@ -671,14 +674,13 @@ func (d *Daemon) networkChange(up bool) {
 	// that worked on its operator.
 	only := warpOnly(d.config().Network)
 	always := warpAlways(d.config().Network)
-	// WARP was needed a moment ago: switching between two blocked networks,
-	// or back on the same one, keeps to WARP as "always" does, instead of a
-	// full direct try first.
-	recent := !only && !always && warpActive.Load() && d.warpNeededRecently()
-	if !only && !always && !recent {
+	// Automatic tries the new network directly first: the last network's
+	// WARP may be blocked here (Hamrah-e Aval), and waiting for it cost up
+	// to warpReadyWait before the direct try. A network that needs WARP
+	// gets it from the wake that follows a failed direct reconnect.
+	if !only && !always {
 		dropWarp(d.config().Network)
 	}
-	always = always || recent
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart() // a start waiting for the network goes on
@@ -754,22 +756,39 @@ func (d *Daemon) watchNetwork(networkNow func() (string, bool), interval time.Du
 // which belongs to the network that is gone, in place. Tests shorten them.
 var networkSettleSteps = []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
+// networkBlockedAfter is how long a failed reconnect took when the new
+// network blocks Mozilla rather than not routing yet. Tests shorten it.
+var (
+	networkBlockedAfter = 10 * time.Second
+	reconnectSession    = (*proxy.Controller).Reconnect
+)
+
 // reconnectOnNewNetwork opens a new upstream session on the network that
 // came back, retrying while it settles, until a later network change,
 // another engine, or another controller takes over. Through WARP (always),
 // WARP starts again first and its tunnel is waited for: until then every
 // try would go to its closed port.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64, always bool) {
+	viaMozilla := false
 	if always {
-		d.restartWarp(change)
-		if err := d.waitWarpFor(change); err != nil {
-			logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
-			if !warpAlways(d.config().Network) && d.networkChanges.Load() == change {
-				// Automatic kept the last network's WARP (warpNeededRecently),
-				// which does not come up here: directly, as on any new network.
-				d.warpNeededAt.Store(0)
-				dropWarp(d.config().Network)
+		// WARP through Mozilla is the old network's; where it worked before,
+		// at once, else after WARP found no tunnel the direct way.
+		endBeside(d.config().Network)
+		viaMozilla = d.viaMozillaHere(context.Background())
+		if !viaMozilla {
+			d.restartWarp(change)
+			if err := d.waitWarpFor(change); err != nil {
+				logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
+				viaMozilla = d.networkChanges.Load() == change
 			}
+		}
+		if viaMozilla {
+			warpActive.Store(false)
+			warp.Default.Stop()
+			if err := configureAPIRelay(d.config().Network); err != nil {
+				logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
+			}
+			always = false
 		}
 	}
 	controller.RetryNow()
@@ -783,17 +802,29 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		if d.networkChanges.Load() != change || d.currentEngine() != engine || engine.currentController() != controller {
 			return
 		}
-		if err = controller.Reconnect(); err == nil {
+		started := time.Now()
+		if err = reconnectSession(controller); err == nil {
 			logx.Info("reconnected to Mozilla on the new network")
+			if viaMozilla {
+				d.startBeside()
+			} else if !always {
+				d.warpNeededAt.Store(0) // this network lets Mozilla through
+			}
 			d.autoTest(engine, "network changed")
 			return
 		}
 		if errors.Is(err, proxy.ErrNoUsableSession) {
 			break
 		}
+		// A slow failure is a network that routes but blocks Mozilla (each
+		// try waits out its deadline, about 20 s): with WARP allowed, the
+		// wake that follows tries WARP instead of four more of them.
+		if !always && warpWanted(d.config().Network) && time.Since(started) >= networkBlockedAfter {
+			break
+		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
-	if warpAlways(d.config().Network) {
+	if always {
 		return
 	}
 	// The old session stays dead on a phone (no idle sleep): drop it, so the

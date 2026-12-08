@@ -3081,11 +3081,12 @@ void main() {
       expect(find.text(l.failUnreachable), findsNothing);
       expect(api.tests, 0, reason: 'the core owns the pending attempt');
 
+      // No network is said at once, also while the connect is pending:
+      // it is not a wait the user can sit out.
       api.noNetwork = true;
       await core.refresh();
       await tester.pumpAndSettle();
-      expect(find.text(l.stateConnecting), findsOneWidget);
-      expect(find.text(l.noNetwork), findsNothing);
+      expect(find.text(l.noNetwork), findsOneWidget);
 
       // A different final reason wins even before the engine stops.
       api

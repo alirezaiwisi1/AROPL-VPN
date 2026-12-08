@@ -185,11 +185,23 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 		return connect(ctx)
 	}
 	if warpAlways(n) {
-		// Never directly: Mozilla through WARP, and when it is not up in
+		// Mozilla through WARP, and when it is not up in
 		// warpAlwaysMozillaWait the caller goes on WARP alone
-		// (fallBackToWarpOnly).
+		// (fallBackToWarpOnly). Where WARP's gateways are blocked, Mozilla
+		// directly with WARP inside it (connectBeside): at once on a network
+		// where that worked before.
+		if d.viaMozillaHere(ctx) {
+			if c, err := d.connectBeside(ctx, connect); err == nil {
+				return c, nil
+			}
+		}
 		logx.Info("WARP: Mozilla is reached only through WARP (network.warp_always)")
 		if !d.useWarp(ctx, n) {
+			if ctx.Err() == nil {
+				if c, err := d.connectBeside(ctx, connect); err == nil {
+					return c, nil
+				}
+			}
 			return nil, &proxy.WarpError{Err: errors.New("WARP did not connect")}
 		}
 		mozilla, cancel := context.WithTimeout(ctx, warpAlwaysMozillaWait)
@@ -296,6 +308,7 @@ func (d *Daemon) useWarp(ctx context.Context, n config.Network) bool {
 // another network, or when WARP is turned off.
 func dropWarp(n config.Network) {
 	if !warpActive.Swap(false) {
+		endBeside(n)
 		warp.Default.Stop()
 		return
 	}
@@ -333,6 +346,7 @@ func resetWarp(n config.Network, why string, direct bool) {
 // off, then no connection until the app was stopped).
 func (d *Daemon) idleWarp() {
 	gen := d.warpIdle.Add(1)
+	endBeside(d.config().Network) // it lives on Mozilla's session, now off
 	if warp.Default.Address() == "" {
 		return
 	}
@@ -778,6 +792,15 @@ func (d *Daemon) startWarp(ctx context.Context) (string, error) {
 func (d *Daemon) warpReady() {
 	// The network now, not the one it started on: it may have changed since.
 	evasion.NetworkMemory().Ready(warpDir(), d.operator(context.Background()).key, warp.Default.Way())
+	if warp.Default.Way() == warp.ViaMozilla {
+		if !warpActive.Load() && warpAlways(d.config().Network) && !warpBeside.Swap(true) {
+			if err := configureAPIRelay(d.config().Network); err != nil {
+				logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
+			}
+			logx.Info("WARP through Mozilla is up: the WARP sites and calls go through it")
+		}
+		return
+	}
 	if !warpActive.Load() {
 		return
 	}

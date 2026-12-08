@@ -258,9 +258,23 @@ func (e *Engine) Start(dir string) (string, error) { return e.StartWith(dir, "")
 // next ways when no gateway answers. The engine is restarted when it
 // exits, until Stop.
 func (e *Engine) StartWith(dir, first string) (string, error) {
+	return e.start(dir, first, "")
+}
+
+// ViaMozilla is the way of StartVia.
+const ViaMozilla = evasion.ViaMozilla
+
+// StartVia is StartWith one way only: the engine dials its gateways through
+// the SOCKS5 proxy upstream (the core's own to Mozilla, never routed, so no
+// loop). A run started the other way is stopped first.
+func (e *Engine) StartVia(dir, upstream string) (string, error) {
+	return e.start(dir, "", upstream)
+}
+
+func (e *Engine) start(dir, first, upstream string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.cancel != nil && e.dir == dir {
+	if e.cancel != nil && e.dir == dir && (e.Way() == ViaMozilla) == (upstream != "") {
 		return e.addr, nil
 	}
 	if e.cancel != nil {
@@ -283,6 +297,9 @@ func (e *Engine) StartWith(dir, first string) (string, error) {
 	e.ready.Store(false)
 	e.lostAt.Store(time.Now().UnixNano())
 	ways := evasion.Tunnels()
+	if upstream != "" {
+		ways = []evasion.Tunnel{{Name: ViaMozilla, Args: []string{"--upstream", "socks5://" + upstream}}}
+	}
 	start := wayIndex(ways, first)
 	e.ways.Store(&ways)
 	e.way.Store(int32(start))
