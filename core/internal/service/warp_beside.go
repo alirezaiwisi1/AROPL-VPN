@@ -83,9 +83,14 @@ func (d *Daemon) viaMozillaHere(ctx context.Context) bool {
 }
 
 // connectBeside connects to Mozilla directly and starts WARP through it.
+// A failure leaves the engine as it was, for the caller to wait on.
 func (d *Daemon) connectBeside(ctx context.Context, connect func(context.Context) (*proxy.Controller, error)) (*proxy.Controller, error) {
 	warpActive.Store(false)
-	warp.Default.Stop() // a search the direct way, which found nothing here
+	// An older run through Mozilla goes, flag and all: else warpReady of the
+	// new run would find the flag set and not route through it. A search
+	// the direct way goes on until Mozilla connects (StartVia ends it).
+	warpBeside.Store(false)
+	warp.Default.StopVia()
 	if err := configureAPIRelay(d.config().Network); err != nil {
 		return nil, err
 	}
@@ -111,12 +116,13 @@ func (d *Daemon) startBeside() {
 }
 
 // endBeside stops WARP through Mozilla: another network, the proxy off, or
-// the mode changed.
+// the mode changed. Also a run still without a tunnel (warpBeside unset).
 func endBeside(n config.Network) {
-	if !warpBeside.Swap(false) {
+	on := warpBeside.Swap(false)
+	warp.Default.StopVia()
+	if !on {
 		return
 	}
-	warp.Default.Stop()
 	if err := configureAPIRelay(n); err != nil {
 		logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
 	}

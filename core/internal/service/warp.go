@@ -66,6 +66,11 @@ var (
 // Tests change it.
 var warpReadyWait = 150 * time.Second
 
+// warpBesideAfter is how long "always through WARP" waits for WARP's tunnel
+// before trying Mozilla directly with WARP inside it (connectBeside); the
+// rest of warpReadyWait follows when Mozilla does not connect. Tests change it.
+var warpBesideAfter = 15 * time.Second
+
 // warpAlwaysMozillaWait is how long Mozilla through WARP is given on
 // network.warp_always once WARP is up, before WARP alone takes over. It
 // cannot interrupt proxy.NewController (no ctx), so a session build already
@@ -190,19 +195,23 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 		// (fallBackToWarpOnly). Where WARP's gateways are blocked, Mozilla
 		// directly with WARP inside it (connectBeside): at once on a network
 		// where that worked before.
-		if d.viaMozillaHere(ctx) {
+		triedBeside := d.viaMozillaHere(ctx)
+		if triedBeside {
 			if c, err := d.connectBeside(ctx, connect); err == nil {
 				return c, nil
 			}
 		}
 		logx.Info("WARP: Mozilla is reached only through WARP (network.warp_always)")
-		if !d.useWarp(ctx, n) {
-			if ctx.Err() == nil {
+		if !d.useWarp(ctx, n, warpBesideAfter) {
+			if !triedBeside && ctx.Err() == nil {
 				if c, err := d.connectBeside(ctx, connect); err == nil {
 					return c, nil
 				}
 			}
-			return nil, &proxy.WarpError{Err: errors.New("WARP did not connect")}
+			// Mozilla did not connect directly either: WARP's search goes on.
+			if !d.useWarp(ctx, n, warpReadyWait-warpBesideAfter) {
+				return nil, &proxy.WarpError{Err: errors.New("WARP did not connect")}
+			}
 		}
 		mozilla, cancel := context.WithTimeout(ctx, warpAlwaysMozillaWait)
 		defer cancel()
@@ -212,7 +221,7 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 	network := d.operator(ctx).key
 	if d.warpNeededRecently() || memory.Needed(warpDir(), network) {
 		logx.Info("WARP: WARP was needed lately; connecting through it network=%q", network)
-		if d.useWarp(ctx, n) {
+		if d.useWarp(ctx, n, warpReadyWait) {
 			return connect(ctx)
 		}
 		d.warpNeededAt.Store(0) // WARP broke here: try direct too
@@ -258,7 +267,7 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 		return controller, err
 	}
 	logx.Warn("Mozilla did not connect directly; trying through WARP err=%s", logx.Err(err))
-	if !d.useWarp(ctx, n) {
+	if !d.useWarp(ctx, n, warpReadyWait) {
 		return nil, err
 	}
 	memory.Note(warpDir(), network)
@@ -279,18 +288,21 @@ func (d *Daemon) warpNeededRecently() bool {
 
 // useWarp starts the WARP engine, waits for its tunnel, and sends the
 // connections to Mozilla through it; false when it did not come up.
-func (d *Daemon) useWarp(ctx context.Context, n config.Network) bool {
+func (d *Daemon) useWarp(ctx context.Context, n config.Network, wait time.Duration) bool {
 	// Said while it lasts (WarpStatus.Starting): the app tells the user to
 	// wait, which a search on a new network makes long.
 	warpStarting.Store(true)
 	defer warpStarting.Store(false)
+	// startWarp would reuse WARP through Mozilla, and Mozilla would then go
+	// through WARP through Mozilla's old session.
+	endBeside(n)
 	if _, err := d.startWarp(ctx); err != nil {
 		logx.Warn("WARP: %s", logx.Err(err))
 		return false
 	}
-	wait, cancel := context.WithTimeout(ctx, warpReadyWait)
+	ready, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	if err := warp.Default.WaitReady(wait); err != nil {
+	if err := warp.Default.WaitReady(ready); err != nil {
 		logx.Warn("WARP: the engine did not get a tunnel in time err=%s", logx.Err(err))
 		return false
 	}

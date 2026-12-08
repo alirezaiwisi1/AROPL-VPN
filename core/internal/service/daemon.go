@@ -777,14 +777,15 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		viaMozilla = d.viaMozillaHere(context.Background())
 		if !viaMozilla {
 			d.restartWarp(change)
-			if err := d.waitWarpFor(change); err != nil {
+			if err := d.waitWarpFor(change, warpBesideAfter); err != nil {
 				logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
 				viaMozilla = d.networkChanges.Load() == change
 			}
 		}
 		if viaMozilla {
+			// Mozilla directly; WARP's search goes on until startBeside
+			// replaces it, or for the wake that follows a failure.
 			warpActive.Store(false)
-			warp.Default.Stop()
 			if err := configureAPIRelay(d.config().Network); err != nil {
 				logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
 			}
@@ -840,10 +841,10 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 	}
 }
 
-// waitWarpFor waits (up to warpReadyWait) for WARP's tunnel, until the
+// waitWarpFor waits (up to wait) for WARP's tunnel, until the
 // network changes from change or the daemon stops.
-func (d *Daemon) waitWarpFor(change uint64) error {
-	ctx, cancel := context.WithTimeout(context.Background(), warpReadyWait)
+func (d *Daemon) waitWarpFor(change uint64, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	go func() {
 		tick := time.NewTicker(time.Second)
