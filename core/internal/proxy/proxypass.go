@@ -34,8 +34,10 @@ var (
 type oneRoundKey struct{}
 
 // OneGuardianRound makes a pass fetch under ctx give up after its first
-// transient failure instead of retrying: a direct try with WARP standing by,
-// where another round on the same blocked network only delays WARP.
+// transport failure instead of retrying: a direct try with WARP standing by,
+// where another round on the same blocked network only delays WARP. An HTTP
+// 5xx is still retried: Guardian answered, so the way works, and WARP would
+// meet the same busy server.
 func OneGuardianRound(ctx context.Context) context.Context {
 	return context.WithValue(ctx, oneRoundKey{}, true)
 }
@@ -69,7 +71,7 @@ func fetchProxyPassCtx(ctx context.Context, endpoint, accessToken string) (*guar
 		if !guardian.IsTransient(err) {
 			return pass, err
 		}
-		if ctx.Value(oneRoundKey{}) != nil {
+		if ctx.Value(oneRoundKey{}) != nil && !errors.Is(err, guardian.ErrServer) {
 			return nil, err
 		}
 		wait := delay

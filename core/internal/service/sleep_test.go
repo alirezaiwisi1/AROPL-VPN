@@ -2,6 +2,7 @@ package service
 
 import (
 	"net"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
+	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
 
 // sleepyEngine is an engine whose wake only installs a new (empty)
@@ -187,5 +189,28 @@ func TestFailedReconnectOnNewNetworkDropsTheSession(t *testing.T) {
 		t.Fatalf("err=%v wakes=%d", err, wakes.Load())
 	} else {
 		release()
+	}
+}
+
+// Automatic kept the last network's WARP (needed a moment ago), and WARP
+// does not come up on the new network: the session is dropped and WARP no
+// longer counts as needed, so the next connection tries directly instead of
+// staying on the dead WARP until the user turns the VPN off.
+func TestRecentWarpThatFailsOnTheNewNetworkGoesDirect(t *testing.T) {
+	d, e, _ := sleepyEngine(t, 0)
+	old := networkSettleSteps
+	networkSettleSteps = []time.Duration{0}
+	t.Cleanup(func() { networkSettleSteps = old; warpActive.Store(false) })
+	warp.SetBinary(filepath.Join(t.TempDir(), "missing")) // WARP cannot start here
+	t.Cleanup(func() { warp.SetBinary("") })
+	d.cfg.Network.WarpEnabled = true
+	d.warpNeededAt.Store(time.Now().UnixNano())
+	warpActive.Store(true)
+	d.reconnectOnNewNetwork(e, e.currentController(), d.networkChanges.Load(), true)
+	if e.currentController() != nil {
+		t.Fatal("the session through the dead WARP was kept")
+	}
+	if warpActive.Load() || d.warpNeededRecently() {
+		t.Fatalf("still on WARP: active=%t needed=%t", warpActive.Load(), d.warpNeededRecently())
 	}
 }

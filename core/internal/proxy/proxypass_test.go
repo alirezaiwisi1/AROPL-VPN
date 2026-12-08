@@ -58,11 +58,30 @@ func TestFetchProxyPassOneGuardianRoundDoesNotRetry(t *testing.T) {
 	var calls atomic.Int32
 	setCoreControlPlane(t, func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
-		return coreResponse(r, http.StatusServiceUnavailable, "busy", nil), nil
+		return nil, errors.New("connection reset by peer")
 	})
 
 	if _, err := fetchProxyPassCtx(OneGuardianRound(context.Background()), "https://guardian.invalid", "access"); err == nil || calls.Load() != 1 {
 		t.Fatalf("expected one failed round, got calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+// A busy Guardian (HTTP 5xx) answered, so the way to it works: one round
+// does not give up on it and send the user to WARP, which meets the same
+// server.
+func TestFetchProxyPassOneGuardianRoundRetriesServerErrors(t *testing.T) {
+	var calls atomic.Int32
+	pass := coreFixtureJWT(10 * time.Minute)
+	setCoreControlPlane(t, func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) < 2 {
+			return coreResponse(r, http.StatusServiceUnavailable, "busy", nil), nil
+		}
+		return coreResponse(r, http.StatusOK, `{"token":"`+pass+`"}`, nil), nil
+	})
+
+	got, err := fetchProxyPassCtx(OneGuardianRound(context.Background()), "https://guardian.invalid", "access")
+	if err != nil || got.RawToken != pass || calls.Load() != 2 {
+		t.Fatalf("expected success on the second attempt, got calls=%d err=%v", calls.Load(), err)
 	}
 }
 
