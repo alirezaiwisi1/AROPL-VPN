@@ -284,8 +284,8 @@ func TestWarpAfterDirectFails(t *testing.T) {
 }
 
 // The remembered "needs WARP" survives a gool toggle (which restarts the
-// engine): the next connect goes through WARP with no direct try. A network
-// change keeps WARP too, until warpNeededFor has passed.
+// engine): the next connect goes through WARP with no direct try, also after
+// a network change, until warpNeededFor has passed.
 func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	d := warpOff(t)
 	d.warpNeededAt.Store(time.Now().UnixNano())
@@ -307,9 +307,11 @@ func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	if err != nil || calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
+	// A network change tries the new network directly first (WARP may be
+	// blocked there), but keeps "needed" for the wake if that fails.
 	d.networkChange(true)
-	if !d.warpNeededRecently() || !warpActive.Load() {
-		t.Fatal("a network change dropped the WARP needed a moment ago")
+	if !d.warpNeededRecently() || warpActive.Load() {
+		t.Fatalf("after a network change: needed=%t active=%t", d.warpNeededRecently(), warpActive.Load())
 	}
 	d.warpNeededAt.Store(time.Now().Add(-warpNeededFor).UnixNano())
 	d.networkChange(true)
