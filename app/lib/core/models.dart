@@ -2,6 +2,8 @@
 // are lenient: a missing or mistyped field becomes an empty value, so a
 // newer core never crashes the app.
 
+import 'dart:convert';
+
 part 'models_more.dart';
 
 String _str(Object? v) => v is String ? v : '';
@@ -303,10 +305,14 @@ class AccountList {
         for (final a in (j['accounts'] as List<Object?>? ?? const []))
           Account.fromJson(_map(a)),
       ],
-      thresholdPercent = _double(j['switch_threshold_percent']);
+      thresholdPercent = _double(j['switch_threshold_percent']),
+      viewKey = jsonEncode(j);
 
   final List<Account> accounts;
   final double thresholdPercent;
+
+  /// The list as read (CoreStatus.viewKey).
+  final String viewKey;
 }
 
 class Traffic {
@@ -587,7 +593,24 @@ class CoreStatus {
       warpOnly = _bool(_map(j['warp'])['only']),
       warpStarting = _bool(_map(j['warp'])['starting']),
       networkChangedAt = _time(j['network_changed_at']),
-      dataDir = _str(j['data_dir']);
+      confirmed = _bool(j['confirmed']),
+      dataDir = _str(j['data_dir']),
+      viewKey = _viewKey(j);
+
+  /// The status without what changes on every read and nothing on the
+  /// phone shows: the traffic counters (CoreController.traffic) and the
+  /// pass's clock. CoreController redraws only when it changes.
+  final String viewKey;
+
+  static String _viewKey(Map<String, Object?> j) => jsonEncode({
+    ...j,
+    'traffic': null,
+    'pass': {
+      ..._map(j['pass']),
+      'updated_at': null,
+      'seconds_until_expiry': null,
+    },
+  });
 
   final EngineState state;
   final ProxyInfo? proxy;
@@ -677,25 +700,12 @@ class CoreStatus {
   /// When the phone last reported a network change.
   final DateTime? networkChangedAt;
 
-  /// Whether [test] confirms the running proxy works: it passed, since the
-  /// proxy started, and no connection to Mozilla failed after it. The phone
-  /// shows "Connecting" until then.
-  bool confirmedBy(ConnectionTest? test) {
-    final p = proxy;
-    final at = test?.at;
-    if (connectPending ||
-        !proxyOn ||
-        state.phase != Phase.running ||
-        p == null ||
-        at == null) {
-      return false;
-    }
-    if (test?.ok != true || noNetwork || !isCurrentTest(test)) {
-      return false;
-    }
-    final failed = p.wakeFailedAt;
-    return !(p.wakeError.isNotEmpty && failed != null && failed.isAfter(at));
-  }
+  /// The core confirmed the running proxy works: its last test passed,
+  /// since the proxy started and the network last changed, and no
+  /// connection to Mozilla failed after it. The core's one rule, which the
+  /// notification and the widget show too; the phone shows "Connecting"
+  /// until then.
+  final bool confirmed;
 
   /// A test made before the current proxy or network says nothing about
   /// the current connection.

@@ -74,6 +74,7 @@ class _DelayApi implements CoreApi {
   Future<CoreStatus> status() async => CoreStatus.fromJson({
     'state': {'phase': 'running', 'message': 'Proxy running'},
     'proxy': <String, Object?>{},
+    'confirmed': passed,
     'last_test': {
       'ok': passed,
       'at': DateTime.now().subtract(age).toUtc().toIso8601String(),
@@ -97,7 +98,53 @@ class _DelayApi implements CoreApi {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// A running core whose traffic and pass clock move on every read, as a
+/// connected one's do; [message] is what the views show.
+class _TickingApi implements CoreApi {
+  int reads = 0;
+  String message = 'Proxy running';
+
+  @override
+  Future<CoreStatus> status() async {
+    reads++;
+    return CoreStatus.fromJson({
+      'state': {'phase': 'running', 'message': message},
+      'traffic': {'up': reads, 'down': reads * 10},
+      'pass': {'updated_at': '$reads', 'seconds_until_expiry': 1000 - reads},
+    });
+  }
+
+  @override
+  Future<AccountList> accounts() async => AccountList.fromJson({});
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  test('a poll that changes only the traffic redraws only the traffic', () async {
+    final api = _TickingApi();
+    final core = CoreController(
+      () async => api,
+      pollInterval: const Duration(hours: 1),
+    );
+    var redraws = 0;
+    core.addListener(() => redraws++);
+    await core.refresh();
+    expect(redraws, 1);
+    await core.refresh();
+    await core.refresh();
+    expect(redraws, 1);
+    expect(core.traffic.value?.up, 3);
+    api.message = 'Proxy restarting';
+    await core.refresh();
+    expect(redraws, 2);
+    core.dispose();
+  });
+
   group('the delay is measured again', () {
     Future<int> measured(
       _DelayApi api, {

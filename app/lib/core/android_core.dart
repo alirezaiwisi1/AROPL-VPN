@@ -208,7 +208,7 @@ class AndroidCore {
       // Do not keep Android's launch screen up while the app list is read.
       final routing = await Future.wait<Object?>([
         routingEnabled(),
-        appRouting(),
+        appRouting(suggest: false),
       ]).timeout(const Duration(seconds: 3));
       final enabled = routing[0] == true;
       final r = routing[1] as AppRouting;
@@ -293,10 +293,14 @@ class AndroidCore {
   static Future<Uint8List?> appIcon(String package) =>
       _channel.invokeMethod<Uint8List>('appIcon', {'package': package});
 
-  /// Which apps use the VPN.
-  static Future<AppRouting> appRouting() async {
+  /// Which apps use the VPN; with [suggest] it first adds the region's apps
+  /// installed since (the running VPN takes them at once, so the app's start
+  /// passes false).
+  static Future<AppRouting> appRouting({bool suggest = true}) async {
     final m =
-        await _channel.invokeMapMethod<String, Object?>('appRouting') ??
+        await _channel.invokeMapMethod<String, Object?>('appRouting', {
+          'suggest': suggest,
+        }) ??
         const {};
     Set<String> set(String key) => {
       for (final p in (m[key] as List<Object?>? ?? const [])) '$p',

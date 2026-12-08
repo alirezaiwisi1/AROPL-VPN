@@ -108,4 +108,24 @@ void main() {
     await request;
     expect(completed, isTrue);
   });
+
+  test('the app start reads the app routing without rebuilding the VPN', () async {
+    Object? args;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'connectionMode':
+          return 'vpn';
+        case 'showSpeed':
+        case 'isTv':
+        case 'routingEnabled':
+          return false;
+        case 'appRouting':
+          args = call.arguments;
+          return <String, Object?>{'mode': 'exclude'};
+      }
+      fail('Unexpected platform call: ${call.method}');
+    });
+    await AndroidCore.loadMode();
+    expect(args, {'suggest': false});
+  });
 }

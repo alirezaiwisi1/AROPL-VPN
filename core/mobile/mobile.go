@@ -290,6 +290,16 @@ func DirectApps() string {
 	return strings.Join(d.DirectApps(), "\n")
 }
 
+// Confirmed is the core's one "connected" rule (Daemon.Confirmed); the
+// notification and the widget show "Connecting" until it holds, as the app
+// does.
+func Confirmed() bool {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	return d != nil && d.Confirmed()
+}
+
 // ExitCountry is the country code the traffic leaves from, or "" while it
 // is unknown (Daemon.ExitCountry).
 func ExitCountry() string {

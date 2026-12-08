@@ -116,6 +116,9 @@ type AccountView struct {
 type StatusView struct {
 	State engineState `json:"state"`
 	Proxy *proxyView  `json:"proxy,omitempty"`
+	// Confirmed is the one "connected" rule (confirmed) the app, the
+	// notification and the widget show.
+	Confirmed bool `json:"confirmed,omitempty"`
 	// Selection is the chosen location even while the proxy is off:
 	// proxy.country ("" recommended, "fastest", or a country), and
 	// SelectionName the server list's name for a country.
@@ -255,7 +258,9 @@ func (d *Daemon) StatusView() (StatusView, error) {
 			LoginRequired:   cfg.Proxy.Username != "",
 		}
 		view.ExitMismatch = exitMismatch(engine.cfg.Proxy, selected, view.Exit)
-		if at, code, err := engine.wakeFailure(); err != nil {
+		at, code, err := engine.wakeFailure()
+		view.Confirmed = confirmed(view.State.Phase, view.ConnectPending, view.ConnectFailure, view.NoNetwork, view.LastTest, engine.startedAt, view.NetworkChangedAt, at, err)
+		if err != nil {
 			view.Proxy.WakeError, view.Proxy.WakeFailedAt = err.Error(), at
 			view.Proxy.WakeErrorCode = code
 			if hint := proxy.GuardianFailureHint(err); hint != "" {

@@ -160,8 +160,11 @@ class MainActivity : FlutterActivity() {
                 }
                 "appRouting" -> inBackground(result) {
                     // The page shows the region's apps installed since the
-                    // last look checked; the VPN takes them at once.
-                    if (CoreService.appMode(this) == CoreService.MODE_EXCLUDE &&
+                    // last look checked; the VPN takes them at once. The
+                    // app's start only reads (suggest false): opening the app
+                    // must not rebuild the running VPN, which cuts its calls.
+                    if (call.argument<Boolean>("suggest") != false &&
+                        CoreService.appMode(this) == CoreService.MODE_EXCLUDE &&
                         CoreService.suggest(this, force = true)
                     ) {
                         CoreService.reconnect(this)

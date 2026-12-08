@@ -55,6 +55,17 @@ class CoreController extends ChangeNotifier {
   CoreStatus? status;
   AccountList? accounts;
 
+  /// The status's traffic counters, which change on every read while
+  /// connected: only the views that show them listen here.
+  final traffic = ValueNotifier<Traffic?>(null);
+
+  /// What the views last drew from a poll (refresh), and when: a poll that
+  /// changed nothing redraws nothing, except twice a minute for the
+  /// "5 min ago" texts.
+  Object? _shown;
+  DateTime _shownAt = DateTime(0);
+  static const _redrawAnyway = Duration(seconds: 30);
+
   /// Why the core cannot be reached; null while it answers.
   CoreUnavailable? unavailable;
 
@@ -162,7 +173,19 @@ class CoreController extends ChangeNotifier {
     } finally {
       _polling = false;
       if (!_disposed) {
-        notifyListeners();
+        traffic.value = status?.traffic;
+        final shown = (
+          status?.viewKey,
+          accounts?.viewKey,
+          unavailable,
+          _failures,
+        );
+        final now = DateTime.now();
+        if (shown != _shown || now.difference(_shownAt) >= _redrawAnyway) {
+          _shown = shown;
+          _shownAt = now;
+          notifyListeners();
+        }
         if ((unavailable?.problem == CoreProblem.starting || _failures > 0) &&
             _timer != null) {
           _quick?.cancel();
@@ -421,7 +444,7 @@ class CoreController extends ChangeNotifier {
   }
 
   /// The home page shows "Connecting" until a test confirms the connection
-  /// (CoreStatus.confirmedBy); until then it tests again after 5 seconds,
+  /// (CoreStatus.confirmed); until then it tests again after 5 seconds,
   /// then less often (up to once a minute) while tests keep failing.
   void _retestUnconfirmed(CoreStatus s) {
     final connection = s.state.phase == Phase.running
@@ -441,7 +464,7 @@ class CoreController extends ChangeNotifier {
     if (s.noNetwork) return;
     // The core owns both kinds of connection attempts.
     if (s.autoConnecting || s.connectPending) return;
-    if (s.confirmedBy(lastTest)) {
+    if (s.confirmed) {
       _retestAt = null;
       _retestDelay = _retestFirst;
       return;
@@ -464,7 +487,7 @@ class CoreController extends ChangeNotifier {
     final test = lastTest;
     final at = test?.at;
     if (!onScreen || _measuringDelay || testing || switchingProxy) return;
-    if (at == null || !s.confirmedBy(test)) return;
+    if (at == null || !s.confirmed) return;
     final age = DateTime.now().difference(at);
     final due = test!.responseMs >= delayGoodMs
         ? age >= _highDelayAgain
@@ -504,6 +527,7 @@ class CoreController extends ChangeNotifier {
     _timer?.cancel();
     _quick?.cancel();
     _api?.close();
+    traffic.dispose();
     super.dispose();
   }
 }

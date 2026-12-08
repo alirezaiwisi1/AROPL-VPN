@@ -100,7 +100,8 @@ class CoreService : VpnService() {
             val code = when {
                 mobile.Mobile.connectPending() -> ""
                 offline -> NO_NETWORK
-                mobile.Mobile.running() -> mobile.Mobile.exitCountry()
+                // The app's rule: "Connecting" until a test confirms the connection.
+                mobile.Mobile.confirmed() -> mobile.Mobile.exitCountry()
                 else -> ""
             }
             connected = on && code.length == 2
@@ -866,8 +867,9 @@ class CoreService : VpnService() {
             private set
 
         /**
-         * On and through: the exit country is known (the notification shows
-         * it). On but not [connected] is "Connecting…", for the widget.
+         * On and through: the core confirmed the connection (Mobile.confirmed)
+         * and the exit country is known (the notification shows it). On but
+         * not [connected] is "Connecting…", for the widget.
          */
         @Volatile
         var connected = false
