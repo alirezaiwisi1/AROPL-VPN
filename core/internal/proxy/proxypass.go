@@ -31,6 +31,15 @@ var (
 	guardianRetryBudget       = 30 * time.Second
 )
 
+type oneRoundKey struct{}
+
+// OneGuardianRound makes a pass fetch under ctx give up after its first
+// transient failure instead of retrying: a direct try with WARP standing by,
+// where another round on the same blocked network only delays WARP.
+func OneGuardianRound(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oneRoundKey{}, true)
+}
+
 // fetchProxyPassCtx fetches a ProxyPass, retrying transient failures
 // (transport errors and HTTP 5xx) with exponential backoff inside
 // guardianRetryBudget, like Firefox's pass rotation. A Retry-After that does
@@ -59,6 +68,9 @@ func fetchProxyPassCtx(ctx context.Context, endpoint, accessToken string) (*guar
 		}
 		if !guardian.IsTransient(err) {
 			return pass, err
+		}
+		if ctx.Value(oneRoundKey{}) != nil {
+			return nil, err
 		}
 		wait := delay
 		if retryAfter := guardian.RetryAfter(err); retryAfter > wait {

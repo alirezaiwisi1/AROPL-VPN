@@ -218,6 +218,30 @@ func TestKeepAliveClosesAConnectionTheNetworkStoppedCarrying(t *testing.T) {
 	}
 }
 
+// PINGs unanswered while the way is down (WARP reconnecting) kill no
+// session; once it is back, a dead connection is closed as before.
+func TestKeepAliveSparesSessionsWhileThePathIsDown(t *testing.T) {
+	shortKeepAlive(t)
+	var down atomic.Bool
+	down.Store(true)
+	SetUpstreamPathDown(down.Load)
+	t.Cleanup(func() { upstreamPathDown.Store(nil) })
+	s, cuttable := watchedH2Session(t)
+	cuttable.cut.Store(true)
+	time.Sleep(6 * upstreamKeepAliveInterval)
+	if !s.IsAlive() {
+		t.Fatal("a session died while the way was down")
+	}
+	down.Store(false)
+	deadline := time.Now().Add(2 * time.Second)
+	for s.IsAlive() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s.IsAlive() {
+		t.Fatal("the dead connection was not closed once the way was back")
+	}
+}
+
 // A PING that waits behind data is no miss: the data shows the connection
 // alive.
 func TestWatchedConnNotesArrivingData(t *testing.T) {

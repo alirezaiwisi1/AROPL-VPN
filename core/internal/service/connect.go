@@ -156,7 +156,9 @@ func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt
 		d.mu.Unlock()
 		return
 	}
-	if code != proxy.FailureWarp {
+	// WARP still searching, or no network at all (a Wi-Fi to mobile data
+	// switch): the window bounds those, not the retry count.
+	if code != proxy.FailureWarp && code != proxy.FailureNoNetwork {
 		attempt.failures++
 	}
 	done := lasting || attempt.failures >= connectWakeLimit
@@ -176,6 +178,7 @@ func (d *Daemon) failConnect(attempt *connectAttempt, reason string) {
 	d.connectFailure, d.off = reason, true
 	d.mu.Unlock()
 	logx.Warn("connection attempts ended; the proxy is off again reason=%s", reason)
+	d.idleWarp() // as setOn(false) does: an engine with no tunnel stops, not searches on
 	d.RequestRestart()
 }
 

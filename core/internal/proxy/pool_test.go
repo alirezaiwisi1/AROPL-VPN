@@ -396,3 +396,47 @@ func TestProxySessionPoolDoesNotReplenishWithoutNetwork(t *testing.T) {
 		t.Fatalf("created %d sessions with no network", got)
 	}
 }
+
+// A dead slot other than the client's is replaced after the client's next
+// tunnel, not only when a tunnel happens to try it.
+func TestProxySessionPoolReplacesDeadSlotOfAnotherClient(t *testing.T) {
+	t.Parallel()
+
+	sessions := []*mortalProxySession{newMortalProxySession(), newMortalProxySession(), newMortalProxySession(), newMortalProxySession()}
+	var created atomic.Int32
+	pool, err := newProxySessionPool(3, func() (proxySession, error) {
+		return sessions[min(int(created.Add(1))-1, len(sessions)-1)], nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	client := pool.nextSlot("127.0.0.1")
+	other := (client + 1) % 3
+	sessions[other].alive.Store(false)
+	for i := 0; i < 3; i++ {
+		conn, err := pool.OpenTunnelForClient("example.com:443", "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+	}
+	waitForCondition(t, 2*time.Second, func() bool { return created.Load() == 4 })
+	waitForCondition(t, 2*time.Second, func() bool { return sessions[other].closeCount.Load() == 1 })
+}
+
+// The first slot that fails ends the build: the next would wait out the
+// same blocked network. The rest fill in the background.
+func TestProxySessionPoolStopsAtFirstFailedSlot(t *testing.T) {
+	t.Parallel()
+
+	var attempts atomic.Int32
+	_, err := newProxySessionPool(3, func() (proxySession, error) {
+		attempts.Add(1)
+		return nil, errors.New("timeout")
+	})
+	if err == nil || attempts.Load() != 1 {
+		t.Fatalf("expected one failed create, got attempts=%d err=%v", attempts.Load(), err)
+	}
+}

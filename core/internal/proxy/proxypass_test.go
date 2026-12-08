@@ -54,6 +54,18 @@ func TestFetchProxyPassRetriesTransientGuardianFailure(t *testing.T) {
 	}
 }
 
+func TestFetchProxyPassOneGuardianRoundDoesNotRetry(t *testing.T) {
+	var calls atomic.Int32
+	setCoreControlPlane(t, func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return coreResponse(r, http.StatusServiceUnavailable, "busy", nil), nil
+	})
+
+	if _, err := fetchProxyPassCtx(OneGuardianRound(context.Background()), "https://guardian.invalid", "access"); err == nil || calls.Load() != 1 {
+		t.Fatalf("expected one failed round, got calls=%d err=%v", calls.Load(), err)
+	}
+}
+
 func TestFetchProxyPassDoesNotRetryRegionRefusalBeyondTheDoubledPath(t *testing.T) {
 	var calls atomic.Int32
 	var paths []string

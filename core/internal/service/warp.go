@@ -30,7 +30,7 @@ import (
 // first; when it has not got through within warpHeadStart, the WARP engine
 // starts beside it, and when the direct one fails, the connection is made
 // again through WARP (warpActive), which then carries everything until the
-// network changes (and is remembered for it: Daemon.warpNeededOn). What the
+// network changes (and is remembered for a while: Daemon.warpNeededAt). What the
 // build's profile keeps of the networks (evasion.Networks) may send one
 // through WARP from the start. An upstream proxy the user set takes
 // precedence.
@@ -45,6 +45,12 @@ var (
 	warpActive   atomic.Bool
 	warpStarting atomic.Bool
 )
+
+// While WARP carries the connections and looks for its tunnel again, the
+// sessions through it are not counted dead by their keepalive.
+func init() {
+	proxy.SetUpstreamPathDown(func() bool { return warpActive.Load() && !warp.Default.Ready() })
+}
 
 // warpHeadStart is how long a direct connection is given before the WARP
 // engine starts beside it: on most networks it has connected by then, and
@@ -193,13 +199,12 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 	}
 	memory := evasion.NetworkMemory()
 	network := d.operator(ctx).key
-	change := d.networkChanges.Load()
-	if d.warpNeededOn.Load() == change+1 || memory.Needed(warpDir(), network) {
-		logx.Info("WARP: this network needed WARP before; connecting through it network=%q", network)
+	if d.warpNeededRecently() || memory.Needed(warpDir(), network) {
+		logx.Info("WARP: WARP was needed lately; connecting through it network=%q", network)
 		if d.useWarp(ctx, n) {
 			return connect(ctx)
 		}
-		d.warpNeededOn.Store(0) // WARP broke here: try direct too
+		d.warpNeededAt.Store(0) // WARP broke here: try direct too
 	}
 	// The direct connection first; WARP starts beside it when it has not
 	// got through in warpHeadStart.
@@ -228,7 +233,8 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 			unneeded()
 		}
 	})
-	controller, err := connect(ctx)
+	// One Guardian round only: WARP, not a second round, follows a failure.
+	controller, err := connect(proxy.OneGuardianRound(ctx))
 	timer.Stop()
 	if err == nil || ctx.Err() != nil {
 		mu.Lock()
@@ -245,8 +251,19 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 		return nil, err
 	}
 	memory.Note(warpDir(), network)
-	d.warpNeededOn.Store(change + 1)
+	d.warpNeededAt.Store(time.Now().UnixNano())
 	return connect(ctx)
+}
+
+// warpNeededFor is how long Mozilla needing WARP is remembered; after it a
+// connect tries directly again. On an open network joined meanwhile, WARP
+// carries the connections until then.
+const warpNeededFor = 30 * time.Minute
+
+// warpNeededRecently reports Mozilla came through WARP within warpNeededFor.
+func (d *Daemon) warpNeededRecently() bool {
+	at := d.warpNeededAt.Load()
+	return at != 0 && time.Since(time.Unix(0, at)) < warpNeededFor
 }
 
 // useWarp starts the WARP engine, waits for its tunnel, and sends the
@@ -372,7 +389,14 @@ type operatorCache struct {
 	mu    sync.Mutex
 	local string
 	op    netOperator
+	// failed is when the lookup last failed on local: kept operatorRetry,
+	// so a network that blocks it does not cost each connect operatorLookup.
+	failed time.Time
 }
+
+// operatorRetry is how long a failed operator lookup is not asked again on
+// the same network (the WARP page asks once a minute too).
+const operatorRetry = time.Minute
 
 // operator is the network's operator as the profile names it, asked once
 // per local network; the local network's own description (as the key
@@ -386,11 +410,18 @@ func (d *Daemon) operator(ctx context.Context) netOperator {
 		netstate.SetLabel(op.key)
 		return op
 	}
+	if d.operatorCache.local == local && time.Since(d.operatorCache.failed) < operatorRetry {
+		d.operatorCache.mu.Unlock()
+		return netOperator{key: local}
+	}
 	d.operatorCache.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, operatorLookup)
 	defer cancel()
 	key, name, country := evasion.NetworkMemory().Operator(ctx, fetchDirect)
 	if key == "" {
+		d.operatorCache.mu.Lock()
+		d.operatorCache.local, d.operatorCache.op, d.operatorCache.failed = local, netOperator{}, time.Now()
+		d.operatorCache.mu.Unlock()
 		return netOperator{key: local}
 	}
 	op := netOperator{key: key, name: name, country: country}
@@ -408,7 +439,7 @@ func (d *Daemon) operator(ctx context.Context) netOperator {
 // cache's key would not tell.
 func (d *Daemon) forgetOperator() {
 	d.operatorCache.mu.Lock()
-	d.operatorCache.local, d.operatorCache.op = "", netOperator{}
+	d.operatorCache.local, d.operatorCache.op, d.operatorCache.failed = "", netOperator{}, time.Time{}
 	d.operatorCache.mu.Unlock()
 }
 

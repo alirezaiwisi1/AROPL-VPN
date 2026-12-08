@@ -244,10 +244,10 @@ type Daemon struct {
 	// networkChanges counts the phone's reports, so a reconnect for an
 	// older network stops (reconnectOnNewNetwork).
 	networkChanges atomic.Uint64
-	// warpNeededOn is networkChanges+1 when Mozilla came through WARP on
-	// Automatic on this network, so the next connect (after a gool or mode
-	// toggle) skips the direct try; a network change forgets it. 0: none.
-	warpNeededOn atomic.Uint64
+	// warpNeededAt is when Mozilla last came through WARP on Automatic
+	// (Unix ns, 0: never): for warpNeededFor the connects, and network
+	// changes, keep to WARP with no direct try (warpNeededRecently).
+	warpNeededAt atomic.Int64
 	// flags guards downloading the flags the program does not carry
 	// (flags.go).
 	flags struct {
@@ -671,9 +671,14 @@ func (d *Daemon) networkChange(up bool) {
 	// that worked on its operator.
 	only := warpOnly(d.config().Network)
 	always := warpAlways(d.config().Network)
-	if !only && !always {
+	// WARP was needed a moment ago: switching between two blocked networks,
+	// or back on the same one, keeps to WARP as "always" does, instead of a
+	// full direct try first.
+	recent := !only && !always && warpActive.Load() && d.warpNeededRecently()
+	if !only && !always && !recent {
 		dropWarp(d.config().Network)
 	}
+	always = always || recent
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart() // a start waiting for the network goes on

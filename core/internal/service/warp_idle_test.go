@@ -111,6 +111,21 @@ func TestWarpStopsWhenTunnelEndsWhileOff(t *testing.T) {
 	}
 }
 
+// A connect given up stops a WARP engine with no tunnel, as turning the
+// proxy off does: it does not search on while the VPN shows off.
+func TestWarpStopsWhenAConnectIsGivenUp(t *testing.T) {
+	d := startFakeWarp(t, "drop", time.Minute)
+	d.Connect()
+	d.mu.Lock()
+	attempt := d.connectAttempt
+	d.mu.Unlock()
+	d.failConnect(attempt, proxy.FailureOther)
+	d.setOn(false) // the app's own off after the failure changes nothing
+	if !waitWarp(false, 3*time.Second) {
+		t.Fatal("WARP still runs after the connect was given up")
+	}
+}
+
 // A network change while the proxy is off stops the WARP kept for it.
 func TestWarpStopsOnNetworkChangeWhileOff(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
@@ -228,7 +243,7 @@ func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 	if !waitWarp(false, 3*time.Second) {
 		t.Fatal("the WARP engine still runs after the direct connection succeeded")
 	}
-	if d.warpNeededOn.Load() != 0 {
+	if d.warpNeededRecently() {
 		t.Fatal("the network was noted as needing WARP")
 	}
 }
@@ -263,17 +278,17 @@ func TestWarpAfterDirectFails(t *testing.T) {
 	if err != nil || calls != 2 || !directFirst || !throughWarp {
 		t.Fatalf("err=%v calls=%d directFirst=%t throughWarp=%t", err, calls, directFirst, throughWarp)
 	}
-	if d.warpNeededOn.Load() != d.networkChanges.Load()+1 {
+	if !d.warpNeededRecently() {
 		t.Fatal("the network was not remembered as needing WARP")
 	}
 }
 
 // The remembered "needs WARP" survives a gool toggle (which restarts the
-// engine): the next connect goes through WARP with no direct try. A new
-// network forgets it.
+// engine): the next connect goes through WARP with no direct try. A network
+// change keeps WARP too, until warpNeededFor has passed.
 func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	d := warpOff(t)
-	d.warpNeededOn.Store(d.networkChanges.Load() + 1)
+	d.warpNeededAt.Store(time.Now().UnixNano())
 	warp.SetGool(false)
 	n := d.cfg.Network
 	n.WarpGool = true
@@ -293,8 +308,13 @@ func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 	d.networkChange(true)
-	if d.warpNeededOn.Load() == d.networkChanges.Load()+1 {
-		t.Fatal("still remembered on another network")
+	if !d.warpNeededRecently() || !warpActive.Load() {
+		t.Fatal("a network change dropped the WARP needed a moment ago")
+	}
+	d.warpNeededAt.Store(time.Now().Add(-warpNeededFor).UnixNano())
+	d.networkChange(true)
+	if d.warpNeededRecently() || warpActive.Load() {
+		t.Fatal("WARP kept after warpNeededFor")
 	}
 }
 
