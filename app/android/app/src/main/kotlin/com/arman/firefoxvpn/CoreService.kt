@@ -272,10 +272,16 @@ class CoreService : VpnService() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_SHOW) {
-            // Swiped away (Android 14+ allows it): back while the VPN is on.
-            if (!on || destroyed) {
+            // Swiped away (Android 14+ allows it): back while the VPN is on
+            // or still starting. Stopping a starting service would end it mid-connect.
+            if (destroyed || (!on && !startupRequested)) {
                 stopSelf(startId)
                 return START_NOT_STICKY
+            }
+            if (!on) {
+                // Starting: watchCountry does not post until it is on.
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(""))
+                return START_STICKY
             }
             shownCountry = "-" // differs from any code: notify() posts it again
             refreshNotification()
