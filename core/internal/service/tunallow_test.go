@@ -119,6 +119,11 @@ func TestNetworkChangeReconnects(t *testing.T) {
 	if view.NetworkChangedAt.IsZero() || time.Since(view.NetworkChangedAt) > time.Minute {
 		t.Fatalf("network change time %v", view.NetworkChangedAt)
 	}
+	// The reconnect closes the old session: the echo waits for it (its own
+	// test, which follows it), or it may start on the old one and end there.
+	for deadline := time.Now().Add(5 * time.Second); f.connects.Load() <= before && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err := lazyEcho(t, view.Proxy.Listen, "after"); err != nil {
 		t.Fatalf("after the change: %v", err)
 	}

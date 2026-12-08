@@ -2,6 +2,7 @@ package service
 
 import (
 	"net"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -212,5 +213,35 @@ func TestRecentWarpThatFailsOnTheNewNetworkGoesDirect(t *testing.T) {
 	}
 	if warpActive.Load() || d.warpNeededRecently() {
 		t.Fatalf("still on WARP: active=%t needed=%t", warpActive.Load(), d.warpNeededRecently())
+	}
+}
+
+// "Always through WARP" keeps its session when WARP does not come up on the
+// new network: it never goes direct, and its own fallback (WARP alone)
+// decides at the next connection.
+func TestWarpAlwaysKeepsTheSessionWhenWarpFailsOnTheNewNetwork(t *testing.T) {
+	d, e, _ := sleepyEngine(t, 0)
+	old := networkSettleSteps
+	networkSettleSteps = []time.Duration{0}
+	t.Cleanup(func() { networkSettleSteps = old; warpActive.Store(false) })
+	// An engine that runs but never gets a tunnel: a file that is not a program.
+	engine := filepath.Join(t.TempDir(), "aether")
+	if err := os.WriteFile(engine, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	warp.SetBinary(engine)
+	oldWait := warpReadyWait
+	warpReadyWait = 300 * time.Millisecond
+	t.Cleanup(func() { warp.Default.Stop(); warp.SetBinary(""); warpReadyWait = oldWait })
+	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
+	if err := configureAPIRelay(d.cfg.Network); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = configureAPIRelay(config.Network{}) })
+	warpActive.Store(true)
+	controller := e.currentController()
+	d.reconnectOnNewNetwork(e, controller, d.networkChanges.Load(), true)
+	if e.currentController() != controller || !warpActive.Load() {
+		t.Fatalf("warp_always went direct: kept=%t active=%t", e.currentController() == controller, warpActive.Load())
 	}
 }
