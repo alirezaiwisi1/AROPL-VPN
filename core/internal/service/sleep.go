@@ -261,15 +261,19 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		return errProxyNotRunning
 	}
 	d.markConnected(e, attempt)
+	// A later wake after a failed test or a network change is tested too:
+	// until a test passes, the core does not count the connection as
+	// confirmed, and the phone's notification and widget, with the app
+	// closed, said "Connecting" while it worked.
+	if why != wakeForTest && (first || !d.Confirmed()) {
+		go d.autoTest(e, "proxy connected")
+	}
 	if !first {
 		logx.Info("proxy woke up for a connection account=%s took=%s", logx.Email(d.pool.ActiveName()), time.Since(started).Round(time.Millisecond))
 		return nil
 	}
 	// The line "connected to Mozilla" (connectEngine) already says it.
 	logx.Debug("proxy connected for its first use account=%s took=%s", logx.Email(d.pool.ActiveName()), time.Since(started).Round(time.Millisecond))
-	if why != wakeForTest {
-		go d.autoTest(e, "proxy connected")
-	}
 	d.registerDevices()
 	return nil
 }

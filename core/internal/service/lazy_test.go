@@ -254,6 +254,49 @@ func TestEngineStartsAsleepAndConnectsOnFirstUse(t *testing.T) {
 	}
 }
 
+// A later wake after a network change tests the connection again: without
+// a test after the change the core does not count the connection as
+// confirmed (Daemon.Confirmed), and the phone's notification would say
+// "Connecting" with the app closed while it works.
+func TestWakeAfterNetworkChangeTestsAgain(t *testing.T) {
+	old := networkSettle
+	networkSettle = 0 // the fixture's tests fail: no retries while it settles
+	t.Cleanup(func() { networkSettle = old })
+	d, _ := runLazyDaemon(t)
+	view, err := d.StatusView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lazyEcho(t, view.Proxy.Listen, "first connection"); err != nil {
+		t.Fatal(err)
+	}
+	testedSince := func(at time.Time) func() bool {
+		return func() bool {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return d.lastTest != nil && !d.lastTest.At.Before(at)
+		}
+	}
+	waitForCondition(t, 5*time.Second, testedSince(time.Time{}))
+	// What reconnectOnNewNetwork does when the new network does not take the
+	// old session: the change, and the session dropped.
+	changed := time.Now()
+	d.mu.Lock()
+	d.networkChangedAt = changed
+	d.mu.Unlock()
+	e := d.currentEngine()
+	e.idle.mu.Lock()
+	controller := e.controller
+	e.controller, e.idle.sleeping = nil, time.Now()
+	e.idle.mu.Unlock()
+	_ = controller.Close()
+
+	if err := lazyEcho(t, view.Proxy.Listen, "after the change"); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 5*time.Second, testedSince(changed))
+}
+
 // The connection test wakes a sleeping proxy.
 func TestConnectionTestWakesProxy(t *testing.T) {
 	d, f := runLazyDaemon(t)
