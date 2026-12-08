@@ -61,11 +61,10 @@ var (
 	prewarmWarp   = func(d *Daemon, ctx context.Context) error { _, err := d.startWarp(ctx); return err }
 )
 
-const (
-	// warpReadyWait bounds the wait for the engine: on a network where its
-	// last gateway no longer answers it tries three ways, up to 45 s each.
-	warpReadyWait = 150 * time.Second
-)
+// warpReadyWait bounds the wait for the engine: on a network where its
+// last gateway no longer answers it tries three ways, up to 45 s each.
+// Tests change it.
+var warpReadyWait = 150 * time.Second
 
 // warpAlwaysMozillaWait is how long Mozilla through WARP is given on
 // network.warp_always once WARP is up, before WARP alone takes over. It

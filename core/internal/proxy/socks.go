@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
@@ -354,6 +355,17 @@ func checkSOCKSUserPass(conn net.Conn, auth *socksCredentials) error {
 
 var errUnsupportedAddrType = errors.New("unsupported SOCKS address type")
 
+// errInvalidSOCKSDomain is a name with a space or a control character: no
+// host has one, and over HTTP/1.1 it would add lines to the CONNECT request
+// that carries the pass.
+var errInvalidSOCKSDomain = errors.New("invalid SOCKS domain name")
+
+// validSOCKSDomain reports a non-empty name without spaces or control
+// characters.
+func validSOCKSDomain(name []byte) bool {
+	return len(name) > 0 && !bytes.ContainsFunc(name, func(r rune) bool { return r <= ' ' || r == 0x7f })
+}
+
 // unsupportedCommandError is a SOCKS command other than CONNECT.
 type unsupportedCommandError struct{ cmd byte }
 
@@ -393,6 +405,9 @@ func readSOCKSAddr(r io.Reader, atyp byte) (string, error) {
 		buf := make([]byte, int(size[0]))
 		if _, err := io.ReadFull(r, buf); err != nil {
 			return "", err
+		}
+		if !validSOCKSDomain(buf) {
+			return "", errInvalidSOCKSDomain
 		}
 		return string(buf), nil
 	default:

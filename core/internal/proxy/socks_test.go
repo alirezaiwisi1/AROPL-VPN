@@ -311,3 +311,22 @@ func TestSocksServerNotesUDPRequest(t *testing.T) {
 		t.Fatalf("notices %+v", got)
 	}
 }
+
+// A name with a line break or a space is refused, over TCP and UDP: over
+// HTTP/1.1 it would add lines to the CONNECT request that carries the pass.
+func TestSOCKSRefusesNamesWithControlCharacters(t *testing.T) {
+	for _, name := range []string{"a.example\r\nX-Injected: 1", "a b.example", "a\x00.example"} {
+		in := append([]byte{byte(len(name))}, name...)
+		if host, err := readSOCKSAddr(bytes.NewReader(in), socksAtypDomain); err == nil {
+			t.Errorf("TCP name %q taken as %q", name, host)
+		}
+		datagram := append(append([]byte{0, 0, 0, socksAtypDomain}, in...), 0, 53, 'x')
+		if target, _, ok := parseUDPRequest(datagram); ok {
+			t.Errorf("UDP name %q taken as %q", name, target)
+		}
+	}
+	in := append([]byte{byte(len("www.example.com"))}, "www.example.com"...)
+	if host, err := readSOCKSAddr(bytes.NewReader(in), socksAtypDomain); err != nil || host != "www.example.com" {
+		t.Fatalf("a plain name: host=%q err=%v", host, err)
+	}
+}

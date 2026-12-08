@@ -764,6 +764,12 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		d.restartWarp(change)
 		if err := d.waitWarpFor(change); err != nil {
 			logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
+			if !warpAlways(d.config().Network) && d.networkChanges.Load() == change {
+				// Automatic kept the last network's WARP (warpNeededRecently),
+				// which does not come up here: directly, as on any new network.
+				d.warpNeededAt.Store(0)
+				dropWarp(d.config().Network)
+			}
 		}
 	}
 	controller.RetryNow()
@@ -787,7 +793,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
-	if always {
+	if warpAlways(d.config().Network) {
 		return
 	}
 	// The old session stays dead on a phone (no idle sleep): drop it, so the

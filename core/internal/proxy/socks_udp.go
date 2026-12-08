@@ -463,6 +463,9 @@ func parseUDPRequest(b []byte) (target string, payload []byte, ok bool) {
 		if len(b) < at+1 || b[at] == 0 || len(b) < at+1+int(b[at]) {
 			return "", nil, false
 		}
+		if !validSOCKSDomain(b[at+1 : at+1+int(b[at])]) {
+			return "", nil, false
+		}
 		host = string(b[at+1 : at+1+int(b[at])])
 		at += 1 + int(b[at])
 	default:
