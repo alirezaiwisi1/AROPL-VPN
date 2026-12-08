@@ -386,7 +386,7 @@ class _DesktopHome extends StatelessWidget {
     final on = status.proxyOn;
     final confirming = _confirming;
     final test = status.isCurrentTest(core.lastTest) ? core.lastTest : null;
-    final noNetwork = !status.connectPending && status.noNetwork && on;
+    final noNetwork = status.noNetwork && on; // also while connecting: no network is no wait
     final failing =
         !status.connectPending &&
         confirming &&
@@ -1190,7 +1190,7 @@ class _PhoneHome extends StatelessWidget {
         status.connectPending ||
         (on && running && !canSwitch && !status.confirmed);
     final test = status.isCurrentTest(core.lastTest) ? core.lastTest : null;
-    final noNetwork = !status.connectPending && status.noNetwork && on;
+    final noNetwork = status.noNetwork && on; // also while connecting: no network is no wait
     final failing =
         !status.connectPending &&
         confirming &&

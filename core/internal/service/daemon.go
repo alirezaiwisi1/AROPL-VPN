@@ -117,6 +117,9 @@ type Daemon struct {
 	operatorCache operatorCache
 	// warpRestart lets one restart of WARP on a new network run at a time.
 	warpRestart sync.Mutex
+	// mozillaSOCKS is the SOCKS5 proxy to Mozilla that WARP through Mozilla
+	// dials through (warp_beside.go).
+	mozillaSOCKS mozillaSOCKS
 	// warpIdle counts the proxy's turns on and off, so the WARP kept after
 	// one off (idleWarp) is stopped only if no turn came since.
 	warpIdle atomic.Uint64
@@ -766,10 +769,26 @@ var (
 // WARP starts again first and its tunnel is waited for: until then every
 // try would go to its closed port.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64, always bool) {
+	viaMozilla := false
 	if always {
-		d.restartWarp(change)
-		if err := d.waitWarpFor(change); err != nil {
-			logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
+		// WARP through Mozilla is the old network's; where it worked before,
+		// at once, else after WARP found no tunnel the direct way.
+		endBeside(d.config().Network)
+		viaMozilla = d.viaMozillaHere(context.Background())
+		if !viaMozilla {
+			d.restartWarp(change)
+			if err := d.waitWarpFor(change); err != nil {
+				logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
+				viaMozilla = d.networkChanges.Load() == change
+			}
+		}
+		if viaMozilla {
+			warpActive.Store(false)
+			warp.Default.Stop()
+			if err := configureAPIRelay(d.config().Network); err != nil {
+				logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
+			}
+			always = false
 		}
 	}
 	controller.RetryNow()
@@ -786,7 +805,9 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		started := time.Now()
 		if err = reconnectSession(controller); err == nil {
 			logx.Info("reconnected to Mozilla on the new network")
-			if !always {
+			if viaMozilla {
+				d.startBeside()
+			} else if !always {
 				d.warpNeededAt.Store(0) // this network lets Mozilla through
 			}
 			d.autoTest(engine, "network changed")
@@ -803,7 +824,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
-	if warpAlways(d.config().Network) {
+	if always {
 		return
 	}
 	// The old session stays dead on a phone (no idle sleep): drop it, so the

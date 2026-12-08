@@ -104,6 +104,9 @@ func configureAPIRelay(n config.Network) error {
 		warpActive.Store(false)
 		warp.Default.Stop()
 	}
+	if !warpAlways(n) && warpBeside.Swap(false) {
+		warp.Default.Stop() // WARP through Mozilla is "always"'s alone
+	}
 	proxyKind, proxyAddress, username, password, viaWarp := warpRoute(n)
 	if err := resolver.SetUpstreamProxy(proxyKind, proxyAddress, username, password); err != nil {
 		return err
@@ -114,6 +117,11 @@ func configureAPIRelay(n config.Network) error {
 	if viaWarp {
 		proxy.SetWarpDial(warpDialer(proxyAddress))
 		proxy.SetWarpUDP(warpUDPOpener(proxyAddress), warpOnly(n))
+	} else if beside() {
+		// Mozilla directly; only those through WARP, which runs inside it.
+		addr := warp.Default.Address()
+		proxy.SetWarpDial(warpDialer(addr))
+		proxy.SetWarpUDP(warpUDPOpener(addr), false)
 	} else {
 		proxy.SetWarpDial(nil)
 		proxy.SetWarpUDP(nil, false)

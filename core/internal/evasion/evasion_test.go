@@ -16,3 +16,18 @@ func TestWaysAnyNetwork(t *testing.T) {
 		t.Fatalf("op1=%q new=%q none=%q", a, b, c)
 	}
 }
+
+// WARP through Mozilla is kept for its own network only, never as the way
+// for networks not seen before ("*"): there Mozilla may need WARP itself.
+func TestViaMozillaKeptForItsNetworkOnly(t *testing.T) {
+	dir := t.TempDir()
+	var n noNetworks
+	n.Ready(dir, "mci", "fragment")
+	n.Ready(dir, "mci", ViaMozilla)
+	if got := n.Start(dir, "mci"); got != ViaMozilla {
+		t.Fatalf("mci: %q", got)
+	}
+	if got := n.Start(dir, "new"); got != "fragment" {
+		t.Fatalf("an unseen network starts with %q", got)
+	}
+}

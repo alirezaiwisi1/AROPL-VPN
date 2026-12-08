@@ -98,8 +98,9 @@ class CoreService : VpnService() {
                 return
             }
             val code = when {
-                mobile.Mobile.connectPending() -> ""
+                // No network is said also while connecting: it is no wait.
                 offline -> NO_NETWORK
+                mobile.Mobile.connectPending() -> ""
                 // The app's rule: "Connecting" until a test confirms the connection.
                 mobile.Mobile.confirmed() -> mobile.Mobile.exitCountry()
                 else -> ""
@@ -269,6 +270,16 @@ class CoreService : VpnService() {
         if (intent?.action == ACTION_STOP) {
             turnOff(this)
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_SHOW) {
+            // Swiped away (Android 14+ allows it): back while the VPN is on.
+            if (!on || destroyed) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            shownCountry = "-" // differs from any code: notify() posts it again
+            refreshNotification()
+            return START_STICKY
         }
         if (intent?.action == ACTION_RECONNECT) {
             // New settings: the apps left out of the VPN, or the mode.
@@ -621,6 +632,12 @@ class CoreService : VpnService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, getString(R.string.notification_stop), stop).build())
+            .setDeleteIntent(
+                PendingIntent.getService(
+                    this, 2, Intent(this, CoreService::class.java).setAction(ACTION_SHOW),
+                    PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
             .build()
     }
 
@@ -628,6 +645,7 @@ class CoreService : VpnService() {
         const val ACTION_STOP = "com.arman.firefoxvpn.STOP"
         const val STARTUP_CANCELLED = "VPN startup was cancelled"
         private const val ACTION_RECONNECT = "com.arman.firefoxvpn.RECONNECT"
+        private const val ACTION_SHOW = "com.arman.firefoxvpn.SHOW"
         private const val PREFS = "vpn"
         private const val MODE = "app_mode"
         const val MODE_EXCLUDE = "exclude"

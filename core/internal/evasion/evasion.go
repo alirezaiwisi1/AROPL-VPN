@@ -148,6 +148,11 @@ func Tunnels() []Tunnel {
 	}
 }
 
+// ViaMozilla names the way the WARP engine dials its gateways through
+// Mozilla's proxy (warp.Engine.StartVia), never part of Tunnels: a network
+// that blocks WARP's gateways but lets Mozilla through.
+const ViaMozilla = "mozilla"
+
 // Fetch gets a URL directly, outside any tunnel; for Networks.Operator.
 type Fetch func(ctx context.Context, url string) ([]byte, error)
 
@@ -203,13 +208,18 @@ func (noNetworks) Ready(dir, key, tunnel string) {
 	waysMu.Lock()
 	defer waysMu.Unlock()
 	m := readWays(dir)
-	if m[anyNetwork] == tunnel && (key == "" || m[key] == tunnel) {
+	// WARP through Mozilla is kept only for its own network: elsewhere
+	// Mozilla may need WARP itself.
+	any := tunnel != ViaMozilla
+	if (!any || m[anyNetwork] == tunnel) && (key == "" || m[key] == tunnel) {
 		return
 	}
 	if len(m) >= 64 {
 		m = map[string]string{} // shortcut: forgets every network at 64, keep the newest if that bites
 	}
-	m[anyNetwork] = tunnel
+	if any {
+		m[anyNetwork] = tunnel
+	}
 	if key != "" {
 		m[key] = tunnel
 	}

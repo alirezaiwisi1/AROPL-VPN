@@ -226,10 +226,10 @@ func TestSlowFailedReconnectGivesWarpItsTurn(t *testing.T) {
 	}
 }
 
-// "Always through WARP" keeps its session when WARP does not come up on the
-// new network: it never goes direct, and its own fallback (WARP alone)
-// decides at the next connection.
-func TestWarpAlwaysKeepsTheSessionWhenWarpFailsOnTheNewNetwork(t *testing.T) {
+// "Always through WARP" whose WARP finds no tunnel on the new network
+// (Hamrah-e Aval blocks its gateways) reconnects to Mozilla directly and
+// starts WARP inside Mozilla's tunnel, for the calls.
+func TestWarpAlwaysGoesThroughMozillaWhenWarpFailsOnTheNewNetwork(t *testing.T) {
 	d, e, _ := sleepyEngine(t, 0)
 	old := networkSettleSteps
 	networkSettleSteps = []time.Duration{0}
@@ -249,9 +249,16 @@ func TestWarpAlwaysKeepsTheSessionWhenWarpFailsOnTheNewNetwork(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = configureAPIRelay(config.Network{}) })
 	warpActive.Store(true)
+	oldReconnect := reconnectSession
+	t.Cleanup(func() { reconnectSession = oldReconnect })
+	var throughWarp []bool
+	reconnectSession = func(*proxy.Controller) error { throughWarp = append(throughWarp, warpActive.Load()); return nil }
 	controller := e.currentController()
 	d.reconnectOnNewNetwork(e, controller, d.networkChanges.Load(), true)
-	if e.currentController() != controller || !warpActive.Load() {
-		t.Fatalf("warp_always went direct: kept=%t active=%t", e.currentController() == controller, warpActive.Load())
+	if len(throughWarp) != 1 || throughWarp[0] || e.currentController() != controller {
+		t.Fatalf("reconnects (through WARP?)=%v kept=%t", throughWarp, e.currentController() == controller)
+	}
+	if warp.Default.Way() != warp.ViaMozilla || warp.Default.Address() == "" {
+		t.Fatalf("WARP not started through Mozilla: way=%q", warp.Default.Way())
 	}
 }
