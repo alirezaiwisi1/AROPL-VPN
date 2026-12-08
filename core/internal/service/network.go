@@ -104,8 +104,11 @@ func configureAPIRelay(n config.Network) error {
 		warpActive.Store(false)
 		warp.Default.Stop()
 	}
-	if !warpAlways(n) && warpBeside.Swap(false) {
-		warp.Default.Stop() // WARP through Mozilla is "always"'s alone
+	if !warpAlways(n) {
+		// WARP through Mozilla is "always"'s alone, with a tunnel or still
+		// searching for one.
+		warpBeside.Store(false)
+		warp.Default.StopVia()
 	}
 	proxyKind, proxyAddress, username, password, viaWarp := warpRoute(n)
 	if err := resolver.SetUpstreamProxy(proxyKind, proxyAddress, username, password); err != nil {

@@ -312,6 +312,15 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 	return addr, nil
 }
 
+// StopVia stops a run StartVia started, and leaves any other run alone.
+func (e *Engine) StopVia() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.Way() == ViaMozilla {
+		e.stopLocked()
+	}
+}
+
 // Stop ends the engine and waits for it to exit.
 func (e *Engine) Stop() {
 	e.mu.Lock()

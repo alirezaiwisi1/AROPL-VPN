@@ -240,9 +240,9 @@ func TestWarpAlwaysGoesThroughMozillaWhenWarpFailsOnTheNewNetwork(t *testing.T) 
 		t.Fatal(err)
 	}
 	warp.SetBinary(engine)
-	oldWait := warpReadyWait
-	warpReadyWait = 300 * time.Millisecond
-	t.Cleanup(func() { warp.Default.Stop(); warp.SetBinary(""); warpReadyWait = oldWait })
+	oldWait, oldAfter := warpReadyWait, warpBesideAfter
+	warpReadyWait, warpBesideAfter = 300*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { warp.Default.Stop(); warp.SetBinary(""); warpReadyWait, warpBesideAfter = oldWait, oldAfter })
 	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
 	if err := configureAPIRelay(d.cfg.Network); err != nil {
 		t.Fatal(err)
