@@ -60,7 +60,7 @@ object CrashReport {
             prefs.edit().putLong(SEEN, exits.last().timestamp).apply()
             val report = StringBuilder()
             for (exit in exits) {
-                if (closedByUser(exit)) continue
+                if (closedByUser(exit) || updated(exit)) continue
                 report.append("process exit at ${time(exit.timestamp)}: ${reason(exit.reason)}")
                     .append(" status=${exit.status} importance=${exit.importance}")
                     .append(" pss=${exit.pss}kB rss=${exit.rss}kB")
@@ -93,6 +93,14 @@ object CrashReport {
         return exit.reason == ApplicationExitInfo.REASON_OTHER &&
             USER_CLEANS.any { description.contains(it, ignoreCase = true) }
     }
+
+    /**
+     * An exit for installing a new version, which is no crash: the package
+     * changed (15) or was updated (16). By number, as the constants
+     * (REASON_PACKAGE_STATE_CHANGE, REASON_PACKAGE_UPDATED) are newer than
+     * the SDK some builds use.
+     */
+    private fun updated(exit: ApplicationExitInfo): Boolean = exit.reason == 15 || exit.reason == 16
 
     /**
      * In a diagnostic build, this app's lines at error level and above that

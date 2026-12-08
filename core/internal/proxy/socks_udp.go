@@ -253,8 +253,10 @@ type udpFlow struct {
 	opening bool
 	closed  bool
 	pending [][]byte
-	// waitUntil: packets are dropped until then, after a failure.
+	// waitUntil: packets are dropped until then, after a failure, unless
+	// the way UDP goes changed since (waitGen, warpUDPGen).
 	waitUntil time.Time
+	waitGen   uint64
 	tracked   *trackedConn
 }
 
@@ -277,7 +279,7 @@ func (f *udpFlow) send(p []byte) {
 			f.pending = append(f.pending, append([]byte(nil), p...))
 		}
 		f.mu.Unlock()
-	case time.Now().Before(f.waitUntil):
+	case time.Now().Before(f.waitUntil) && f.waitGen == warpUDPGen.Load():
 		f.mu.Unlock()
 	default:
 		f.opening = true
@@ -290,12 +292,13 @@ func (f *udpFlow) send(p []byte) {
 // open opens the tunnel, sends what waited, and reads the replies.
 func (f *udpFlow) open() {
 	a := f.a
+	gen := warpUDPGen.Load() // the way it is refused or fails on
 	if allow := a.s.AllowUDP; allow != nil {
 		if host, port, err := net.SplitHostPort(f.target); err != nil || !allow(host, port) {
 			f.mu.Lock()
 			f.opening = false
 			f.pending = nil
-			f.waitUntil = time.Now().Add(udpRefusedWait)
+			f.waitUntil, f.waitGen = time.Now().Add(udpRefusedWait), gen
 			f.mu.Unlock()
 			a.s.Conns.refusedUDP(a.inbound, a.clientAddr, f.target, RoutePort)
 			logx.Debug("UDP refused at once: the VPN does not carry it client=%s target=%s", a.clientAddr, logx.Target(f.target))
@@ -322,7 +325,7 @@ func (f *udpFlow) open() {
 		if errors.Is(err, ErrUDPPort) || errors.Is(err, ErrBlockedByRule) || (errors.As(err, &connectErr) && connectErr.statusCode == 502) {
 			wait = udpRefusedWait
 		}
-		f.waitUntil = time.Now().Add(wait)
+		f.waitUntil, f.waitGen = time.Now().Add(wait), gen
 		f.mu.Unlock()
 		a.s.Conns.failed(tracked, f.target, err)
 		logx.Debug("UDP tunnel open failed client=%s target=%s err=%s", a.clientAddr, logx.Target(f.target), logx.Err(err))
@@ -414,7 +417,7 @@ func (f *udpFlow) tunnelEnded(tunnel UDPTunnel, err error) {
 	tracked := f.tracked
 	f.tracked = nil
 	if !f.closed {
-		f.waitUntil = time.Now().Add(udpRetryWait)
+		f.waitUntil, f.waitGen = time.Now().Add(udpRetryWait), warpUDPGen.Load()
 	}
 	f.mu.Unlock()
 	_ = tunnel.Close()

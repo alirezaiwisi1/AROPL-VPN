@@ -269,6 +269,33 @@ func TestSOCKSUDPKeepsToTheRule(t *testing.T) {
 	}
 }
 
+// A refused flow tries again with its next packet once WARP takes UDP
+// over (SetWarpUDP), not after udpRefusedWait.
+func TestSOCKSUDPRefusalEndsWhenTheWayChanges(t *testing.T) {
+	opener := &fakeUDPOpener{}
+	server, addr := socksUDPServer(t, opener)
+	var allowed atomic.Bool
+	server.AllowUDP = func(string, string) bool { return allowed.Load() }
+	a := associate(t, addr)
+	replies := recvAll(a)
+	if err := a.Send("peer.example:1400", []byte("1")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(server.Conns.List()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the refusal is not in the list")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	allowed.Store(true)
+	SetWarpUDP(nil, false) // the way UDP goes changed
+	if err := a.Send("peer.example:1400", []byte("2")); err != nil {
+		t.Fatal(err)
+	}
+	expectReply(t, replies, received{"peer.example:1400", "peer.example:1400|2"})
+}
+
 // A tunnel that ended is opened again by a later packet.
 func TestSOCKSUDPReopensAnEndedTunnel(t *testing.T) {
 	opener := &fakeUDPOpener{}

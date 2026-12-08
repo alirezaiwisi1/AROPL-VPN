@@ -54,6 +54,19 @@ const (
 	upstreamStreamWindow = 1 << 20
 )
 
+// upstreamPathDown reports that the way every session takes is down for
+// now (WARP looking for its tunnel again): an unanswered PING then is the
+// way's, and counts against no session. The service sets it.
+var upstreamPathDown atomic.Pointer[func() bool]
+
+// SetUpstreamPathDown sets upstreamPathDown.
+func SetUpstreamPathDown(down func() bool) { upstreamPathDown.Store(&down) }
+
+func pathDown() bool {
+	down := upstreamPathDown.Load()
+	return down != nil && (*down)()
+}
+
 var errProxyHTTP2Unavailable = errors.New("proxy did not negotiate HTTP/2")
 
 type h2ProxySession struct {
@@ -223,9 +236,9 @@ func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
 				return
 			}
 			closed := s.cc.State().Closed
-			if !closed && (s.watched.readSince(sent) || s.watched.uploading()) {
+			if !closed && (s.watched.readSince(sent) || s.watched.uploading() || pathDown()) {
 				// Busy, not dead: data came while the PING waited, or it
-				// waits behind an upload.
+				// waits behind an upload; or the way itself is down.
 				misses = 0
 				timer.Reset(upstreamKeepAliveInterval)
 				continue

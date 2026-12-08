@@ -64,7 +64,7 @@ func newProxySessionPool(size int, create func() (proxySession, error), setCreat
 				firstErr = err
 			}
 			logx.Warn("creating upstream session failed slot=%d size=%d err=%s", i+1, size, logx.Err(err))
-			continue
+			break // the next slot would wait out the same blocked network; replenishSlot fills it
 		}
 		pool.sessions[i] = newPooledProxySession(session)
 		successes++
@@ -199,6 +199,7 @@ func (p *proxySessionPool) openTunnel(authority, clientKey string) (net.Conn, er
 		conn, err := session.OpenTunnel(authority)
 		if err == nil {
 			p.rememberClientSlot(clientKey, start, slot)
+			p.retireDeadSlots()
 			return &pooledTunnelConn{
 				Conn:    conn,
 				release: pooled.release,
@@ -219,6 +220,17 @@ func (p *proxySessionPool) openTunnel(authority, clientKey string) (net.Conn, er
 		return nil, lastErr
 	}
 	return nil, ErrNoUsableSession
+}
+
+// retireDeadSlots retires the slots the keepalive found dead, so they are
+// replenished now: one client's tunnels (all of TUN's) only reach its own
+// slot, and the others would stay dead until that one dies too.
+func (p *proxySessionPool) retireDeadSlots() {
+	for i := range p.sessions {
+		if pooled := p.slot(i); pooled != nil && pooled.dead() {
+			p.retireSlot(i, pooled)
+		}
+	}
 }
 
 func (p *proxySessionPool) nextSlot(clientKey string) int {
@@ -406,6 +418,14 @@ func (p *pooledProxySession) needsRetire() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return !p.retired && !p.healthy
+}
+
+// dead reports a slot not retired yet whose session is unusable: marked
+// unhealthy, or seen dead by the keepalive.
+func (p *pooledProxySession) dead() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.retired && (!p.healthy || (p.session != nil && !isSessionAlive(p.session)))
 }
 
 func (p *pooledProxySession) release() {

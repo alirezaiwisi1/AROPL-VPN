@@ -61,12 +61,16 @@ var udpPorts = []PortRange{
 var (
 	warpUDP    atomic.Pointer[func(ctx context.Context, authority string) (UDPTunnel, error)]
 	warpUDPAll atomic.Bool
+	// warpUDPGen counts SetWarpUDP calls: a flow refused before WARP took
+	// UDP over tries again with its next packet, not 30 s later.
+	warpUDPGen atomic.Uint64
 )
 
 // SetWarpUDP sets how UDP goes through WARP, and whether all of it does
 // (all) or only to the ports Mozilla does not carry; nil while WARP does not
 // carry the connections.
 func SetWarpUDP(open func(ctx context.Context, authority string) (UDPTunnel, error), all bool) {
+	defer warpUDPGen.Add(1)
 	warpUDPAll.Store(all)
 	if open == nil {
 		warpUDP.Store(nil)
