@@ -832,6 +832,34 @@ func (d *Daemon) waitWarpFor(change uint64) error {
 	return warp.Default.WaitReady(ctx)
 }
 
+// confirmed is the one rule for "connected": the proxy runs, no connect is
+// pending or was given up, the phone has a network, and the last test
+// passed after the proxy started and after the last network change, with no
+// failure to reach Mozilla since. Until then the phone shows "Connecting".
+func confirmed(phase string, pending bool, failure string, noNetwork bool, test *proxy.ConnectionTestResult, startedAt, changedAt, wakeFailedAt time.Time, wakeErr error) bool {
+	if phase != PhaseRunning || pending || failure != "" || noNetwork || test == nil || !test.OK || test.At.IsZero() {
+		return false
+	}
+	if test.At.Before(startedAt) || test.At.Before(changedAt) {
+		return false
+	}
+	return wakeErr == nil || !wakeFailedAt.After(test.At)
+}
+
+// Confirmed is StatusView.Confirmed without the rest of the status (the
+// accounts are read from disk): the phone's notification asks every 2-3s.
+func (d *Daemon) Confirmed() bool {
+	engine := d.currentEngine()
+	if engine == nil {
+		return false
+	}
+	at, _, err := engine.wakeFailure()
+	noNetwork := netstate.ReportedDown()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.engine == engine && confirmed(d.state.Phase, d.connectAttempt != nil, d.connectFailure, noNetwork, d.lastTest, engine.startedAt, d.networkChangedAt, at, err)
+}
+
 // ExitCountry is the country code the traffic leaves from: the selected
 // location's, or for the recommended location (which has no country of
 // its own) the exit's once a test or exit check found it; "" while it is

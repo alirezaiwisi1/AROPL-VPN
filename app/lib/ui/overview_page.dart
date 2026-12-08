@@ -366,7 +366,7 @@ class _DesktopHome extends StatelessWidget {
   /// The core is connecting, or the proxy still needs a passing test.
   bool get _confirming =>
       status.connectPending ||
-      (status.proxyOn && _running && !status.confirmedBy(core.lastTest));
+      (status.proxyOn && _running && !status.confirmed);
 
   Color _accent(_HomePalette p) => switch (status.state.phase) {
     _ when status.connectPending => p.busy,
@@ -1158,7 +1158,7 @@ class _PhoneHome extends StatelessWidget {
     final connecting =
         status.connectPending ||
         status.state.phase == Phase.starting ||
-        (status.proxyOn && running && !status.confirmedBy(core.lastTest));
+        (status.proxyOn && running && !status.confirmed);
     final canSwitch = status.systemProxySupported;
     final width = box.maxWidth;
     // Not enough height for the switch at its full size: it shrinks and
@@ -1188,7 +1188,7 @@ class _PhoneHome extends StatelessWidget {
     // does not claim to be connected.
     final confirming =
         status.connectPending ||
-        (on && running && !canSwitch && !status.confirmedBy(core.lastTest));
+        (on && running && !canSwitch && !status.confirmed);
     final test = status.isCurrentTest(core.lastTest) ? core.lastTest : null;
     final noNetwork = !status.connectPending && status.noNetwork && on;
     final failing =

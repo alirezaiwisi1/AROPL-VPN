@@ -160,6 +160,14 @@ class FakeApi implements CoreApi {
       'exit': {'ipv4': '192.0.2.7', 'country_code': 'BE', 'city': 'Brussels'},
     'active_account': accountsJson.first,
     'last_test': _lastTest,
+    // The core's rule (Daemon.Confirmed) for this fake's states.
+    if (on &&
+        !portTaken &&
+        online &&
+        !connectPending &&
+        connectFailure.isEmpty &&
+        !noNetwork)
+      'confirmed': true,
     if (!systemProxySupported)
       'notices': [
         {

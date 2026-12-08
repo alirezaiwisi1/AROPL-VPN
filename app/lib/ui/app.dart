@@ -346,7 +346,11 @@ class _ShellState extends State<Shell> {
                 ],
                 // The traffic at the bottom of the menu; in a short window the
                 // pages above it scroll rather than run under it.
-                trailing: _TrafficPanel(traffic: status?.traffic),
+                trailing: ValueListenableBuilder(
+                  valueListenable: core.traffic,
+                  builder: (context, traffic, _) =>
+                      _TrafficPanel(traffic: traffic),
+                ),
                 trailingAtBottom: true,
                 scrollable: true,
               ),

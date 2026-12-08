@@ -178,8 +178,14 @@ abstract final class Midnight {
 }
 
 /// A dark theme for the phone's home and its navigation bar, with the
-/// app's fonts.
-ThemeData midnightTheme(ThemeData base) {
+/// app's fonts. Made once per [base]: building a ThemeData is costly, and a
+/// new one each build redraws everything under it.
+ThemeData midnightTheme(ThemeData base) =>
+    _midnight[base] ??= _midnightOf(base);
+
+final _midnight = Expando<ThemeData>();
+
+ThemeData _midnightOf(ThemeData base) {
   final scheme =
       ColorScheme.fromSeed(
         seedColor: Midnight.idle,
