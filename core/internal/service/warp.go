@@ -459,6 +459,8 @@ func (d *Daemon) operator(ctx context.Context) netOperator {
 	defer cancel()
 	key, name, country := evasion.NetworkMemory().Operator(ctx, fetchDirect)
 	if key == "" {
+		// On a network just changed to, the fast way of SIM is missed here.
+		logx.Info("network: its operator was not found; kept by its local description for %s", operatorRetry)
 		d.operatorCache.mu.Lock()
 		d.operatorCache.local, d.operatorCache.op, d.operatorCache.failed = local, netOperator{}, time.Now()
 		d.operatorCache.mu.Unlock()

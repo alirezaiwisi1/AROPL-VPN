@@ -149,9 +149,9 @@ func (c *Controller) Transport() string { return c.transports.current() }
 // use now.
 func (c *Controller) Transports() []string { return c.transports.fromCurrent() }
 
-// ResetTransport goes back to the user's transport for the next session:
-// on another network, it may connect again.
-func (c *Controller) ResetTransport() { c.transports.reset() }
+// ResetTransport goes back to the user's transport first for the next
+// session: on another network, it may connect again.
+func (c *Controller) ResetTransport(first string) { c.transports.reset(first) }
 
 func NewController(cfg ControllerConfig) (*Controller, error) {
 	// The custom and spare edges are for the recommended location's servers.
