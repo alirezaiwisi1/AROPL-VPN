@@ -770,7 +770,8 @@ func warpIdleStop() {
 		warpIdle.timer.Stop()
 	}
 	warpIdle.timer = time.AfterFunc(warpTestLinger, func() {
-		if !warpActive.Load() && !warpStarting.Load() {
+		// Nor while it carries the calls beside Mozilla (it won the race).
+		if !warpActive.Load() && !warpStarting.Load() && !(beside() && besideEngine.Load() == warp.Default) {
 			warp.Default.Stop()
 		}
 	})

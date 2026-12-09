@@ -1,15 +1,20 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
+	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
@@ -141,9 +146,11 @@ func raceEngine(t *testing.T, mode, path string) *Daemon {
 	warp.SetBinary(bin)
 	dir := t.TempDir()
 	warpDirPath.Store(&dir)
-	oldPoll := warpRacePoll
+	oldPoll, oldCarries := warpRacePoll, warpCarries
 	warpRacePoll = 20 * time.Millisecond
+	warpCarries = func(*warp.Engine) bool { return true } // the fake engine carries nothing
 	t.Cleanup(func() {
+		warpCarries = oldCarries
 		endBeside(config.Network{})
 		warp.Default.Stop()
 		warp.SetBinary("")
@@ -184,12 +191,29 @@ func TestWarpRaceFirstTunnelWins(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			d := raceEngine(t, tc.mode, "")
+			log := &lockedLog{}
+			logx.SetOutput(log)
+			t.Cleanup(func() { logx.SetOutput(io.Discard) })
 			connect := func(context.Context) (*proxy.Controller, error) { return &proxy.Controller{}, nil }
 			if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
 				t.Fatal(err)
 			}
 			if !waitFor(5*time.Second, func() bool { return beside() && besideEngine.Load() == tc.winner }) {
 				t.Fatalf("no winner: beside=%t", beside())
+			}
+			// The calls go to the winner's port: WARP directly winning once
+			// sent them to the stopped engine through Mozilla (no port).
+			want := "socks=" + tc.winner.Address()
+			routed := func() bool {
+				for _, line := range strings.Split(log.String(), "\n") {
+					if strings.Contains(line, "(calls)") && strings.HasSuffix(line, want) {
+						return true
+					}
+				}
+				return false
+			}
+			if !waitFor(5*time.Second, routed) {
+				t.Fatalf("calls not routed to the winner %q:\n%s", want, log.String())
 			}
 			if !waitFor(5*time.Second, func() bool { return tc.loser.Address() == "" }) {
 				t.Fatal("the loser still runs")
@@ -198,6 +222,24 @@ func TestWarpRaceFirstTunnelWins(t *testing.T) {
 				t.Fatalf("calls not through WARP: active=%t udp=%t", warpActive.Load(), proxy.WarpCarriesUDP())
 			}
 		})
+	}
+}
+
+// WARP directly with a tunnel that carries no request never wins the race:
+// on SIM it got one, the calls went to it, and none connected.
+func TestWarpRaceSkipsATunnelThatCarriesNothing(t *testing.T) {
+	d := raceEngine(t, "plain", "")
+	warpCarries = func(*warp.Engine) bool { return false }
+	connect := func(context.Context) (*proxy.Controller, error) { return &proxy.Controller{}, nil }
+	if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, warp.Default.Ready) {
+		t.Fatal("WARP directly got no tunnel")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if beside() {
+		t.Fatalf("won by an engine that carries nothing: %q", besideEngine.Load().Way())
 	}
 }
 
@@ -281,4 +323,22 @@ func TestWarpRaceLetsRememberedWarpGoFirst(t *testing.T) {
 	if len(throughWarp) != 1 || !throughWarp[0] || warp.Via.Address() != "" {
 		t.Fatalf("connects (through WARP?)=%v via=%q", throughWarp, warp.Via.Address())
 	}
+}
+
+// lockedLog is the core's log for a test, written from several goroutines.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
