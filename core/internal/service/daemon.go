@@ -20,6 +20,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
+	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
 	"github.com/armanlife/arman-vpn-client/core/internal/routing"
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
 	"github.com/armanlife/arman-vpn-client/core/internal/serverlist"
@@ -674,6 +675,7 @@ func (d *Daemon) networkChange(up bool) {
 	// Another network: Mozilla's server's own address and the user's
 	// transport may work again.
 	proxy.ForgetEdgeFailures()
+	resolver.Current().CloseIdle()
 	clearWarpFallback(d.config().Network)
 	// Another network may let Mozilla through directly again; one that
 	// needed WARP before goes through it at the next connection. Through
@@ -792,6 +794,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			viaMozilla = true
 		case warpPathAuto(n):
 			if controller != nil && d.viaMozillaHere(context.Background()) {
+				logx.Info("network changed: WARP got through only inside Mozilla here before; reconnecting in place")
 				viaMozilla = true
 				break
 			}
@@ -892,8 +895,17 @@ func (d *Daemon) connectAgain(engine *proxyEngine, controller *proxy.Controller,
 func (d *Daemon) waitWarpFor(change uint64, wait time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
+	ctx, stop := d.whileNetwork(ctx, change)
+	defer stop()
+	return warp.Default.WaitReady(ctx)
+}
+
+// whileNetwork is ctx, ended also once the network changes from change or
+// the daemon stops.
+func (d *Daemon) whileNetwork(ctx context.Context, change uint64) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
 	go func() {
-		tick := time.NewTicker(time.Second)
+		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
 		for d.networkChanges.Load() == change {
 			select {
@@ -907,7 +919,7 @@ func (d *Daemon) waitWarpFor(change uint64, wait time.Duration) error {
 		}
 		cancel()
 	}()
-	return warp.Default.WaitReady(ctx)
+	return ctx, cancel
 }
 
 // confirmed is the one rule for "connected": the proxy runs, no connect is

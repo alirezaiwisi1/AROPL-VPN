@@ -160,7 +160,7 @@ func waitReadyAsync(e *Engine) chan error {
 	return ch
 }
 
-// WaitReady ends when the engine is stopped, follows a restart, and
+// WaitReady ends when the engine is stopped, waits on a restarted one, and
 // answers only while there is a tunnel now.
 func TestWaitReady(t *testing.T) {
 	e := &Engine{}
@@ -175,14 +175,15 @@ func TestWaitReady(t *testing.T) {
 
 	e = &Engine{}
 	startFake(t, e, "ready-lost")
-	ch = waitReadyAsync(e)
 	time.Sleep(100 * time.Millisecond)
 	dir := t.TempDir()
 	e.Stop()
 	if _, err := e.StartWith(dir, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-ch; err != nil {
+	// A waiter woken by the Stop may look before StartWith (errStopped):
+	// only one that starts after the restart is sure to wait on it.
+	if err := <-waitReadyAsync(e); err != nil {
 		t.Fatalf("restarted: %v", err)
 	}
 

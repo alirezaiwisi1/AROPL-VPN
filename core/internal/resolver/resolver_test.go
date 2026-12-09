@@ -606,3 +606,43 @@ func TestCacheIsBounded(t *testing.T) {
 		t.Errorf("replacing a cached name changed the cache: %d entries, source %q", len(r.cache), r.cache[last].source)
 	}
 }
+
+// After a network change the DNS-over-HTTPS servers' idle connections go
+// (CloseIdle): the next query opens one on the new network.
+func TestCloseIdleOpensANewConnection(t *testing.T) {
+	var conns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", dohContentType)
+		_, _ = w.Write(answerFor(t, body, [4]byte{192, 0, 2, 7}, 120))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	old := newDoHClient
+	newDoHClient = srv.Client
+	t.Cleanup(func() { newDoHClient = old })
+	r, err := New([]string{srv.URL + "/dns-query"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"a.example", "b.example"} {
+		if _, err := r.Lookup(context.Background(), host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if conns.Load() != 1 {
+		t.Fatalf("connections before the change: %d", conns.Load())
+	}
+	r.CloseIdle()
+	if _, err := r.Lookup(context.Background(), "c.example"); err != nil {
+		t.Fatal(err)
+	}
+	if conns.Load() != 2 {
+		t.Fatalf("connections after CloseIdle: %d, want 2", conns.Load())
+	}
+}

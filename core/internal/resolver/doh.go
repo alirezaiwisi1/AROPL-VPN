@@ -55,6 +55,20 @@ func newDoHServer(u string) *dohServer {
 
 func (s *dohServer) String() string { return s.url }
 
+// CloseIdle drops the DNS-over-HTTPS servers' idle connections: after a
+// network change they belong to the network that is gone, and a query on
+// one waits out queryTimeout (HTTP/2 sends no health check).
+func (r *Resolver) CloseIdle() {
+	if r == nil {
+		return
+	}
+	for _, s := range r.servers {
+		if d, ok := s.(*dohServer); ok {
+			d.client.CloseIdleConnections()
+		}
+	}
+}
+
 // lookup6 asks for AAAA records alone.
 func (s *dohServer) lookup6(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
 	return s.query(ctx, host, dnsmessage.TypeAAAA)

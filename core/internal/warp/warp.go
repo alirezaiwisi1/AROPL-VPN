@@ -369,7 +369,8 @@ func (e *Engine) NotReadyFor() time.Duration {
 var errStopped = errors.New("the WARP engine is not running")
 
 // WaitReady waits until the engine has a working tunnel now, or ctx ends,
-// or the engine is stopped. A restart (Stop, then StartWith) is followed.
+// or the engine is stopped: a Stop ends it even when StartWith follows
+// (it may look between the two).
 func (e *Engine) WaitReady(ctx context.Context) error {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()

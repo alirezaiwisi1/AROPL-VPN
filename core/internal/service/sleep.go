@@ -204,7 +204,11 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		ctx = attempt.ctx
 	}
 	started := time.Now()
+	// A wake begun on a network that is gone ends with it: the wake that
+	// follows connects on the new one, instead of waiting behind it.
 	change := d.networkChanges.Load()
+	ctx, cancel := d.whileNetwork(ctx, change)
+	defer cancel()
 	first := !e.connected
 	server, _ := e.selection()
 	var controller *proxy.Controller
@@ -229,6 +233,9 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	if ctx.Err() != nil {
 		if controller != nil {
 			_ = controller.Close()
+		}
+		if d.networkChanges.Load() != change {
+			logx.Info("connecting ended: the network changed; connecting on the new one took=%s", time.Since(started).Round(time.Millisecond))
 		}
 		return ctx.Err()
 	}
