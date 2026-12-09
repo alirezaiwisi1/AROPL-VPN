@@ -323,3 +323,37 @@ func TestWakeFailedByANetworkChangeLeavesNoWait(t *testing.T) {
 		t.Fatalf("waits %s after a failure on the old network", wait)
 	}
 }
+
+// A wake on a network that is gone ends with it (here WARP alone, which
+// would wait warpReadyWait for a tunnel): the next network's connect does
+// not wait behind it.
+func TestWakeEndsWhenTheNetworkChanges(t *testing.T) {
+	d, e, _ := sleepyEngine(t, 0)
+	d.wakeHook = nil
+	engine := filepath.Join(t.TempDir(), "aether") // runs, never a tunnel
+	if err := os.WriteFile(engine, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	warp.SetBinary(engine)
+	oldWait := warpReadyWait
+	warpReadyWait = 10 * time.Second
+	t.Cleanup(func() {
+		warpReadyWait = oldWait
+		warp.Default.Stop()
+		warp.SetBinary("")
+		warpActive.Store(false)
+		_ = configureAPIRelay(config.Network{})
+	})
+	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpOnly = true, true
+	e.idle.mu.Lock()
+	e.controller = nil
+	e.idle.mu.Unlock()
+	time.AfterFunc(50*time.Millisecond, func() { d.networkChanges.Add(1) })
+	start := time.Now()
+	if err := d.wake(e, wakeForClient); err == nil {
+		t.Fatal("woke without a tunnel")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("the wake outlived the network by %s", took)
+	}
+}

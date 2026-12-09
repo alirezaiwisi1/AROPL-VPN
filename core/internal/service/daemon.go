@@ -892,8 +892,17 @@ func (d *Daemon) connectAgain(engine *proxyEngine, controller *proxy.Controller,
 func (d *Daemon) waitWarpFor(change uint64, wait time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
+	ctx, stop := d.whileNetwork(ctx, change)
+	defer stop()
+	return warp.Default.WaitReady(ctx)
+}
+
+// whileNetwork is ctx, ended also once the network changes from change or
+// the daemon stops.
+func (d *Daemon) whileNetwork(ctx context.Context, change uint64) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
 	go func() {
-		tick := time.NewTicker(time.Second)
+		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
 		for d.networkChanges.Load() == change {
 			select {
@@ -907,7 +916,7 @@ func (d *Daemon) waitWarpFor(change uint64, wait time.Duration) error {
 		}
 		cancel()
 	}()
-	return warp.Default.WaitReady(ctx)
+	return ctx, cancel
 }
 
 // confirmed is the one rule for "connected": the proxy runs, no connect is
