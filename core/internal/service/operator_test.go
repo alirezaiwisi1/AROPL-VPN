@@ -41,3 +41,32 @@ func TestFailedOperatorLookupIsKeptUntilNetworkChange(t *testing.T) {
 		t.Fatalf("lookups=%d after a network change, want 2", lookups)
 	}
 }
+
+// switchingProfile finds the operator "old", but the network changes while
+// it looks (forget), the way modem→SIM does under a lookup in flight.
+type switchingProfile struct {
+	lookupProfile
+	forget func()
+}
+
+func (p switchingProfile) NetworkOperator(context.Context, func(context.Context, string) ([]byte, error)) (string, string, string) {
+	*p.lookups++
+	if *p.lookups == 1 {
+		p.forget()
+		return "old", "Old operator", "IR"
+	}
+	return "new", "New operator", "IR"
+}
+
+// A lookup that ends after the network changed is not kept for the new
+// network.
+func TestOperatorLookupAcrossANetworkChangeIsNotKept(t *testing.T) {
+	var lookups int
+	d := newTestDaemon(t)
+	evasion.Register(switchingProfile{lookupProfile: lookupProfile{lookups: &lookups}, forget: d.forgetOperator})
+	t.Cleanup(func() { evasion.Register(nil) })
+	d.operator(context.Background())
+	if got := d.operator(context.Background()).key; got != "new" {
+		t.Fatalf("operator=%q after the network changed, want new (lookups=%d)", got, lookups)
+	}
+}

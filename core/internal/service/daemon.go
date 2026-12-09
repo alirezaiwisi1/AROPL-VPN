@@ -659,8 +659,7 @@ func (d *Daemon) networkChange(up bool) {
 	d.networkChangedAt = time.Now()
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
-	netstate.SetLabel("") // another network: its operator is asked again
-	d.forgetOperator()
+	d.forgetOperator() // another network: its operator is asked again
 	if !up {
 		warp.NoteNetworkLost()
 	}
