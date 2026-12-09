@@ -25,6 +25,7 @@ import (
 	"golang.org/x/net/proxy"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/egress"
+	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 )
 
 const (
@@ -43,6 +44,13 @@ const (
 	serversDownFor = time.Minute
 	// systemTTL keeps a system answer briefly: the servers may work again.
 	systemTTL = time.Minute
+	// An answer whose TTL ran out less than maxStale ago is still given when
+	// no fresh one comes within staleAfter (RFC 8767 serve-stale, its 1.8 s
+	// client-response timer and a cap within its 1 to 3 days): on a weak
+	// network a redial to Mozilla must not wait out, or fail on, the DNS of a
+	// name whose address it knew a moment ago.
+	maxStale   = 24 * time.Hour
+	staleAfter = 1800 * time.Millisecond
 )
 
 // iranBlockPageV6 holds the IPv6 addresses of Iran's filtering page (its IPv4
@@ -214,27 +222,65 @@ func (r *Resolver) Lookup(ctx context.Context, host string) (Result, error) {
 		return systemLookup(ctx, host)
 	}
 	r.mu.Lock()
-	if entry, ok := r.cache[host]; ok && time.Now().Before(entry.expires) {
-		r.mu.Unlock()
+	entry, cached := r.cache[host]
+	r.mu.Unlock()
+	if cached && time.Now().Before(entry.expires) {
 		return Result{Addrs: entry.addrs, Source: entry.source, Cached: true}, nil
 	}
-	r.mu.Unlock()
-
-	if r.fallback {
-		return r.lookupWithSystem(ctx, host)
-	}
-	result, ttl, err := r.race(ctx, host)
-	if err != nil {
-		if !errors.Is(ctx.Err(), context.Canceled) {
-			// A deadline that ran out is the servers not answering too.
-			err = serversOnlyError{err}
+	return r.orStale(ctx, host, entry, cached, func(ctx context.Context) (Result, error) {
+		if r.fallback {
+			return r.lookupWithSystem(ctx, host)
 		}
-		return Result{}, err
+		result, ttl, err := r.race(ctx, host)
+		if err != nil {
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				// A deadline that ran out is the servers not answering too.
+				err = serversOnlyError{err}
+			}
+			return Result{}, err
+		}
+		if ttl, ok := cacheTTL(ttl); ok {
+			r.remember(host, result, ttl)
+		}
+		return result, nil
+	})
+}
+
+// orStale returns fresh's answer, or entry's (cached) once fresh failed or
+// took staleAfter, when its TTL ran out less than maxStale ago. fresh then
+// still runs to its end and caches what it gets.
+func (r *Resolver) orStale(ctx context.Context, host string, entry cacheEntry, cached bool, fresh func(context.Context) (Result, error)) (Result, error) {
+	if !cached || time.Since(entry.expires) > maxStale {
+		return fresh(ctx)
 	}
-	if ttl, ok := cacheTTL(ttl); ok {
-		r.remember(host, result, ttl)
+	type answer struct {
+		result Result
+		err    error
 	}
-	return result, nil
+	answers := make(chan answer, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*queryTimeout)
+		defer cancel()
+		result, err := fresh(ctx)
+		answers <- answer{result, err}
+	}()
+	timer := time.NewTimer(staleAfter)
+	defer timer.Stop()
+	why := "no fresh answer within " + staleAfter.String()
+	select {
+	case a := <-answers:
+		if a.err == nil {
+			return a.result, nil
+		}
+		why = logx.Err(a.err)
+	case <-timer.C:
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return Result{}, ctx.Err() // given up on (a race another address won)
+		}
+	}
+	logx.Info("DNS: using the last answer, expired %s ago host=%s why=%s", time.Since(entry.expires).Round(time.Second), logx.Target(host), why)
+	return Result{Addrs: entry.addrs, Source: entry.source + " (stale)", Cached: true}, nil
 }
 
 func (r *Resolver) remember(host string, result Result, ttl time.Duration) {
@@ -286,11 +332,18 @@ func (r *Resolver) LookupIPv6(ctx context.Context, host string) (Result, error) 
 		return result, err
 	}
 	r.mu.Lock()
-	if entry, ok := r.cache[ipv6Key+host]; ok && time.Now().Before(entry.expires) {
-		r.mu.Unlock()
+	entry, cached := r.cache[ipv6Key+host]
+	r.mu.Unlock()
+	if cached && time.Now().Before(entry.expires) {
 		return Result{Addrs: entry.addrs, Source: entry.source, Cached: true}, nil
 	}
-	r.mu.Unlock()
+	return r.orStale(ctx, host, entry, cached, func(ctx context.Context) (Result, error) {
+		return r.lookupIPv6(ctx, host)
+	})
+}
+
+// lookupIPv6 is LookupIPv6 without its cache.
+func (r *Resolver) lookupIPv6(ctx context.Context, host string) (Result, error) {
 	if r.fallback {
 		lookup6 := func(ctx context.Context, host string) (Result, time.Duration, error) {
 			return r.raceWith(ctx, host, func(s server, ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
