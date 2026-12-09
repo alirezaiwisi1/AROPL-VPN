@@ -319,7 +319,11 @@ abstract final class Updates {
   static Future<void> _due() async {
     if (_checking) return;
     final last = _settings?.updateCheckedAt;
-    if (last != null && DateTime.now().difference(last) < every) return;
+    if (last != null &&
+        _settings?.updateCheckedVersion == appVersion &&
+        DateTime.now().difference(last) < every) {
+      return;
+    }
     _checking = true;
     final generation = _generation;
     try {
@@ -364,6 +368,7 @@ abstract final class Updates {
       updateCheckedAt: android && check == UpdateCheck.manual
           ? null
           : DateTime.now(),
+      updateCheckedVersion: appVersion,
       updateVersion: release?.version ?? '',
       updateUrl: release?.url ?? '',
       updateDetails: release?.toJson() ?? const {},
