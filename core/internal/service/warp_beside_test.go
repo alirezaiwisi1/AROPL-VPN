@@ -243,6 +243,24 @@ func TestWarpRaceSkipsATunnelThatCarriesNothing(t *testing.T) {
 	}
 }
 
+// A network change during WARP directly's proof (seconds) leaves the race
+// without a winner: the tunnel was the old network's.
+func TestWarpRaceProofDoesNotOutliveTheNetwork(t *testing.T) {
+	d := raceEngine(t, "plain", "")
+	warpCarries = func(*warp.Engine) bool { d.networkChanges.Add(1); return true }
+	connect := func(context.Context) (*proxy.Controller, error) { return &proxy.Controller{}, nil }
+	if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, warp.Default.Ready) {
+		t.Fatal("WARP directly got no tunnel")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if beside() {
+		t.Fatal("won after the network changed")
+	}
+}
+
 // network.warp_path direct never starts WARP through Mozilla, and sends
 // Mozilla through WARP; mozilla never waits for WARP directly.
 func TestWarpPathPicksOneWay(t *testing.T) {

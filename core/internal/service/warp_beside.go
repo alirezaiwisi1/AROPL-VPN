@@ -102,7 +102,7 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 		}
 		return nil, nil
 	}
-	if warp.Default.Ready() && warpCarries(warp.Default) {
+	if warp.Default.Ready() && warpCarries(warp.Default) && d.networkChanges.Load() == change {
 		logx.Info("WARP race: won by WARP directly (ready before Mozilla)")
 		d.besideOn(warp.Default)
 		return controller, nil
@@ -126,9 +126,12 @@ func (d *Daemon) settleRace(gen, change uint64, wait, poll time.Duration, carrie
 	}()
 	deadline := time.Now().Add(wait)
 	var unproven time.Time // WARP directly's last tunnel that carried nothing
+	over := func() bool {
+		return warpRaceGen.Load() != gen || d.networkChanges.Load() != change || warpActive.Load() ||
+			!warpAlways(d.config().Network) || warp.Via.Address() == ""
+	}
 	for {
-		if warpRaceGen.Load() != gen || d.networkChanges.Load() != change || warpActive.Load() ||
-			!warpAlways(d.config().Network) || warp.Via.Address() == "" {
+		if over() {
 			return
 		}
 		switch {
@@ -141,6 +144,9 @@ func (d *Daemon) settleRace(gen, change uint64, wait, poll time.Duration, carrie
 			if !carries(warp.Default) {
 				unproven = time.Now()
 				break
+			}
+			if over() { // the proof took seconds
+				return
 			}
 			logx.Info("WARP race: won by WARP directly")
 			warp.Via.Stop()
