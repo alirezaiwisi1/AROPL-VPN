@@ -432,6 +432,9 @@ type operatorCache struct {
 	// failed is when the lookup last failed on local: kept operatorRetry,
 	// so a network that blocks it does not cost each connect operatorLookup.
 	failed time.Time
+	// gen counts forgetOperator: a lookup that straddles a network change
+	// answered for the network that is gone, and is not kept.
+	gen uint64
 }
 
 // operatorRetry is how long a failed operator lookup is not asked again on
@@ -446,33 +449,38 @@ func (d *Daemon) operator(ctx context.Context) netOperator {
 	d.operatorCache.mu.Lock()
 	if d.operatorCache.local == local && d.operatorCache.op.key != "" {
 		op := d.operatorCache.op
-		d.operatorCache.mu.Unlock()
 		netstate.SetLabel(op.key)
+		d.operatorCache.mu.Unlock()
 		return op
 	}
 	if d.operatorCache.local == local && time.Since(d.operatorCache.failed) < operatorRetry {
 		d.operatorCache.mu.Unlock()
 		return netOperator{key: local}
 	}
+	gen := d.operatorCache.gen
 	d.operatorCache.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, operatorLookup)
 	defer cancel()
 	key, name, country := evasion.NetworkMemory().Operator(ctx, fetchDirect)
+	op := netOperator{key: key, name: name, country: country}
+	d.operatorCache.mu.Lock()
+	defer d.operatorCache.mu.Unlock()
+	if d.operatorCache.gen != gen {
+		// Android's local description does not change with the network, so
+		// keeping this would give the new network the old one's operator.
+		logx.Info("network: the operator lookup ended after the network changed; not kept")
+		return netOperator{key: local}
+	}
 	if key == "" {
 		// On a network just changed to, the fast way of SIM is missed here.
 		logx.Info("network: its operator was not found; kept by its local description for %s", operatorRetry)
-		d.operatorCache.mu.Lock()
 		d.operatorCache.local, d.operatorCache.op, d.operatorCache.failed = local, netOperator{}, time.Now()
-		d.operatorCache.mu.Unlock()
 		return netOperator{key: local}
 	}
-	op := netOperator{key: key, name: name, country: country}
 	// The network's name for what is remembered of it elsewhere (the
 	// Guardian route), stable where local addresses are not.
 	netstate.SetLabel(key)
-	d.operatorCache.mu.Lock()
 	d.operatorCache.local, d.operatorCache.op = local, op
-	d.operatorCache.mu.Unlock()
 	return op
 }
 
@@ -482,6 +490,8 @@ func (d *Daemon) operator(ctx context.Context) netOperator {
 func (d *Daemon) forgetOperator() {
 	d.operatorCache.mu.Lock()
 	d.operatorCache.local, d.operatorCache.op, d.operatorCache.failed = "", netOperator{}, time.Time{}
+	d.operatorCache.gen++
+	netstate.SetLabel("") // under the lock, so a lookup ending now cannot name the new network
 	d.operatorCache.mu.Unlock()
 }
 
