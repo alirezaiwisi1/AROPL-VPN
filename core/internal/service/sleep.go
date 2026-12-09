@@ -234,6 +234,9 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		if controller != nil {
 			_ = controller.Close()
 		}
+		if d.networkChanges.Load() != change {
+			logx.Info("connecting ended: the network changed; connecting on the new one took=%s", time.Since(started).Round(time.Millisecond))
+		}
 		return ctx.Err()
 	}
 	if err != nil {
