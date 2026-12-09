@@ -1,15 +1,21 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
+	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
@@ -141,9 +147,11 @@ func raceEngine(t *testing.T, mode, path string) *Daemon {
 	warp.SetBinary(bin)
 	dir := t.TempDir()
 	warpDirPath.Store(&dir)
-	oldPoll := warpRacePoll
+	oldPoll, oldCarries := warpRacePoll, warpCarries
 	warpRacePoll = 20 * time.Millisecond
+	warpCarries = func(*warp.Engine) bool { return true } // the fake engine carries nothing
 	t.Cleanup(func() {
+		warpCarries = oldCarries
 		endBeside(config.Network{})
 		warp.Default.Stop()
 		warp.SetBinary("")
@@ -184,12 +192,29 @@ func TestWarpRaceFirstTunnelWins(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			d := raceEngine(t, tc.mode, "")
+			log := &lockedLog{}
+			logx.SetOutput(log)
+			t.Cleanup(func() { logx.SetOutput(io.Discard) })
 			connect := func(context.Context) (*proxy.Controller, error) { return &proxy.Controller{}, nil }
 			if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
 				t.Fatal(err)
 			}
 			if !waitFor(5*time.Second, func() bool { return beside() && besideEngine.Load() == tc.winner }) {
 				t.Fatalf("no winner: beside=%t", beside())
+			}
+			// The calls go to the winner's port: WARP directly winning once
+			// sent them to the stopped engine through Mozilla (no port).
+			want := "socks=" + tc.winner.Address()
+			routed := func() bool {
+				for _, line := range strings.Split(log.String(), "\n") {
+					if strings.Contains(line, "(calls)") && strings.HasSuffix(line, want) {
+						return true
+					}
+				}
+				return false
+			}
+			if !waitFor(5*time.Second, routed) {
+				t.Fatalf("calls not routed to the winner %q:\n%s", want, log.String())
 			}
 			if !waitFor(5*time.Second, func() bool { return tc.loser.Address() == "" }) {
 				t.Fatal("the loser still runs")
@@ -198,6 +223,42 @@ func TestWarpRaceFirstTunnelWins(t *testing.T) {
 				t.Fatalf("calls not through WARP: active=%t udp=%t", warpActive.Load(), proxy.WarpCarriesUDP())
 			}
 		})
+	}
+}
+
+// WARP directly with a tunnel that carries no request never wins the race:
+// on SIM it got one, the calls went to it, and none connected.
+func TestWarpRaceSkipsATunnelThatCarriesNothing(t *testing.T) {
+	d := raceEngine(t, "plain", "")
+	warpCarries = func(*warp.Engine) bool { return false }
+	connect := func(context.Context) (*proxy.Controller, error) { return &proxy.Controller{}, nil }
+	if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, warp.Default.Ready) {
+		t.Fatal("WARP directly got no tunnel")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if beside() {
+		t.Fatalf("won by an engine that carries nothing: %q", besideEngine.Load().Way())
+	}
+}
+
+// A network change during WARP directly's proof (seconds) leaves the race
+// without a winner: the tunnel was the old network's.
+func TestWarpRaceProofDoesNotOutliveTheNetwork(t *testing.T) {
+	d := raceEngine(t, "plain", "")
+	warpCarries = func(*warp.Engine) bool { d.networkChanges.Add(1); return true }
+	connect := func(context.Context) (*proxy.Controller, error) { return &proxy.Controller{}, nil }
+	if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, warp.Default.Ready) {
+		t.Fatal("WARP directly got no tunnel")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if beside() {
+		t.Fatal("won after the network changed")
 	}
 }
 
@@ -280,5 +341,88 @@ func TestWarpRaceLetsRememberedWarpGoFirst(t *testing.T) {
 	}
 	if len(throughWarp) != 1 || !throughWarp[0] || warp.Via.Address() != "" {
 		t.Fatalf("connects (through WARP?)=%v via=%q", throughWarp, warp.Via.Address())
+	}
+}
+
+// lockedLog is the core's log for a test, written from several goroutines.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// udpRelay is a SOCKS5 proxy for one UDP association whose relay echoes
+// each packet back when answer is set, and drops it otherwise.
+func udpRelay(t *testing.T, answer bool) string {
+	t.Helper()
+	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = relay.Close() })
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, from, err := relay.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			if answer { // the header names the destination, as a reply names its source
+				_, _ = relay.WriteToUDP(buf[:n], from)
+			}
+		}
+	}()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, err := io.ReadFull(conn, make([]byte, 3)); err != nil {
+			return
+		}
+		_, _ = conn.Write([]byte{5, 0})
+		if _, err := io.ReadFull(conn, make([]byte, 10)); err != nil {
+			return
+		}
+		port := relay.LocalAddr().(*net.UDPAddr).Port
+		_, _ = conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, byte(port >> 8), byte(port)})
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	return ln.Addr().String()
+}
+
+// The proof that WARP directly carries calls passes on an answer to UDP
+// through its SOCKS5 port, and fails on silence when its time is up.
+func TestUDPAnsweredThroughTheEnginesSOCKS(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := udpAnswered(ctx, udpRelay(t, true)); err != nil {
+		t.Fatalf("answered relay: %v", err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if err := udpAnswered(ctx, udpRelay(t, false)); err == nil {
+		t.Fatal("a silent relay passed")
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("waited %s past its time", took)
 	}
 }

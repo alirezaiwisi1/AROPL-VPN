@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
+	"github.com/armanlife/arman-vpn-client/core/internal/tun"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
 
@@ -102,7 +104,7 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 		}
 		return nil, nil
 	}
-	if warp.Default.Ready() {
+	if warp.Default.Ready() && warpCarries(warp.Default) && d.networkChanges.Load() == change {
 		logx.Info("WARP race: won by WARP directly (ready before Mozilla)")
 		d.besideOn(warp.Default)
 		return controller, nil
@@ -110,7 +112,7 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 	gen := warpRaceGen.Add(1)
 	warpRacing.Store(true)
 	d.startBeside(true)
-	go d.settleRace(gen, change, warpReadyWait, warpRacePoll) // read here: tests change them
+	go d.settleRace(gen, change, warpReadyWait, warpRacePoll, warpCarries) // read here: tests change them
 	return controller, nil
 }
 
@@ -118,16 +120,20 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 // beside Mozilla and stops the other; it ends without a choice when the
 // network, the mode, or a newer race takes over. Neither in warpReadyWait:
 // WARP through Mozilla searches on alone, as on network.warp_path mozilla.
-func (d *Daemon) settleRace(gen, change uint64, wait, poll time.Duration) {
+func (d *Daemon) settleRace(gen, change uint64, wait, poll time.Duration, carries func(*warp.Engine) bool) {
 	defer func() {
 		if warpRaceGen.Load() == gen {
 			warpRacing.Store(false)
 		}
 	}()
 	deadline := time.Now().Add(wait)
+	var unproven time.Time // WARP directly's last tunnel that carried nothing
+	over := func() bool {
+		return warpRaceGen.Load() != gen || d.networkChanges.Load() != change || warpActive.Load() ||
+			!warpAlways(d.config().Network) || warp.Via.Address() == ""
+	}
 	for {
-		if warpRaceGen.Load() != gen || d.networkChanges.Load() != change || warpActive.Load() ||
-			!warpAlways(d.config().Network) || warp.Via.Address() == "" {
+		if over() {
 			return
 		}
 		switch {
@@ -136,7 +142,14 @@ func (d *Daemon) settleRace(gen, change uint64, wait, poll time.Duration) {
 			warp.Default.Stop()
 			d.besideOn(warp.Via)
 			return
-		case warp.Default.Ready():
+		case warp.Default.Ready() && time.Since(unproven) > warpProofAgain:
+			if !carries(warp.Default) {
+				unproven = time.Now()
+				break
+			}
+			if over() { // the proof took seconds
+				return
+			}
 			logx.Info("WARP race: won by WARP directly")
 			warp.Via.Stop()
 			d.besideOn(warp.Default)
@@ -152,6 +165,62 @@ func (d *Daemon) settleRace(gen, change uint64, wait, poll time.Duration) {
 		case <-time.After(poll):
 		}
 	}
+}
+
+// warpProofWait is how long WARP directly has to carry one request before
+// it wins a race; warpProofAgain, how soon a tunnel that carried nothing is
+// tried again.
+const (
+	warpProofWait  = 6 * time.Second
+	warpProofAgain = 5 * time.Second
+)
+
+// warpCarries reports whether UDP, the calls' way, went through e's tunnel:
+// on SIM, WARP directly can get a tunnel (ready) that then carries nothing,
+// and the calls must not go to it. Tests change it.
+var warpCarries = func(e *warp.Engine) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), warpProofWait)
+	defer cancel()
+	if err := udpAnswered(ctx, e.Address()); err != nil {
+		logx.Warn("WARP race: WARP directly has a tunnel but carried no UDP err=%s", logx.Err(err))
+		return false
+	}
+	return true
+}
+
+// warpProbeQuery is a DNS query (cloudflare.com, A) for warpProbeDNS.
+var warpProbeQuery = []byte{0x7a, 0x31, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+	10, 'c', 'l', 'o', 'u', 'd', 'f', 'l', 'a', 'r', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
+
+const warpProbeDNS = "1.1.1.1:53"
+
+// udpAnswered sends warpProbeQuery to warpProbeDNS through the SOCKS5 port
+// socks (UDP ASSOCIATE, as a call's packets go), again every 2 s as UDP may
+// be lost, and returns nil at the first answer, or why there was none
+// before ctx ended.
+func udpAnswered(ctx context.Context, socks string) error {
+	a, err := tun.SOCKS5Associate(ctx, socks, "", "")
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	stop := context.AfterFunc(ctx, a.Close) // ends Recv
+	defer stop()
+	go func() {
+		for ctx.Err() == nil && a.Send(warpProbeDNS, warpProbeQuery) == nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+	if _, _, err := a.Recv(make([]byte, 512)); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("no answer in time: %w", ctx.Err())
+		}
+		return err
+	}
+	return nil
 }
 
 // mozillaSOCKS is a local SOCKS5 proxy whose every connection goes to
