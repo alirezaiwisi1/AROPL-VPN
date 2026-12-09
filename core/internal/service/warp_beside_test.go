@@ -6,10 +6,13 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,6 +244,52 @@ func TestWarpRaceSkipsATunnelThatCarriesNothing(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if beside() {
 		t.Fatalf("won by an engine that carries nothing: %q", besideEngine.Load().Way())
+	}
+}
+
+// WARP directly ready before Mozilla but carrying nothing is not proved
+// again at once by the race: the proof takes seconds, in which WARP through
+// Mozilla could not win.
+func TestWarpRaceDoesNotProveATunnelTwiceAtOnce(t *testing.T) {
+	d := raceEngine(t, "plain", "")
+	var proofs atomic.Int32
+	warpCarries = func(*warp.Engine) bool { proofs.Add(1); return false }
+	connect := func(context.Context) (*proxy.Controller, error) {
+		waitFor(5*time.Second, warp.Default.Ready)
+		return &proxy.Controller{}, nil
+	}
+	if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := proofs.Load(); n != 1 {
+		t.Fatalf("proofs=%d, want 1", n)
+	}
+}
+
+// The WARP page's test, while an engine carries the calls beside Mozilla,
+// goes through that engine and starts no other: WARP directly started for
+// it on SIM waited minutes while the calls worked.
+func TestWarpTestUsesTheEngineBesideMozilla(t *testing.T) {
+	d := raceEngine(t, "via", config.WarpPathMozilla)
+	oldWait := warpReadyWait
+	warpReadyWait = 300 * time.Millisecond
+	t.Cleanup(func() { warpReadyWait = oldWait })
+	connect := func(context.Context) (*proxy.Controller, error) { return &proxy.Controller{}, nil }
+	if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, beside) {
+		t.Fatal("WARP through Mozilla not beside")
+	}
+	s := &dashboardServer{d: d}
+	rec := httptest.NewRecorder()
+	s.handleWarpTest(rec, httptest.NewRequest(http.MethodPost, "/api/warp/test", nil))
+	if warp.Default.Address() != "" {
+		t.Fatal("the test started WARP directly")
+	}
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "did not connect in time") {
+		t.Fatalf("answer %d %s", rec.Code, rec.Body.String())
 	}
 }
 
