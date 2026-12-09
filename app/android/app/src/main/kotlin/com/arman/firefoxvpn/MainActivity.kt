@@ -117,7 +117,7 @@ class MainActivity : FlutterActivity() {
                 "dashboardAddress" -> result.success(mobile.Mobile.dashboardAddress())
                 "setOn" -> {
                     if (call.argument<Boolean>("on") != true) {
-                        CoreService.turnOff(this)
+                        CoreService.turnOff(this, "app")
                         result.success(null)
                     } else {
                         askForNotifications()

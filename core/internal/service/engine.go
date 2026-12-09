@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -114,9 +113,6 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 			Timeout:    connectTimeout,
 			Transports: proxy.TransportOrder(engineTransport(cfg)),
 			Sessions:   cfg.Proxy.UpstreamConnections,
-			// Android's TUN sends every app through one local client: spread
-			// it over the connections once their exit IPs match.
-			ExitGate:   runtime.GOOS == "android",
 			StatusFile: d.paths.Status,
 			Accounts:   d.pool,
 		},

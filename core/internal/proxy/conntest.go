@@ -69,6 +69,11 @@ func (r ConnectionTestResult) Exit() ExitProbeResult {
 // finds the public IP and its place, waiting exitTimeout for each service
 // (0 skips that check).
 func RunConnectionTest(opener tunnelOpener, target string, exitTimeout, timeout time.Duration) ConnectionTestResult {
+	if a, ok := opener.(clientAffinityTunnelOpener); ok {
+		// The connection the phone's TUN traffic uses (one local client),
+		// so the exit shown is the one sites see.
+		opener = clientOpener{a, tunClientKey}
+	}
 	result := ConnectionTestResult{At: time.Now(), Target: target}
 	var tunnelOpened, tlsStart, tlsDone, firstByte time.Time
 	// tunnelUp is set once Mozilla opened the tunnel to the test site; a
@@ -229,4 +234,18 @@ func responseProbe(opener tunnelOpener, target string, timeout time.Duration) (i
 		return 0, false
 	}
 	return elapsedMS(tlsDone, firstByte), true
+}
+
+// tunClientKey is the client the phone's TUN traffic reaches the proxy as
+// (clientAffinityKey of hev-socks5-tunnel's 127.0.0.1).
+const tunClientKey = "127.0.0.1"
+
+// clientOpener opens tunnels as one client, on that client's connection.
+type clientOpener struct {
+	a   clientAffinityTunnelOpener
+	key string
+}
+
+func (c clientOpener) OpenTunnel(authority string) (net.Conn, error) {
+	return c.a.OpenTunnelForClient(authority, c.key)
 }

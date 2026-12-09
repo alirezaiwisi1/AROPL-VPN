@@ -179,18 +179,30 @@ const (
 	warpProofAgain = 5 * time.Second
 )
 
-// warpCarries reports whether UDP, the calls' way, went through e's tunnel:
-// on SIM, WARP directly can get a tunnel (ready) that then carries nothing,
-// and the calls must not go to it. Tests change it.
-var warpCarries = func(e *warp.Engine) bool {
+// warpCarries reports whether UDP, the calls' way, and TCP, the WARP
+// sites', went through e's tunnel: on SIM, WARP directly can get a tunnel
+// (ready) that then carries nothing, or UDP but no TCP, and the calls and
+// sites must not go to it. Tests change it.
+var warpCarries = func(e *warp.Engine) bool { return carriesBoth(e.Address()) }
+
+func carriesBoth(socks string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), warpProofWait)
 	defer cancel()
-	if err := udpAnswered(ctx, e.Address()); err != nil {
+	if err := udpAnswered(ctx, socks); err != nil {
 		logx.Warn("WARP race: WARP directly has a tunnel but carried no UDP err=%s", logx.Err(err))
 		return false
 	}
+	conn, err := socksDial(socks)(ctx, "tcp", warpProofTCP)
+	if err != nil {
+		logx.Warn("WARP race: WARP directly carried UDP but no TCP err=%s", logx.Err(err))
+		return false
+	}
+	conn.Close()
 	return true
 }
+
+// warpProofTCP is where carriesBoth's TCP connection goes.
+const warpProofTCP = "1.1.1.1:443"
 
 // warpProbeQuery is a DNS query (cloudflare.com, A) for warpProbeDNS.
 var warpProbeQuery = []byte{0x7a, 0x31, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,

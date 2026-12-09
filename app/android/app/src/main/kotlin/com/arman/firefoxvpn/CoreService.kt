@@ -81,20 +81,20 @@ class CoreService : VpnService() {
             if (!on) return
             if (!mobile.Mobile.running()) {
                 Log.e(TAG, "the core stopped; turning the VPN off")
-                turnOff(this@CoreService)
+                turnOff(this@CoreService, "core_stopped")
                 return
             }
             // The core finished its attempts: the VPN and its notification go too.
             if (!mobile.Mobile.isOn()) {
                 Log.w(TAG, "the connect was given up; turning the VPN off")
-                turnOff(this@CoreService)
+                turnOff(this@CoreService, "connect_given_up")
                 return
             }
             // It could not start: without it the VPN would hold the phone's
             // traffic and carry none of it.
             if (Tun2Socks.ended() || (wantsTunnel && !Tun2Socks.started())) {
                 Log.e(TAG, "the VPN's tunnel ended; turning the VPN off")
-                turnOff(this@CoreService)
+                turnOff(this@CoreService, "tunnel_ended")
                 return
             }
             val code = when {
@@ -268,7 +268,7 @@ class CoreService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            turnOff(this)
+            turnOff(this, "notification")
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_SHOW) {
@@ -293,7 +293,7 @@ class CoreService : VpnService() {
             mobile.Mobile.setProxyListener(!usesVpn(this))
             if (on) {
                 if (usesVpn(this)) {
-                    if (!startTunnel()) turnOff(this)
+                    if (!startTunnel()) turnOff(this, "tunnel_failed")
                 } else {
                     wantsTunnel = false
                     privateDns = null
@@ -310,14 +310,14 @@ class CoreService : VpnService() {
             startupRequested = false
             startupGeneration++
             finishStart(error)
-            turnOff(this)
+            turnOff(this, "foreground_failed")
             return START_NOT_STICKY
         }
         promoted = true
         // Turned off before this ran: Android required the foreground first.
         if (stopWhenPromoted) {
             stopWhenPromoted = false
-            turnOff(this)
+            turnOff(this, "off_before_foreground")
             return START_NOT_STICKY
         }
         // From the start: a network change during startup reaches the core,
@@ -373,7 +373,7 @@ class CoreService : VpnService() {
                 if (error != null) {
                     Log.e(TAG, "the VPN service did not start: $error")
                     finishStart(error)
-                    turnOff(this)
+                    turnOff(this, "start_failed")
                     return@post
                 }
                 on = true
@@ -391,7 +391,7 @@ class CoreService : VpnService() {
     /** Another VPN took over, or the user ended this one in the settings. */
     override fun onRevoke() {
         CrashReport.note("Android revoked the VPN (another VPN, or the settings)")
-        turnOff(this)
+        turnOff(this, "revoked")
     }
 
     override fun onTrimMemory(level: Int) {
@@ -413,6 +413,8 @@ class CoreService : VpnService() {
 
     override fun onDestroy() {
         CrashReport.note("the VPN service ends")
+        // Ended by Android with the VPN still on: no turnOff said why.
+        if (on) CrashReport.note("VPN turned off reason=destroy")
         destroyed = true
         promoted = false
         lockdown = false
@@ -559,7 +561,7 @@ class CoreService : VpnService() {
         worker.execute {
             try {
                 if (suggest(this) && first) {
-                    main.post { if (on && !startTunnel()) turnOff(this) }
+                    main.post { if (on && !startTunnel()) turnOff(this, "tunnel_failed") }
                 }
             } finally {
                 suggesting.set(false)
@@ -945,8 +947,12 @@ class CoreService : VpnService() {
             mobile.Mobile.stopTun()
         }
 
-        /** Turns the VPN and the proxy off; the core keeps its API. */
-        fun turnOff(context: Context) {
+        /**
+         * Turns the VPN and the proxy off; the core keeps its API. [reason]
+         * goes into the core's log ("android: VPN turned off reason=...").
+         */
+        fun turnOff(context: Context, reason: String) {
+            CrashReport.note("VPN turned off reason=$reason")
             // Stopping a service started for the foreground before it got
             // there makes Android kill the whole app: it stops itself then.
             val early = startupRequested && !promoted
