@@ -792,6 +792,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			viaMozilla = true
 		case warpPathAuto(n):
 			if controller != nil && d.viaMozillaHere(context.Background()) {
+				logx.Info("network changed: WARP got through only inside Mozilla here before; reconnecting in place")
 				viaMozilla = true
 				break
 			}
