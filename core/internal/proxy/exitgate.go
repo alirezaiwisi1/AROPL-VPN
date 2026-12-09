@@ -13,16 +13,38 @@ import (
 // exitGateTimeout bounds each connection's exit IP check.
 const exitGateTimeout = 10 * time.Second
 
+// exitGateRetries space the checks again after one that could not ask every
+// connection (a weak link, where spreading helps most); different IPs are
+// not asked again. Tests shorten them.
+var exitGateRetries = []time.Duration{time.Minute, 5 * time.Minute}
+
 // checkExits asks each connection of the pool, through that connection,
 // for its public IPv4 address (the exit check's services), and lets
 // openTunnel spread a client's tunnels over the connections only when every
 // one answered with the same address: a site never sees one user come from
 // two IPs. A failed check keeps one connection per client, as before.
 func (p *proxySessionPool) checkExits() {
+	for try := 0; ; try++ {
+		retry, gen := p.checkExitsOnce()
+		if !retry || try == len(exitGateRetries) || !p.waitOrClosed(exitGateRetries[try]) {
+			return
+		}
+		p.mu.Lock()
+		replaced := p.gateGen != gen
+		p.mu.Unlock()
+		if replaced {
+			return // a new connection's own check took over
+		}
+	}
+}
+
+// checkExitsOnce reports whether a connection could not be asked, and the
+// check's generation.
+func (p *proxySessionPool) checkExitsOnce() (bool, uint64) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return
+		return false, 0
 	}
 	p.gateGen++
 	gen := p.gateGen
@@ -41,9 +63,10 @@ func (p *proxySessionPool) checkExits() {
 	}
 	wg.Wait()
 
-	same := true
+	same, failed := true, false
 	for i := range n {
 		same = same && errs[i] == nil && ips[i] == ips[0]
+		failed = failed || errs[i] != nil
 	}
 	p.mu.Lock()
 	stale := p.closed || p.gateGen != gen
@@ -52,7 +75,7 @@ func (p *proxySessionPool) checkExits() {
 	}
 	p.mu.Unlock()
 	if stale {
-		return // closed, or a connection changed meanwhile: its own check decides
+		return false, gen // closed, or a connection changed meanwhile: its own check decides
 	}
 
 	var verdict strings.Builder
@@ -70,6 +93,7 @@ func (p *proxySessionPool) checkExits() {
 		spread = "on"
 	}
 	logx.Info("upstream exit check: %ssame=%t spread=%s", verdict.String(), same, spread)
+	return failed, gen
 }
 
 // slotOpener opens tunnels on one connection of the pool only.

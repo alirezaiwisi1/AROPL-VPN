@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // exitSession is a pool connection whose exit check reaches a test server
@@ -27,26 +29,35 @@ func (s *exitSession) OpenTunnel(authority string) (net.Conn, error) {
 // check that fails).
 func exitGatePool(t *testing.T, ips ...string) (*proxySessionPool, []*exitSession) {
 	t.Helper()
+	return exitGatePoolAnswering(t, func(i int) string { return ips[i] }, len(ips))
+}
+
+// exitGatePoolAnswering is exitGatePool with each answer asked of ip as it
+// comes.
+func exitGatePoolAnswering(t *testing.T, ip func(int) string, n int) (*proxySessionPool, []*exitSession) {
+	t.Helper()
 	roots := x509.NewCertPool()
-	sessions := make([]*exitSession, len(ips))
-	for i, ip := range ips {
+	sessions := make([]*exitSession, n)
+	for i := range n {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			if ip == "" {
+			answer := ip(i)
+			if answer == "" {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			fmt.Fprintf(w, "ip=%s\nloc=NL\n", ip)
+			fmt.Fprintf(w, "ip=%s\nloc=NL\n", answer)
 		}))
 		t.Cleanup(server.Close)
 		roots.AddCert(server.Certificate())
 		sessions[i] = &exitSession{exit: server.Listener.Addr().String()}
 	}
-	oldRoots, oldURLs := exitProbeRoots, exitCheckIPv4URLs
-	t.Cleanup(func() { exitProbeRoots, exitCheckIPv4URLs = oldRoots, oldURLs })
+	oldRoots, oldURLs, oldRetries := exitProbeRoots, exitCheckIPv4URLs, exitGateRetries
+	t.Cleanup(func() { exitProbeRoots, exitCheckIPv4URLs, exitGateRetries = oldRoots, oldURLs, oldRetries })
 	exitProbeRoots, exitCheckIPv4URLs = roots, []string{"https://example.com/cdn-cgi/trace"}
+	exitGateRetries = nil // one check, unless a test asks again
 
 	next := 0
-	pool, err := newProxySessionPool(len(ips), func() (proxySession, error) {
+	pool, err := newProxySessionPool(n, func() (proxySession, error) {
 		next++
 		return sessions[next-1], nil
 	})
@@ -146,5 +157,22 @@ func TestExitGateStopsSpreadingForANewConnection(t *testing.T) {
 	pool.replenishSlot(1)
 	if pool.spread.Load() {
 		t.Fatal("spreading over a connection whose exit was not checked")
+	}
+}
+
+// A check that could not ask every connection is made again: on a weak link
+// one probe timing out must not keep spreading off for the whole session.
+func TestExitGateAsksAgainAfterAFailedCheck(t *testing.T) {
+	var asked atomic.Int32
+	pool, _ := exitGatePoolAnswering(t, func(i int) string {
+		if i == 1 && asked.Add(1) == 1 {
+			return "" // the first answer of connection 2 fails
+		}
+		return "203.0.113.8"
+	}, 3)
+	exitGateRetries = []time.Duration{10 * time.Millisecond}
+	pool.checkExits()
+	if !pool.spread.Load() || asked.Load() != 2 {
+		t.Fatalf("spread=%v after %d checks of connection 2, want on after 2", pool.spread.Load(), asked.Load())
 	}
 }
