@@ -581,6 +581,13 @@ func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "the WARP engine is not part of this build")
 		return
 	}
+	if beside() {
+		// The engine that carries the calls, as it is: starting WARP directly
+		// for the test on SIM waited out warpReadyWait while calls worked, and
+		// its tunnel there was kept as the network's way over Mozilla's.
+		writeJSON(w, http.StatusOK, testWarp(r.Context(), besideEngine.Load().Address()))
+		return
+	}
 	if _, err := s.d.startWarp(r.Context()); err != nil {
 		writeJSON(w, http.StatusOK, warpTestResult{Error: err.Error()})
 		return
@@ -783,8 +790,9 @@ func warpIdleStop() {
 		warpIdle.timer.Stop()
 	}
 	warpIdle.timer = time.AfterFunc(warpTestLinger, func() {
-		// Nor while it carries the calls beside Mozilla (it won the race).
-		if !warpActive.Load() && !warpStarting.Load() && !(beside() && besideEngine.Load() == warp.Default) {
+		// Nor while it carries the calls beside Mozilla (it won the race), or
+		// still races for them (a race lasts up to warpReadyWait).
+		if !warpActive.Load() && !warpStarting.Load() && !warpRacing.Load() && !(beside() && besideEngine.Load() == warp.Default) {
 			warp.Default.Stop()
 		}
 	})

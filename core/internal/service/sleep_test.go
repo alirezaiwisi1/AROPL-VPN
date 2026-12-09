@@ -266,7 +266,12 @@ func TestWarpAlwaysAutoConnectsAgainOnTheNewNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reconnects int
-	reconnectSession = func(*proxy.Controller) error { reconnects++; return nil }
+	var directRan []bool // WARP directly ran while the session reconnected
+	reconnectSession = func(*proxy.Controller) error {
+		reconnects++
+		directRan = append(directRan, warp.Default.Address() != "")
+		return nil
+	}
 
 	// The modem: the old network's WARP carried Mozilla.
 	if _, err := warp.Default.Start(dir); err != nil {
@@ -282,12 +287,21 @@ func TestWarpAlwaysAutoConnectsAgainOnTheNewNetwork(t *testing.T) {
 		t.Fatalf("not connected again: wakes=%d", wakes.Load())
 	}
 
-	// SIM: WARP got through only inside Mozilla here before.
+	// SIM: WARP got through only inside Mozilla here before. The modem's
+	// WARP directly (it carried Mozilla there) goes before the session
+	// reconnects: its tunnel on SIM would be kept as SIM's way.
 	evasion.NetworkMemory().Ready(dir, d.operator(context.Background()).key, warp.ViaMozilla)
+	if _, err := warp.Default.Start(dir); err != nil {
+		t.Fatal(err)
+	}
+	warpActive.Store(true)
 	kept := e.currentController()
 	d.reconnectOnNewNetwork(e, kept, d.networkChanges.Load(), true)
 	if reconnects != 1 || e.currentController() != kept || wakes.Load() != 1 || warp.Via.Address() == "" {
 		t.Fatalf("SIM: reconnects=%d kept=%t wakes=%d via=%q", reconnects, e.currentController() == kept, wakes.Load(), warp.Via.Address())
+	}
+	if len(directRan) != 1 || directRan[0] {
+		t.Fatalf("SIM: WARP directly ran during the reconnect: %v", directRan)
 	}
 }
 

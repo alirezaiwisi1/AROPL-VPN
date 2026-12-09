@@ -621,4 +621,9 @@ func (e *proxyEngine) resetTransport() {
 	if c := e.lastController.Swap(nil); c != nil {
 		c.ResetTransport()
 	}
+	// The running one too: lastController is nil after the first change, and
+	// a session reconnected in place since kept the transport it fell back to.
+	if c := e.currentController(); c != nil {
+		c.ResetTransport()
+	}
 }

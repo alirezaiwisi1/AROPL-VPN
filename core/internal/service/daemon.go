@@ -793,12 +793,14 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		case n.WarpPath == config.WarpPathMozilla:
 			viaMozilla = true
 		case warpPathAuto(n):
+			// The old network's WARP directly goes either way: kept while the
+			// session reconnects on SIM, its tunnel there was kept as SIM's way.
+			resetWarp(n, "the network changed", true)
 			if controller != nil && d.viaMozillaHere(context.Background()) {
 				logx.Info("network changed: WARP got through only inside Mozilla here before; reconnecting in place")
 				viaMozilla = true
 				break
 			}
-			resetWarp(n, "the network changed", true)
 			logx.Info("network changed: connecting again as a first connect does")
 			d.connectAgain(engine, controller, change)
 			return

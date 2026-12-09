@@ -104,15 +104,20 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 		}
 		return nil, nil
 	}
-	if warp.Default.Ready() && warpCarries(warp.Default) && d.networkChanges.Load() == change {
-		logx.Info("WARP race: won by WARP directly (ready before Mozilla)")
-		d.besideOn(warp.Default)
-		return controller, nil
+	var unproven time.Time // WARP directly's last tunnel that carried nothing
+	if warp.Default.Ready() {
+		if !warpCarries(warp.Default) {
+			unproven = time.Now() // not proved again at once, while WARP through Mozilla may win
+		} else if d.networkChanges.Load() == change {
+			logx.Info("WARP race: won by WARP directly (ready before Mozilla)")
+			d.besideOn(warp.Default)
+			return controller, nil
+		}
 	}
 	gen := warpRaceGen.Add(1)
 	warpRacing.Store(true)
 	d.startBeside(true)
-	go d.settleRace(gen, change, warpReadyWait, warpRacePoll, warpCarries) // read here: tests change them
+	go d.settleRace(gen, change, unproven, warpReadyWait, warpRacePoll, warpCarries) // read here: tests change them
 	return controller, nil
 }
 
@@ -120,14 +125,13 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 // beside Mozilla and stops the other; it ends without a choice when the
 // network, the mode, or a newer race takes over. Neither in warpReadyWait:
 // WARP through Mozilla searches on alone, as on network.warp_path mozilla.
-func (d *Daemon) settleRace(gen, change uint64, wait, poll time.Duration, carries func(*warp.Engine) bool) {
+func (d *Daemon) settleRace(gen, change uint64, unproven time.Time, wait, poll time.Duration, carries func(*warp.Engine) bool) {
 	defer func() {
 		if warpRaceGen.Load() == gen {
 			warpRacing.Store(false)
 		}
 	}()
 	deadline := time.Now().Add(wait)
-	var unproven time.Time // WARP directly's last tunnel that carried nothing
 	over := func() bool {
 		return warpRaceGen.Load() != gen || d.networkChanges.Load() != change || warpActive.Load() ||
 			!warpAlways(d.config().Network) || warp.Via.Address() == ""
