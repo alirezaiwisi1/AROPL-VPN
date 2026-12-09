@@ -67,9 +67,9 @@ var (
 var warpReadyWait = 150 * time.Second
 
 // warpBesideAfter is how long "always through WARP" gives WARP's gateways
-// directly before Mozilla directly with WARP inside it: after a network
-// change, and in a race on a network where WARP got through directly
-// before (raceWarp). Tests change it.
+// directly before Mozilla directly with WARP inside it, in a race on a
+// network where WARP got through directly before (raceWarp). Tests change
+// it.
 var warpBesideAfter = 15 * time.Second
 
 // warpAlwaysMozillaWait is how long Mozilla through WARP is given on
@@ -100,6 +100,12 @@ func warpWanted(n config.Network) bool {
 // warpAlways reports whether Mozilla is reached through WARP from the
 // start (network.warp_always).
 func warpAlways(n config.Network) bool { return n.WarpAlways && warpWanted(n) }
+
+// warpPathAuto reports whether network.warp_path races WARP directly and
+// WARP through Mozilla (raceWarp).
+func warpPathAuto(n config.Network) bool {
+	return n.WarpPath != config.WarpPathDirect && n.WarpPath != config.WarpPathMozilla
+}
 
 // warpOnly reports whether everything goes through WARP alone, never
 // Mozilla (network.warp_only).

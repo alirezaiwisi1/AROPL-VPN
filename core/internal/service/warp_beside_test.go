@@ -291,12 +291,11 @@ func TestWarpPathPicksOneWay(t *testing.T) {
 	})
 }
 
-// After a network where Mozilla went directly beside WARP (warpActive
-// unset), "always" reaches Mozilla through WARP once WARP has a tunnel on
-// the new network: directly it would wait out its deadline where only WARP
-// gets through (SIM to the modem).
+// On warp_path direct, after a network where Mozilla went directly
+// (warpActive unset), "always" reaches Mozilla through WARP once WARP has
+// a tunnel on the new network.
 func TestWarpAlwaysGoesThroughWarpOnTheNewNetwork(t *testing.T) {
-	d := raceEngine(t, "plain", "")
+	d := raceEngine(t, "plain", config.WarpPathDirect)
 	old := networkSettleSteps
 	networkSettleSteps = []time.Duration{0}
 	t.Cleanup(func() { networkSettleSteps = old })

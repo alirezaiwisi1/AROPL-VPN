@@ -204,6 +204,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		ctx = attempt.ctx
 	}
 	started := time.Now()
+	change := d.networkChanges.Load()
 	first := !e.connected
 	server, _ := e.selection()
 	var controller *proxy.Controller
@@ -241,9 +242,11 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		if attempt != nil && !lasting {
 			wait = min(wait, connectRetryDelay)
 		}
-		if e.selected.Addr != server.Addr {
+		if e.selected.Addr != server.Addr || d.networkChanges.Load() != change {
 			// The failover moved to another server of the location (only
-			// the server's own failures do): the next wake tries it at once.
+			// the server's own failures do), or the network changed during
+			// the wake (its failure says nothing of the new one): the next
+			// wake tries at once.
 			e.idle.wakeFailures, wait = 0, 0
 		}
 		e.idle.wakeErr, e.idle.wakeCode, e.idle.wakeFailedAt = err, code, now

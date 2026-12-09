@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
+	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
@@ -175,22 +177,18 @@ func TestReleasingConnKeepsHalfClose(t *testing.T) {
 	}
 }
 
-// On a phone (no idle sleep) a session that cannot reconnect on the new
-// network is dropped, so the next connection wakes the engine (and WARP)
-// instead of failing on the dead one.
-func TestFailedReconnectOnNewNetworkDropsTheSession(t *testing.T) {
+// A session that cannot reconnect on the new network is dropped and the
+// engine woken at once, as the user's Connect does, without waiting for a
+// connection (the screen may be off).
+func TestFailedReconnectOnNewNetworkConnectsAgain(t *testing.T) {
 	d, e, wakes := sleepyEngine(t, 0)
 	old := networkSettleSteps
 	networkSettleSteps = []time.Duration{0}
 	t.Cleanup(func() { networkSettleSteps = old })
-	d.reconnectOnNewNetwork(e, e.currentController(), d.networkChanges.Load(), false)
-	if e.currentController() != nil {
-		t.Fatal("the dead session was kept")
-	}
-	if _, release, err := d.useController(e, wakeForClient); err != nil || wakes.Load() != 1 {
-		t.Fatalf("err=%v wakes=%d", err, wakes.Load())
-	} else {
-		release()
+	dead := e.currentController()
+	d.reconnectOnNewNetwork(e, dead, d.networkChanges.Load(), false)
+	if !waitFor(2*time.Second, func() bool { c := e.currentController(); return c != nil && c != dead && wakes.Load() == 1 }) {
+		t.Fatalf("not connected again: wakes=%d dead kept=%t", wakes.Load(), e.currentController() == dead)
 	}
 }
 
@@ -215,55 +213,108 @@ func TestSlowFailedReconnectGivesWarpItsTurn(t *testing.T) {
 		d.cfg.Network.WarpEnabled = warpOn
 		calls := 0
 		reconnectSession = func(*proxy.Controller) error { calls++; return errors.New("timed out") }
-		d.reconnectOnNewNetwork(e, e.currentController(), d.networkChanges.Load(), false)
+		dead := e.currentController()
+		d.reconnectOnNewNetwork(e, dead, d.networkChanges.Load(), false)
 		want := 3
 		if warpOn {
 			want = 1
 		}
-		if calls != want || e.currentController() != nil {
-			t.Fatalf("warp=%t calls=%d want %d kept=%t", warpOn, calls, want, e.currentController() != nil)
+		if calls != want || e.currentController() == dead {
+			t.Fatalf("warp=%t calls=%d want %d kept=%t", warpOn, calls, want, e.currentController() == dead)
+		}
+		// The connect that follows goes through WARP at once, not directly
+		// for a second deadline.
+		if d.warpNeededRecently() != warpOn {
+			t.Fatalf("warp=%t: WARP needed=%t", warpOn, d.warpNeededRecently())
 		}
 	}
 }
 
-// "Always through WARP" whose WARP finds no tunnel on the new network
-// (Hamrah-e Aval blocks its gateways) reconnects to Mozilla directly and
-// starts WARP inside Mozilla's tunnel, for the calls.
-func TestWarpAlwaysGoesThroughMozillaWhenWarpFailsOnTheNewNetwork(t *testing.T) {
-	d, e, _ := sleepyEngine(t, 0)
+// "Always through WARP" on warp_path auto: a new network where WARP did
+// not get through only inside Mozilla before (SIM to the modem) gets the
+// first connect, the race included, from a stopped WARP: the old session
+// and the old network's WARP go, and the engine wakes at once. Where it
+// did (the modem to SIM), the session reconnects in place, directly.
+func TestWarpAlwaysAutoConnectsAgainOnTheNewNetwork(t *testing.T) {
+	d, e, wakes := sleepyEngine(t, 0)
 	old := networkSettleSteps
 	networkSettleSteps = []time.Duration{0}
-	t.Cleanup(func() { networkSettleSteps = old; warpActive.Store(false) })
-	// An engine that runs but never gets a tunnel: a file that is not a program.
-	engine := filepath.Join(t.TempDir(), "aether")
+	dir := t.TempDir()
+	warpDirPath.Store(&dir)
+	engine := filepath.Join(t.TempDir(), "aether") // runs, never a tunnel
 	if err := os.WriteFile(engine, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	warp.SetBinary(engine)
-	oldWait, oldAfter := warpReadyWait, warpBesideAfter
-	warpReadyWait, warpBesideAfter = 300*time.Millisecond, 300*time.Millisecond
+	oldReconnect := reconnectSession
 	t.Cleanup(func() {
+		networkSettleSteps, reconnectSession = old, oldReconnect
 		endBeside(config.Network{})
 		warp.Default.Stop()
 		warp.SetBinary("")
-		warpReadyWait, warpBesideAfter = oldWait, oldAfter
+		warpActive.Store(false)
+		warpDirPath.Store(new(string))
+		_ = configureAPIRelay(config.Network{})
 	})
 	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
 	if err := configureAPIRelay(d.cfg.Network); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = configureAPIRelay(config.Network{}) })
-	warpActive.Store(true)
-	oldReconnect := reconnectSession
-	t.Cleanup(func() { reconnectSession = oldReconnect })
-	var throughWarp []bool
-	reconnectSession = func(*proxy.Controller) error { throughWarp = append(throughWarp, warpActive.Load()); return nil }
-	controller := e.currentController()
-	d.reconnectOnNewNetwork(e, controller, d.networkChanges.Load(), true)
-	if len(throughWarp) != 1 || throughWarp[0] || e.currentController() != controller {
-		t.Fatalf("reconnects (through WARP?)=%v kept=%t", throughWarp, e.currentController() == controller)
+	var reconnects int
+	reconnectSession = func(*proxy.Controller) error { reconnects++; return nil }
+
+	// The modem: the old network's WARP carried Mozilla.
+	if _, err := warp.Default.Start(dir); err != nil {
+		t.Fatal(err)
 	}
-	if warp.Via.Address() == "" || warp.Default.Address() != "" {
-		t.Fatalf("WARP not started through Mozilla alone: via=%q direct=%q", warp.Via.Address(), warp.Default.Address())
+	warpActive.Store(true)
+	dead := e.currentController()
+	d.reconnectOnNewNetwork(e, dead, d.networkChanges.Load(), true)
+	if reconnects != 0 || warpActive.Load() || warp.Default.Address() != "" || warp.Via.Address() != "" {
+		t.Fatalf("old state kept: reconnects=%d active=%t direct=%q via=%q", reconnects, warpActive.Load(), warp.Default.Address(), warp.Via.Address())
+	}
+	if !waitFor(2*time.Second, func() bool { c := e.currentController(); return c != nil && c != dead && wakes.Load() == 1 }) {
+		t.Fatalf("not connected again: wakes=%d", wakes.Load())
+	}
+
+	// SIM: WARP got through only inside Mozilla here before.
+	evasion.NetworkMemory().Ready(dir, d.operator(context.Background()).key, warp.ViaMozilla)
+	kept := e.currentController()
+	d.reconnectOnNewNetwork(e, kept, d.networkChanges.Load(), true)
+	if reconnects != 1 || e.currentController() != kept || wakes.Load() != 1 || warp.Via.Address() == "" {
+		t.Fatalf("SIM: reconnects=%d kept=%t wakes=%d via=%q", reconnects, e.currentController() == kept, wakes.Load(), warp.Via.Address())
+	}
+}
+
+// A wake that fails because the network changed under it (a first connect
+// on the modem, then back to SIM) leaves no wait: the connect on the new
+// network starts at once, not after wakeRetryFirst.
+func TestWakeFailedByANetworkChangeLeavesNoWait(t *testing.T) {
+	d, e, _ := sleepyEngine(t, 0)
+	d.wakeHook = nil
+	engine := filepath.Join(t.TempDir(), "aether") // runs, never a tunnel
+	if err := os.WriteFile(engine, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	warp.SetBinary(engine)
+	oldWait := warpReadyWait
+	warpReadyWait = 300 * time.Millisecond
+	t.Cleanup(func() {
+		warpReadyWait = oldWait
+		warp.Default.Stop()
+		warp.SetBinary("")
+		warpActive.Store(false)
+		_ = configureAPIRelay(config.Network{})
+	})
+	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpOnly = true, true
+	e.idle.mu.Lock()
+	e.controller = nil
+	e.idle.mu.Unlock()
+	time.AfterFunc(50*time.Millisecond, func() { d.networkChanges.Add(1) })
+	if err := d.wake(e, wakeForClient); err == nil {
+		t.Fatal("woke without a tunnel")
+	}
+	if err, wait := e.wakeWait(wakeForClient, time.Now()); err != nil {
+		t.Fatalf("waits %s after a failure on the old network", wait)
 	}
 }
