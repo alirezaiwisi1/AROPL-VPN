@@ -31,3 +31,16 @@ func TestViaMozillaKeptForItsNetworkOnly(t *testing.T) {
 		t.Fatalf("an unseen network starts with %q", got)
 	}
 }
+
+// Remembered tells a network's own tunnel from the one of any network.
+func TestRememberedIsTheNetworksOwn(t *testing.T) {
+	dir := t.TempDir()
+	var n noNetworks
+	n.Ready(dir, "modem", "plain")
+	n.Ready(dir, "sim", ViaMozilla)
+	for key, want := range map[string]string{"modem": "plain", "sim": ViaMozilla, "new": "", "": ""} {
+		if got := Remembered(dir, key); got != want {
+			t.Fatalf("%q: %q, want %q", key, got, want)
+		}
+	}
+}

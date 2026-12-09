@@ -222,9 +222,13 @@ func exitOf(msg string) (string, bool) {
 // Default is the process's engine.
 var Default = &Engine{}
 
+// Via is the engine run through Mozilla (StartVia), beside Default: the
+// Telegram calls switch may race the two ways (service.raceWarp).
+var Via = &Engine{}
+
 // onReady runs, in its own goroutine, each time the engine has a tunnel
 // (SetOnReady).
-var onReady atomic.Pointer[func()]
+var onReady atomic.Pointer[func(*Engine)]
 
 // networkLost counts the times the network went away (NoteNetworkLost).
 var networkLost atomic.Uint64
@@ -234,9 +238,10 @@ var networkLost atomic.Uint64
 // kept for a network it does not fit.
 func NoteNetworkLost() { networkLost.Add(1) }
 
-// SetOnReady sets what runs each time the engine has a tunnel: the core
-// keeps the gateway that worked for the network's operator then.
-func SetOnReady(f func()) { onReady.Store(&f) }
+// SetOnReady sets what runs each time an engine has a tunnel, with that
+// engine: the core keeps the gateway that worked for the network's operator
+// then.
+func SetOnReady(f func(*Engine)) { onReady.Store(&f) }
 
 // Way is the name of the way the engine reaches WARP's gateways now
 // (evasion.Tunnel.Name).
@@ -287,7 +292,9 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	addr, err := pickPort()
+	// Via never takes DefaultPort: Default may be starting beside it, and
+	// pickPort frees the port before the engine binds it.
+	addr, err := pickPort(upstream == "")
 	if err != nil {
 		return "", err
 	}
@@ -304,21 +311,14 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 	e.ways.Store(&ways)
 	e.way.Store(int32(start))
 	go e.supervise(ctx, bin, dir, addr, ways, start, e.done)
-	if start > 0 {
+	if upstream != "" {
+		logx.Info("WARP through Mozilla: starting the engine socks=%s transport=MASQUE over HTTP/2 (TCP) upstream=socks5://%s", addr, upstream)
+	} else if start > 0 {
 		logx.Info("WARP: starting the engine socks=%s way=%s", addr, ways[start].Name)
 	} else {
 		logx.Info("WARP: starting the engine socks=%s", addr)
 	}
 	return addr, nil
-}
-
-// StopVia stops a run StartVia started, and leaves any other run alone.
-func (e *Engine) StopVia() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.Way() == ViaMozilla {
-		e.stopLocked()
-	}
 }
 
 // Stop ends the engine and waits for it to exit.
@@ -581,7 +581,7 @@ func (e *Engine) follow(r io.Reader, addr string, markReady, noGateway func()) {
 				logx.Info("WARP: ready %s", msg)
 			}
 			if f := onReady.Load(); f != nil && *f != nil {
-				go (*f)()
+				go (*f)(e)
 			}
 		case strings.Contains(msg, noGatewayLine):
 			logx.Warn("WARP: %s", msg)
@@ -589,10 +589,10 @@ func (e *Engine) follow(r io.Reader, addr string, markReady, noGateway func()) {
 		case strings.Contains(line, "tunnel ended"), strings.Contains(line, "reconnecting"):
 			e.setReady(false)
 			logx.Warn("WARP: %s", msg)
-		case strings.Contains(line, " ERROR "),
+		case strings.Contains(line, " ERROR "), e == Via && strings.Contains(line, " WARN "),
 			strings.Contains(msg, "no usable"), strings.Contains(msg, "deadline reached"):
 			logx.Warn("WARP: %s", msg)
-		case strings.Contains(msg, "selected MASQUE gateway"), strings.Contains(msg, "masque exit:"), strings.Contains(msg, "gool exit:"),
+		case strings.Contains(msg, "selected MASQUE gateway"), strings.Contains(msg, "MASQUE transport:"), strings.Contains(msg, "masque exit:"), strings.Contains(msg, "gool exit:"),
 			strings.Contains(msg, "still works; skipping scan"):
 			logx.Info("WARP: %s", msg)
 		default:
@@ -640,8 +640,12 @@ func stripANSI(s string) string {
 
 // pickPort picks DefaultPort on loopback when it is free, another free
 // port otherwise.
-func pickPort() (string, error) {
-	for _, addr := range []string{fmt.Sprintf("127.0.0.1:%d", DefaultPort), "127.0.0.1:0"} {
+func pickPort(defaultFirst bool) (string, error) {
+	addrs := []string{fmt.Sprintf("127.0.0.1:%d", DefaultPort), "127.0.0.1:0"}
+	if !defaultFirst {
+		addrs = addrs[1:]
+	}
+	for _, addr := range addrs {
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			continue

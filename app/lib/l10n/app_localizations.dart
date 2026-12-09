@@ -3369,10 +3369,10 @@ abstract class AppLocalizations {
   /// **'Clear the log'**
   String get warpLogClear;
 
-  /// Title of the steps the connection takes: network, WARP, exit.
+  /// WARP settings: the choice of how 'Always through WARP' (the Telegram group calls switch) reaches WARP (network.warp_path).
   ///
   /// In en, this message translates to:
-  /// **'Connection path'**
+  /// **'WARP path'**
   String get warpPath;
 
   /// Warning dialog title before turning WARP-only on.
@@ -3470,6 +3470,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'WARP isn\'t used.'**
   String get warpModeOffHint;
+
+  /// No description provided for @warpPathAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic (race)'**
+  String get warpPathAuto;
+
+  /// No description provided for @warpPathDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get warpPathDirect;
+
+  /// No description provided for @warpPathMozilla.
+  ///
+  /// In en, this message translates to:
+  /// **'Through Mozilla'**
+  String get warpPathMozilla;
+
+  /// No description provided for @warpPathAutoHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Both ways at once; the first to connect carries the calls, and the network remembers it.'**
+  String get warpPathAutoHint;
+
+  /// No description provided for @warpPathDirectHint.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP\'s gateways directly, and Mozilla through WARP. For a network where WARP works (a home modem).'**
+  String get warpPathDirectHint;
+
+  /// No description provided for @warpPathMozillaHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Mozilla directly, and WARP inside Mozilla\'s tunnel (HTTP/2 on port 443). For a network that blocks WARP but not Mozilla (mobile data).'**
+  String get warpPathMozillaHint;
 
   /// WARP settings: a switch for network.warp_gool, WARP's exit through a second hop (the engine's gool) so it is outside the user's country.
   ///

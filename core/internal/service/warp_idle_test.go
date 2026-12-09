@@ -14,16 +14,25 @@ import (
 )
 
 // fakeWarp makes this test binary stand in for the WARP engine: "ready"
-// has a tunnel and keeps it; "drop" loses it a moment later.
+// has a tunnel and keeps it; "drop" loses it a moment later; "plain" and
+// "via" have one only directly or only through Mozilla.
 const fakeWarp = "ARMAN_VPN_TEST_FAKE_WARP"
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakeWarp); mode != "" {
-		bind := ""
+		bind, via := "", false
 		for i, a := range os.Args[:len(os.Args)-1] {
-			if a == "--bind" {
+			switch a {
+			case "--bind":
 				bind = os.Args[i+1]
+			case "--upstream":
+				via = true
 			}
+		}
+		// "plain": a tunnel only directly; "via": only through Mozilla.
+		if mode == "plain" && via || mode == "via" && !via {
+			time.Sleep(time.Minute)
+			os.Exit(0)
 		}
 		fmt.Println("[2026-12-02T12:00:00Z INFO  aether::socks] [+] socks5 server listening on " + bind)
 		if mode == "drop" {
@@ -355,13 +364,14 @@ func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
 	}
 }
 
-// "Always through WARP" never connects directly: when WARP does not come
-// up, the connection fails with a WarpError.
+// "Always through WARP" on network.warp_path direct never connects
+// directly: when WARP does not come up, the connection fails with a
+// WarpError.
 func TestWarpAlwaysNeverDirect(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
 	warp.Default.Stop()
 	warpActive.Store(false)
-	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
+	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways, d.cfg.Network.WarpPath = true, true, config.WarpPathDirect
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // WARP cannot get a tunnel
 	_, err := d.connectWithWarp(ctx, func(context.Context) (*proxy.Controller, error) {
@@ -374,11 +384,11 @@ func TestWarpAlwaysNeverDirect(t *testing.T) {
 	}
 }
 
-// "Always through WARP" with WARP up: one try, through WARP, bounded by
+// "Always through WARP" (path direct) with WARP up: one try, through WARP, bounded by
 // warpAlwaysMozillaWait so WARP alone takes over when Mozilla is slow.
 func TestWarpAlwaysTriesOnlyThroughWarp(t *testing.T) {
 	d := warpOff(t)
-	d.cfg.Network.WarpAlways = true
+	d.cfg.Network.WarpAlways, d.cfg.Network.WarpPath = true, config.WarpPathDirect
 	if err := configureAPIRelay(d.cfg.Network); err != nil { // as a save does
 		t.Fatal(err)
 	}

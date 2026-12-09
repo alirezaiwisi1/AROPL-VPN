@@ -1910,7 +1910,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get warpLogClear => 'Clear the log';
 
   @override
-  String get warpPath => 'Connection path';
+  String get warpPath => 'WARP path';
 
   @override
   String get warpOnlyWarnTitle => 'Use WARP only?';
@@ -1966,10 +1966,32 @@ class AppLocalizationsEn extends AppLocalizations {
   String get warpModeOffHint => 'WARP isn\'t used.';
 
   @override
+  String get warpPathAuto => 'Automatic (race)';
+
+  @override
+  String get warpPathDirect => 'Direct';
+
+  @override
+  String get warpPathMozilla => 'Through Mozilla';
+
+  @override
+  String get warpPathAutoHint =>
+      'Both ways at once; the first to connect carries the calls, and the network remembers it.';
+
+  @override
+  String get warpPathDirectHint =>
+      'WARP\'s gateways directly, and Mozilla through WARP. For a network where WARP works (a home modem).';
+
+  @override
+  String get warpPathMozillaHint =>
+      'Mozilla directly, and WARP inside Mozilla\'s tunnel (HTTP/2 on port 443). For a network that blocks WARP but not Mozilla (mobile data).';
+
+  @override
   String get warpGool => 'Foreign WARP exit (gool)';
 
   @override
-  String get warpGoolHint => 'WARP leaves through a second hop outside your country. Slower.';
+  String get warpGoolHint =>
+      'WARP leaves through a second hop outside your country. Slower.';
 
   @override
   String get failWarpGaveUp => 'WARP couldn\'t connect. Try again.';

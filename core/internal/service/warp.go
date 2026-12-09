@@ -66,9 +66,10 @@ var (
 // Tests change it.
 var warpReadyWait = 150 * time.Second
 
-// warpBesideAfter is how long "always through WARP" waits for WARP's tunnel
-// before trying Mozilla directly with WARP inside it (connectBeside); the
-// rest of warpReadyWait follows when Mozilla does not connect. Tests change it.
+// warpBesideAfter is how long "always through WARP" gives WARP's gateways
+// directly before Mozilla directly with WARP inside it: after a network
+// change, and in a race on a network where WARP got through directly
+// before (raceWarp). Tests change it.
 var warpBesideAfter = 15 * time.Second
 
 // warpAlwaysMozillaWait is how long Mozilla through WARP is given on
@@ -192,25 +193,26 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 	if warpAlways(n) {
 		// Mozilla through WARP, and when it is not up in
 		// warpAlwaysMozillaWait the caller goes on WARP alone
-		// (fallBackToWarpOnly). Where WARP's gateways are blocked, Mozilla
-		// directly with WARP inside it (connectBeside): at once on a network
-		// where that worked before.
-		triedBeside := d.viaMozillaHere(ctx)
-		if triedBeside {
-			if c, err := d.connectBeside(ctx, connect); err == nil {
-				return c, nil
+		// (fallBackToWarpOnly); or Mozilla directly with WARP inside it
+		// (connectBeside), where WARP's gateways are blocked. network.warp_path
+		// picks one, or races both (raceWarp).
+		switch n.WarpPath {
+		case config.WarpPathMozilla:
+			logx.Info("WARP: path=mozilla: Mozilla directly, WARP through Mozilla")
+			c, err := d.connectBeside(ctx, connect)
+			if err != nil {
+				return nil, &proxy.WarpError{Err: fmt.Errorf("Mozilla did not connect directly for WARP through Mozilla: %w", err)}
 			}
-		}
-		logx.Info("WARP: Mozilla is reached only through WARP (network.warp_always)")
-		if !d.useWarp(ctx, n, warpBesideAfter) {
-			if !triedBeside && ctx.Err() == nil {
-				if c, err := d.connectBeside(ctx, connect); err == nil {
-					return c, nil
-				}
-			}
-			// Mozilla did not connect directly either: WARP's search goes on.
-			if !d.useWarp(ctx, n, warpReadyWait-warpBesideAfter) {
+			return c, nil
+		case config.WarpPathDirect:
+			logx.Info("WARP: path=direct: Mozilla is reached only through WARP (network.warp_always)")
+			if !d.useWarp(ctx, n, warpReadyWait) {
 				return nil, &proxy.WarpError{Err: errors.New("WARP did not connect")}
+			}
+		default:
+			c, err := d.raceWarp(ctx, n, connect)
+			if c != nil || err != nil {
+				return c, err
 			}
 		}
 		mozilla, cancel := context.WithTimeout(ctx, warpAlwaysMozillaWait)
@@ -503,11 +505,20 @@ func fetchDirect(ctx context.Context, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 }
 
+// shownEngine is the engine the WARP page shows: the one through Mozilla
+// while it alone runs.
+func shownEngine() *warp.Engine {
+	if warp.Default.Address() == "" && warp.Via.Address() != "" {
+		return warp.Via
+	}
+	return warp.Default
+}
+
 // handleWarp answers the WARP engine's state for the app's WARP page:
 // {available, on, active, ready, gateway, exit, lines}.
 func (s *dashboardServer) handleWarp(w http.ResponseWriter, r *http.Request) {
 	n := s.d.config().Network
-	info := warp.Default.Info()
+	info := shownEngine().Info()
 	if s.d.currentOperator().key == "" && warpWanted(n) {
 		// For the next look; at most once a minute, as the page asks every
 		// few seconds and a failed lookup leaves nothing cached.
@@ -532,7 +543,7 @@ func warpStatus(n config.Network) WarpStatus {
 		Only:      warpOnly(n),
 		On:        n.WarpEnabled,
 		Active:    warpActive.Load(),
-		Ready:     warp.Default.Ready(),
+		Ready:     warp.Default.Ready() || beside() && warp.Via.Ready(),
 		Starting:  warpStarting.Load(),
 	}
 }
@@ -668,10 +679,10 @@ const warpTunnelHold = 10 * time.Second
 
 // warpDialer is socksDial to the WARP engine, after waiting up to
 // warpTunnelHold for its tunnel.
-func warpDialer(address string) func(ctx context.Context, network, target string) (net.Conn, error) {
+func warpDialer(engine *warp.Engine, address string) func(ctx context.Context, network, target string) (net.Conn, error) {
 	dial := socksDial(address)
 	return func(ctx context.Context, network, target string) (net.Conn, error) {
-		waitWarpTunnel(ctx, warpTunnelHold)
+		waitWarpTunnel(ctx, engine, warpTunnelHold)
 		return dial(ctx, network, target)
 	}
 }
@@ -680,9 +691,9 @@ func warpDialer(address string) func(ctx context.Context, network, target string
 // SOCKS5 port (UDP ASSOCIATE), after waiting up to warpTunnelHold for its
 // tunnel: an association for each client socket and destination, as a
 // tunnel through Mozilla is.
-func warpUDPOpener(address string) func(ctx context.Context, authority string) (proxy.UDPTunnel, error) {
+func warpUDPOpener(engine *warp.Engine, address string) func(ctx context.Context, authority string) (proxy.UDPTunnel, error) {
 	return func(ctx context.Context, authority string) (proxy.UDPTunnel, error) {
-		waitWarpTunnel(ctx, warpTunnelHold)
+		waitWarpTunnel(ctx, engine, warpTunnelHold)
 		assoc, err := tun.SOCKS5Associate(ctx, address, "", "")
 		if err != nil {
 			return nil, err
@@ -717,10 +728,10 @@ func (t *warpUDPTunnel) Close() error {
 	return nil
 }
 
-// waitWarpTunnel returns once WARP has a tunnel, after hold, or when ctx
+// waitWarpTunnel returns once engine has a tunnel, after hold, or when ctx
 // ends.
-func waitWarpTunnel(ctx context.Context, hold time.Duration) {
-	if warp.Default.Ready() || warp.Default.Address() == "" {
+func waitWarpTunnel(ctx context.Context, engine *warp.Engine, hold time.Duration) {
+	if engine.Ready() || engine.Address() == "" {
 		return
 	}
 	tick := time.NewTicker(200 * time.Millisecond)
@@ -734,7 +745,7 @@ func waitWarpTunnel(ctx context.Context, hold time.Duration) {
 		case <-limit.C:
 			return
 		case <-tick.C:
-			if warp.Default.Ready() {
+			if engine.Ready() {
 				return
 			}
 		}
@@ -778,6 +789,7 @@ func stopWarpIdle() {
 // handleWarpClear forgets the WARP engine's log lines.
 func (s *dashboardServer) handleWarpClear(w http.ResponseWriter, r *http.Request) {
 	warp.Default.ClearLines()
+	warp.Via.ClearLines()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -796,23 +808,22 @@ func (d *Daemon) startWarp(ctx context.Context) (string, error) {
 	return warp.Default.StartWith(warpDir(), way)
 }
 
-// warpReady runs each time the WARP engine has a tunnel (warp.SetOnReady):
+// warpReady runs each time a WARP engine has a tunnel (warp.SetOnReady):
 // the profile keeps what works for the operator and, while WARP carries the
 // connections, tests them again, so a failure from while WARP searched
 // (a lost tunnel, a new network) does not stay on screen. With Mozilla
-// through WARP, only a failed test is run again.
-func (d *Daemon) warpReady() {
-	// The network now, not the one it started on: it may have changed since.
-	evasion.NetworkMemory().Ready(warpDir(), d.operator(context.Background()).key, warp.Default.Way())
-	if warp.Default.Way() == warp.ViaMozilla {
-		if !warpActive.Load() && warpAlways(d.config().Network) && !warpBeside.Swap(true) {
-			if err := configureAPIRelay(d.config().Network); err != nil {
-				logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
-			}
-			logx.Info("WARP through Mozilla is up: the WARP sites and calls go through it")
+// through WARP, only a failed test is run again. WARP through Mozilla
+// (warp.Via) is kept for the network only when it is taken (besideOn).
+func (d *Daemon) warpReady(e *warp.Engine) {
+	if e == warp.Via {
+		// A race picks the winner itself (settleRace).
+		if !warpActive.Load() && !warpRacing.Load() && warpAlways(d.config().Network) {
+			d.besideOn(warp.Via)
 		}
 		return
 	}
+	// The network now, not the one it started on: it may have changed since.
+	evasion.NetworkMemory().Ready(warpDir(), d.operator(context.Background()).key, warp.Default.Way())
 	if !warpActive.Load() {
 		return
 	}
