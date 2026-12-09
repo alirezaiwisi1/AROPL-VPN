@@ -34,7 +34,7 @@ class ConnectWidget : AppWidgetProvider() {
             if (intent.action != ACTION_TOGGLE) return
             // The same steps as QuickTile.onClick.
             if (CoreService.on) {
-                CoreService.turnOff(context)
+                CoreService.turnOff(context, "widget")
             } else if (CoreService.usesVpn(context) && VpnService.prepare(context) != null) {
                 // The VPN permission is asked in the app.
                 openApp(context)

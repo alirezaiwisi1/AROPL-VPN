@@ -474,3 +474,83 @@ func TestUDPAnsweredThroughTheEnginesSOCKS(t *testing.T) {
 		t.Fatalf("waited %s past its time", took)
 	}
 }
+
+// udpOnlySOCKS serves SOCKS5 as WARP directly did on the modem log: UDP
+// ASSOCIATE answers (every packet is echoed), CONNECT gets "general SOCKS
+// server failure" unless tcp is set.
+func udpOnlySOCKS(t *testing.T, tcp bool) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				b := make([]byte, 262)
+				if _, err := io.ReadFull(c, b[:2]); err != nil {
+					return
+				}
+				if _, err := io.ReadFull(c, b[:b[1]]); err != nil {
+					return
+				}
+				c.Write([]byte{5, 0})
+				if _, err := io.ReadFull(c, b[:4]); err != nil {
+					return
+				}
+				cmd, n := b[1], map[byte]int{1: 6, 4: 18}[b[3]]
+				if b[3] == 3 {
+					io.ReadFull(c, b[:1])
+					n = int(b[0]) + 2
+				}
+				if _, err := io.ReadFull(c, b[:n]); err != nil {
+					return
+				}
+				switch {
+				case cmd == 1 && tcp:
+					c.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 1})
+					io.Copy(io.Discard, c)
+				case cmd == 1:
+					c.Write([]byte{5, 1, 0, 1, 0, 0, 0, 0, 0, 0})
+				case cmd == 3:
+					u, err := net.ListenPacket("udp", "127.0.0.1:0")
+					if err != nil {
+						return
+					}
+					defer u.Close()
+					p := u.LocalAddr().(*net.UDPAddr).Port
+					c.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, byte(p >> 8), byte(p)})
+					go func() {
+						buf := make([]byte, 1500)
+						for {
+							m, from, err := u.ReadFrom(buf)
+							if err != nil {
+								return
+							}
+							u.WriteTo(buf[:m], from)
+						}
+					}()
+					io.Copy(io.Discard, c)
+				}
+			}(c)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// WARP directly that carries UDP but no TCP does not win the race: the
+// WARP sites would each fail through it (modem log, 01:52).
+func TestCarriesBothNeedsTCP(t *testing.T) {
+	if carriesBoth(udpOnlySOCKS(t, false)) {
+		t.Fatal("UDP alone proved WARP directly")
+	}
+	if !carriesBoth(udpOnlySOCKS(t, true)) {
+		t.Fatal("UDP and TCP did not prove WARP directly")
+	}
+}

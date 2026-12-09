@@ -35,12 +35,6 @@ type proxySessionPool struct {
 	tokenMu        sync.RWMutex
 	currentToken   string
 
-	// exitGate: the pool checks its connections' exit IPs (checkExits) and
-	// spreads a client's tunnels over them only while they all match.
-	exitGate bool // guarded by mu
-	spread   atomic.Bool
-	gateGen  uint64 // guarded by mu: a check a newer one replaced is dropped
-
 	mu        sync.Mutex
 	closed    bool
 	done      chan struct{}
@@ -170,19 +164,7 @@ func (p *proxySessionPool) openTunnel(authority, clientKey string) (net.Conn, er
 		return nil, ErrNoUsableSession
 	}
 
-	var start int
-	if clientKey != "" && p.spread.Load() {
-		// All connections leave from one exit IP (checkExits): each
-		// destination host stays on one of them, so one lossy TCP
-		// connection no longer stalls all of TUN's traffic.
-		host := authority
-		if h, _, err := net.SplitHostPort(authority); err == nil {
-			host = h
-		}
-		start, clientKey = hashSlot(host, len(p.sessions)), ""
-	} else {
-		start = p.nextSlot(clientKey)
-	}
+	start := p.nextSlot(clientKey)
 	// Full slots go last, so one client's tunnels (all of TUN's) spread to
 	// a slot with a free stream.
 	order := make([]int, 0, len(p.sessions))
@@ -261,16 +243,12 @@ func (p *proxySessionPool) nextSlot(clientKey string) int {
 		p.mu.Unlock()
 		return slot
 	}
-	slot := hashSlot(clientKey, len(p.sessions))
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(clientKey))
+	slot := int(h.Sum32() % uint32(len(p.sessions)))
 	p.clientSlots[clientKey] = slot
 	p.mu.Unlock()
 	return slot
-}
-
-func hashSlot(key string, n int) int {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(key))
-	return int(h.Sum32() % uint32(n))
 }
 
 func (p *proxySessionPool) rememberClientSlot(clientKey string, initialSlot, actualSlot int) {
@@ -393,17 +371,9 @@ func (p *proxySessionPool) replenishSlot(i int) {
 			_ = pooled.closeNow()
 			return
 		}
-		// A new connection may leave from another exit IP: no spreading
-		// until it is checked.
-		p.spread.Store(false)
-		p.gateGen++
 		p.sessions[i] = pooled
-		gate := p.exitGate
 		p.mu.Unlock()
 		logx.Info("upstream proxy session replenished slot=%d", i+1)
-		if gate {
-			go p.checkExits()
-		}
 		return
 	}
 }

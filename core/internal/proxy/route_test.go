@@ -397,3 +397,45 @@ func TestRefuseThisMachineOwnInterfaces(t *testing.T) {
 		t.Errorf("%s: got %v, want allowed", other, err)
 	}
 }
+
+// After a WARP rule's connection fails through WARP, the next ones go
+// through Mozilla at once for a while instead of each waiting out WARP.
+func TestRoutedOpenerPausesWarpRuleAfterAFailure(t *testing.T) {
+	o := NewRoutedOpener(&fakeTunnelOpener{})
+	t.Cleanup(o.Close)
+	router, err := routing.New(routing.Config{Warp: []string{"149.154.160.0/20"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.SetRouter(router)
+	var tries atomic.Int32
+	SetWarpDial(func(context.Context, string, string) (net.Conn, error) {
+		tries.Add(1)
+		return nil, errors.New("general SOCKS server failure")
+	})
+	t.Cleanup(func() { SetWarpDial(nil) })
+
+	for range 3 {
+		conn, err := o.OpenTunnelForClient("149.154.167.91:443", "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.Close()
+	}
+	if tries.Load() != 1 {
+		t.Fatalf("WARP tried %d times, want 1", tries.Load())
+	}
+	// A new WARP dial (WARP up again) is tried at once.
+	SetWarpDial(func(context.Context, string, string) (net.Conn, error) {
+		tries.Add(1)
+		return nil, errors.New("no")
+	})
+	conn, err := o.OpenTunnelForClient("149.154.167.91:443", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if tries.Load() != 2 {
+		t.Fatalf("WARP tried %d times after a new dial, want 2", tries.Load())
+	}
+}

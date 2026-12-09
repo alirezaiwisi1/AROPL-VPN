@@ -27,6 +27,15 @@ var ErrThisMachine = fmt.Errorf("%w: the proxy does not connect to this machine 
 // directDialTimeout bounds a direct connection.
 const directDialTimeout = 15 * time.Second
 
+// warpRuleDialTimeout bounds a WARP rule's try through WARP, and
+// warpRulePause is how long its connections then go through Mozilla
+// without trying WARP: WARP with a tunnel that carries no TCP made each
+// one wait out the try (15 s for Telegram) before going through Mozilla.
+const (
+	warpRuleDialTimeout = 5 * time.Second
+	warpRulePause       = 30 * time.Second
+)
+
 // pushDirectTimeout bounds the direct try of Google's push server, and
 // pushThroughMozillaFor is how long its connections then go through Mozilla
 // without trying directly again.
@@ -131,9 +140,14 @@ func LocalAddress(host string) bool {
 // connection through WARP send it through Mozilla instead.
 var warpDial atomic.Pointer[func(ctx context.Context, network, address string) (net.Conn, error)]
 
+// warpRulePausedUntil (Unix nanoseconds) is set when a WARP rule's
+// connection failed through WARP; a new WARP dial clears it.
+var warpRulePausedUntil atomic.Int64
+
 // SetWarpDial sets how a connection goes through WARP alone; nil while
 // WARP does not carry the connections.
 func SetWarpDial(dial func(ctx context.Context, network, address string) (net.Conn, error)) {
+	warpRulePausedUntil.Store(0)
 	if dial == nil {
 		warpDial.Store(nil)
 		return
@@ -331,8 +345,8 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 		case routing.Warp:
 			// Through WARP alone while it carries the connections;
 			// through Mozilla otherwise, as if no rule had matched.
-			if dial := warpDial.Load(); dial != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), directDialTimeout)
+			if dial := warpDial.Load(); dial != nil && time.Now().UnixNano() >= warpRulePausedUntil.Load() {
+				ctx, cancel := context.WithTimeout(context.Background(), warpRuleDialTimeout)
 				defer cancel()
 				conn, err := (*dial)(ctx, "tcp", authority)
 				if err == nil {
@@ -340,7 +354,8 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 					logx.Debug("route WARP target=%s", logx.Target(authority))
 					return countRouted(conn, &o.meter.up, &o.meter.down, RouteWarp), nil
 				}
-				logx.Debug("route WARP failed; through Mozilla target=%s err=%s", logx.Target(authority), logx.Err(err))
+				warpRulePausedUntil.Store(time.Now().Add(warpRulePause).UnixNano())
+				logx.Info("route WARP failed; WARP rules go through Mozilla for %s target=%s err=%s", warpRulePause, logx.Target(authority), logx.Err(err))
 			}
 		}
 	}
