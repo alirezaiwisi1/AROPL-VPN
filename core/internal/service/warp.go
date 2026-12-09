@@ -227,12 +227,13 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 	}
 	memory := evasion.NetworkMemory()
 	network := d.operator(ctx).key
-	if d.warpNeededRecently() || memory.Needed(warpDir(), network) {
+	if d.directBlockedHere() || d.warpNeededRecently() || memory.Needed(warpDir(), network) {
 		logx.Info("WARP: WARP was needed lately; connecting through it network=%q", network)
 		if d.useWarp(ctx, n, warpReadyWait) {
 			return connect(ctx)
 		}
 		d.warpNeededAt.Store(0) // WARP broke here: try direct too
+		d.directBlocked.Store(0)
 	}
 	// The direct connection first; WARP starts beside it when it has not
 	// got through in warpHeadStart.
@@ -292,6 +293,12 @@ const warpNeededFor = 30 * time.Minute
 func (d *Daemon) warpNeededRecently() bool {
 	at := d.warpNeededAt.Load()
 	return at != 0 && time.Since(time.Unix(0, at)) < warpNeededFor
+}
+
+// directBlockedHere reports that this network's reconnect found Mozilla
+// blocked directly (Daemon.directBlocked).
+func (d *Daemon) directBlockedHere() bool {
+	return d.directBlocked.Load() == d.networkChanges.Load()+1
 }
 
 // useWarp starts the WARP engine, waits for its tunnel, and sends the

@@ -251,6 +251,11 @@ type Daemon struct {
 	// (Unix ns, 0: never): for warpNeededFor the connects, and network
 	// changes, keep to WARP with no direct try (warpNeededRecently).
 	warpNeededAt atomic.Int64
+	// directBlocked is 1 + the network change on which Mozilla's session
+	// did not reconnect directly (reconnectOnNewNetwork): the connect that
+	// follows on that network goes through WARP at once; on the next
+	// network it no longer counts (directBlockedHere).
+	directBlocked atomic.Uint64
 	// flags guards downloading the flags the program does not carry
 	// (flags.go).
 	flags struct {
@@ -847,7 +852,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		// first connect that follows goes through WARP at once, as it does
 		// on a network that needed it, not directly for a second deadline.
 		if !always && warpWanted(d.config().Network) && time.Since(started) >= networkBlockedAfter {
-			d.warpNeededAt.Store(time.Now().UnixNano())
+			d.directBlocked.Store(change + 1)
 			break
 		}
 	}

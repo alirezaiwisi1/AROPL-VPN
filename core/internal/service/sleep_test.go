@@ -223,9 +223,14 @@ func TestSlowFailedReconnectGivesWarpItsTurn(t *testing.T) {
 			t.Fatalf("warp=%t calls=%d want %d kept=%t", warpOn, calls, want, e.currentController() == dead)
 		}
 		// The connect that follows goes through WARP at once, not directly
-		// for a second deadline.
-		if d.warpNeededRecently() != warpOn {
-			t.Fatalf("warp=%t: WARP needed=%t", warpOn, d.warpNeededRecently())
+		// for a second deadline; on the next network (back to SIM) it does
+		// not, nor is WARP remembered as needed for the next 30 minutes.
+		if d.directBlockedHere() != warpOn {
+			t.Fatalf("warp=%t: blocked directly=%t", warpOn, d.directBlockedHere())
+		}
+		d.networkChanges.Add(1)
+		if d.directBlockedHere() || d.warpNeededRecently() {
+			t.Fatalf("warp=%t: on the next network blocked=%t needed=%t", warpOn, d.directBlockedHere(), d.warpNeededRecently())
 		}
 	}
 }
