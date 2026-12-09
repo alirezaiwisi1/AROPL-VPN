@@ -442,3 +442,20 @@ func TestWarpNotResetWithinGrace(t *testing.T) {
 		t.Fatal("the engine was reset within the grace")
 	}
 }
+
+// After a reconnect found Mozilla blocked directly on this network, the
+// connect that follows goes through WARP with no second direct try.
+func TestBlockedDirectlyConnectsThroughWarpFirst(t *testing.T) {
+	d := warpOff(t)
+	d.directBlocked.Store(d.networkChanges.Load() + 1)
+	var calls int
+	var throughWarp bool
+	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
+		calls++
+		throughWarp = warpActive.Load()
+		return nil, nil
+	})
+	if err != nil || calls != 1 || !throughWarp {
+		t.Fatalf("err=%v calls=%d throughWarp=%t", err, calls, throughWarp)
+	}
+}

@@ -67,9 +67,9 @@ var (
 var warpReadyWait = 150 * time.Second
 
 // warpBesideAfter is how long "always through WARP" gives WARP's gateways
-// directly before Mozilla directly with WARP inside it: after a network
-// change, and in a race on a network where WARP got through directly
-// before (raceWarp). Tests change it.
+// directly before Mozilla directly with WARP inside it, in a race on a
+// network where WARP got through directly before (raceWarp). Tests change
+// it.
 var warpBesideAfter = 15 * time.Second
 
 // warpAlwaysMozillaWait is how long Mozilla through WARP is given on
@@ -100,6 +100,12 @@ func warpWanted(n config.Network) bool {
 // warpAlways reports whether Mozilla is reached through WARP from the
 // start (network.warp_always).
 func warpAlways(n config.Network) bool { return n.WarpAlways && warpWanted(n) }
+
+// warpPathAuto reports whether network.warp_path races WARP directly and
+// WARP through Mozilla (raceWarp).
+func warpPathAuto(n config.Network) bool {
+	return n.WarpPath != config.WarpPathDirect && n.WarpPath != config.WarpPathMozilla
+}
 
 // warpOnly reports whether everything goes through WARP alone, never
 // Mozilla (network.warp_only).
@@ -221,12 +227,13 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 	}
 	memory := evasion.NetworkMemory()
 	network := d.operator(ctx).key
-	if d.warpNeededRecently() || memory.Needed(warpDir(), network) {
+	if d.directBlockedHere() || d.warpNeededRecently() || memory.Needed(warpDir(), network) {
 		logx.Info("WARP: WARP was needed lately; connecting through it network=%q", network)
 		if d.useWarp(ctx, n, warpReadyWait) {
 			return connect(ctx)
 		}
 		d.warpNeededAt.Store(0) // WARP broke here: try direct too
+		d.directBlocked.Store(0)
 	}
 	// The direct connection first; WARP starts beside it when it has not
 	// got through in warpHeadStart.
@@ -286,6 +293,12 @@ const warpNeededFor = 30 * time.Minute
 func (d *Daemon) warpNeededRecently() bool {
 	at := d.warpNeededAt.Load()
 	return at != 0 && time.Since(time.Unix(0, at)) < warpNeededFor
+}
+
+// directBlockedHere reports that this network's reconnect found Mozilla
+// blocked directly (Daemon.directBlocked).
+func (d *Daemon) directBlockedHere() bool {
+	return d.directBlocked.Load() == d.networkChanges.Load()+1
 }
 
 // useWarp starts the WARP engine, waits for its tunnel, and sends the
