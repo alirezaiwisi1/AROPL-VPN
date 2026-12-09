@@ -386,7 +386,8 @@ class _DesktopHome extends StatelessWidget {
     final on = status.proxyOn;
     final confirming = _confirming;
     final test = status.isCurrentTest(core.lastTest) ? core.lastTest : null;
-    final noNetwork = status.noNetwork && on; // also while connecting: no network is no wait
+    final noNetwork =
+        status.noNetwork && on; // also while connecting: no network is no wait
     final failing =
         !status.connectPending &&
         confirming &&
@@ -627,6 +628,7 @@ class _DesktopHome extends StatelessWidget {
         const SizedBox(height: 24),
         _UpdateNotice(core: core, settings: settings, palette: p),
         _UdpNotice(status: status, settings: settings, palette: p),
+        _BatteryNotice(settings: settings, connected: connected, palette: p),
         _Notices(notices: homeNotices(status.notices)),
         _LowQuotaNotice(
           core: core,
@@ -1190,7 +1192,8 @@ class _PhoneHome extends StatelessWidget {
         status.connectPending ||
         (on && running && !canSwitch && !status.confirmed);
     final test = status.isCurrentTest(core.lastTest) ? core.lastTest : null;
-    final noNetwork = status.noNetwork && on; // also while connecting: no network is no wait
+    final noNetwork =
+        status.noNetwork && on; // also while connecting: no network is no wait
     final failing =
         !status.connectPending &&
         confirming &&
@@ -1713,6 +1716,11 @@ class _PhoneHome extends StatelessWidget {
               SizedBox(height: short ? 12 : 20),
               _UpdateNotice(core: core, settings: settings, palette: p),
               _UdpNotice(status: status, settings: settings, palette: p),
+              _BatteryNotice(
+                settings: settings,
+                connected: connected,
+                palette: p,
+              ),
               _Notices(notices: homeNotices(status.notices)),
               _LowQuotaNotice(
                 core: core,
@@ -1794,7 +1802,9 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
     try {
       final config = await widget.core.settings();
       final network = config['network'];
-      final net = network is Map<String, Object?> ? network : const <String, Object?>{};
+      final net = network is Map<String, Object?>
+          ? network
+          : const <String, Object?>{};
       final blocked = net['upstream_proxy_enabled'] == true;
       final on =
           !blocked &&
@@ -3197,6 +3207,142 @@ class _UdpNoticeState extends State<_UdpNotice> {
       );
     },
   );
+}
+
+/// Android, while connected: a one-time card when Android may stop the app to
+/// save battery (the log's battery=optimized). Allow opens Android's question;
+/// pressing it or closing the card hides the card for good.
+class _BatteryNotice extends StatefulWidget {
+  const _BatteryNotice({
+    required this.settings,
+    required this.connected,
+    required this.palette,
+  });
+
+  final AppSettings settings;
+  final bool connected;
+  final _HomePalette palette;
+
+  @override
+  State<_BatteryNotice> createState() => _BatteryNoticeState();
+}
+
+class _BatteryNoticeState extends State<_BatteryNotice> {
+  /// Asked once per run: whether Android may stop the app (null until known).
+  static bool? _optimized;
+  static bool _logged = false;
+
+  /// Allow was pressed: Android's answer is logged when the app is back.
+  static bool _opened = false;
+
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (_opened) {
+          _opened = false;
+          AndroidCore.batteryPrompt('result');
+        }
+      },
+    );
+    if (_optimized == null &&
+        Platform.isAndroid &&
+        !AndroidCore.isTv &&
+        !widget.settings.batteryPromptDone) {
+      AndroidCore.batteryPrompt('check').then((optimized) {
+        _optimized = optimized;
+        if (mounted) setState(() {});
+      }, onError: (_) {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  void _answer(String action) {
+    _opened = action == 'open';
+    widget.settings.update(batteryPromptDone: true);
+    AndroidCore.batteryPrompt(action);
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_optimized != true ||
+        !widget.connected ||
+        widget.settings.batteryPromptDone) {
+      return const SizedBox.shrink();
+    }
+    if (!_logged) {
+      _logged = true;
+      AndroidCore.batteryPrompt('shown');
+    }
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final p = widget.palette;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: StatusColors.busy.withValues(alpha: p.dark ? 0.16 : 0.12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: StatusColors.busy.withValues(alpha: 0.4)),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 6, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Icon(
+                      Icons.battery_alert_rounded,
+                      color: StatusColors.busy,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      l.batteryNoticeBody,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: p.text,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: l.close,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.close_rounded, size: 18, color: p.muted),
+                    onPressed: () => _answer('dismissed'),
+                  ),
+                ],
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  onPressed: () => _answer('open'),
+                  icon: const Icon(
+                    Icons.battery_charging_full_rounded,
+                    size: 18,
+                  ),
+                  label: Text(l.batteryNoticeAllow),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// When the user connects and the active account is nearly used up with

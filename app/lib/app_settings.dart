@@ -98,6 +98,10 @@ class AppSettings extends ChangeNotifier {
   /// (UDP); on unless the user turned it off.
   bool udpNotice = true;
 
+  /// Android: the home page's battery card was answered or closed; it never
+  /// shows again.
+  bool batteryPromptDone = false;
+
   /// The columns the Logs page's Connections tab hides (ConnectionsView):
   /// at first all but the time, the destination, the rule, and the
   /// protocol. Kept in this file.
@@ -257,6 +261,7 @@ class AppSettings extends ChangeNotifier {
         s.autostartShowsWindow = j['autostart_shows_window'] == true;
         s.autoConnect = j['auto_connect'] == true;
         s.udpNotice = j['udp_notice'] != false;
+        s.batteryPromptDone = j['battery_prompt_done'] == true;
         if (j['hidden_connection_columns'] case final List<Object?> v) {
           s.hiddenConnectionColumns = {...v.whereType<String>()};
         }
@@ -293,11 +298,13 @@ class AppSettings extends ChangeNotifier {
     bool? autostartShowsWindow,
     bool? autoConnect,
     bool? udpNotice,
+    bool? batteryPromptDone,
     Set<String>? hiddenConnectionColumns,
   }) {
     this.hiddenConnectionColumns =
         hiddenConnectionColumns ?? this.hiddenConnectionColumns;
     this.udpNotice = udpNotice ?? this.udpNotice;
+    this.batteryPromptDone = batteryPromptDone ?? this.batteryPromptDone;
     this.autostart = autostart ?? this.autostart;
     this.autostartShowsWindow =
         autostartShowsWindow ?? this.autostartShowsWindow;
@@ -359,6 +366,7 @@ class AppSettings extends ChangeNotifier {
           'autostart_shows_window': autostartShowsWindow,
           'auto_connect': autoConnect,
           'udp_notice': udpNotice,
+          'battery_prompt_done': batteryPromptDone,
           'hidden_connection_columns': hiddenConnectionColumns.toList(),
         }),
       );

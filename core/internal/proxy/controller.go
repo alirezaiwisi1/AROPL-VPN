@@ -51,7 +51,10 @@ type ControllerConfig struct {
 	Transports []string
 	// WarpOnly opens every tunnel through WARP alone, not Mozilla
 	// (warp_session.go); Pass is then only a placeholder.
-	WarpOnly   bool
+	WarpOnly bool
+	// ExitGate: a pool of connections checks their exit IPs and spreads a
+	// client's tunnels over them when all match (checkExits).
+	ExitGate   bool
 	Sessions   int
 	StatusFile string
 	Accounts   *AccountPool // optional; multi-account mode with threshold failover
@@ -185,7 +188,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		}
 		var tokenMu sync.RWMutex
 		createToken := token
-		return newProxySessionPool(sessions, func() (proxySession, error) {
+		pool, err := newProxySessionPool(sessions, func() (proxySession, error) {
 			tokenMu.RLock()
 			currentToken := createToken
 			tokenMu.RUnlock()
@@ -195,6 +198,16 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 			createToken = newToken
 			tokenMu.Unlock()
 		})
+		if err != nil {
+			return nil, err
+		}
+		if cfg.ExitGate && !cfg.WarpOnly {
+			pool.mu.Lock()
+			pool.exitGate = true
+			pool.mu.Unlock()
+			go pool.checkExits()
+		}
+		return pool, nil
 	}
 
 	session, err := factory(cfg.ProxyURL, cfg.Pass.RawToken)

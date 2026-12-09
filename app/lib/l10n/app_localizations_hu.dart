@@ -2017,4 +2017,11 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get resetSettingsDone => 'A beállítások visszaálltak';
+
+  @override
+  String get batteryNoticeBody =>
+      'Android may stop the VPN in the background to save battery. Let it run unrestricted so it stays connected.';
+
+  @override
+  String get batteryNoticeAllow => 'Allow';
 }

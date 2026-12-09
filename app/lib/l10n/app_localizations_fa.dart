@@ -1986,4 +1986,11 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get resetSettingsDone => 'تنظیمات به حالت پیش‌فرض برگشت';
+
+  @override
+  String get batteryNoticeBody =>
+      'اندروید ممکن است برای صرفه‌جویی در باتری، VPN را در پس‌زمینه متوقف کند. اجازه اجرای بدون محدودیت بدهید تا وصل بماند.';
+
+  @override
+  String get batteryNoticeAllow => 'اجازه دادن';
 }

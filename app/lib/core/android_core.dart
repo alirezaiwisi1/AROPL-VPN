@@ -332,4 +332,12 @@ class AndroidCore {
   /// Opens [url] in the app that handles it (such as a tg:// link).
   static Future<bool> openUrl(String url) async =>
       await _channel.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
+
+  /// The one-time battery card (MainActivity.batteryPrompt): 'check' and
+  /// 'result' tell whether Android may stop the app to save battery, 'open'
+  /// asks Android to let it run unrestricted; 'shown' and 'dismissed' only
+  /// go in the log.
+  static Future<bool> batteryPrompt(String action) async =>
+      await _channel.invokeMethod<bool>('batteryPrompt', {'action': action}) ??
+      false;
 }

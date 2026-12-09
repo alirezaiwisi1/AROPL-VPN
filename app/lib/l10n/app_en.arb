@@ -1180,5 +1180,7 @@
   "@resetSettings": {"description": "Settings list, the last row of the App group: puts the connection's settings back at their defaults, after a confirmation."},
   "resetSettingsText": "Are you sure you want to go back to the default settings?",
   "reset": "Reset",
-  "resetSettingsDone": "Settings reset"
+  "resetSettingsDone": "Settings reset",
+  "batteryNoticeBody": "Android may stop the VPN in the background to save battery. Let it run unrestricted so it stays connected.",
+  "batteryNoticeAllow": "Allow"
 }
