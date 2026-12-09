@@ -3548,6 +3548,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Settings reset'**
   String get resetSettingsDone;
+
+  /// No description provided for @batteryNoticeBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Android may stop the VPN in the background to save battery. Let it run unrestricted so it stays connected.'**
+  String get batteryNoticeBody;
+
+  /// No description provided for @batteryNoticeAllow.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow'**
+  String get batteryNoticeAllow;
 }
 
 class _AppLocalizationsDelegate

@@ -1,6 +1,7 @@
 package com.arman.firefoxvpn
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -12,6 +13,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Bundle
 import android.os.Handler
+import android.os.PowerManager
+import android.provider.Settings
 import android.os.Looper
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executor
@@ -277,9 +280,43 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
+                "batteryPrompt" -> result.success(batteryPrompt(call.argument<String>("action") ?: "check"))
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /**
+     * The home page's one-time battery card: "check" and "result" say
+     * whether Android may stop the app to save battery (the settings line's
+     * battery=optimized), "open" asks Android to let it run unrestricted;
+     * each step but "check" goes in the log.
+     */
+    @SuppressLint("BatteryLife") // not on Google Play; a VPN must keep running
+    private fun batteryPrompt(action: String): Boolean {
+        val optimized = getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == false
+        when (action) {
+            "shown", "dismissed" -> CrashReport.note("battery prompt $action battery=optimized")
+            "result" -> CrashReport.note("battery prompt result battery=${if (optimized) "optimized" else "unrestricted"}")
+            "open" -> {
+                val screens = listOf(
+                    "request" to Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+                    "settings" to Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                )
+                for ((screen, intent) in screens) {
+                    try {
+                        startActivity(intent)
+                        CrashReport.note("battery prompt opened screen=$screen")
+                        return true
+                    } catch (_: ActivityNotFoundException) {
+                    } catch (_: SecurityException) {
+                    }
+                }
+                CrashReport.note("battery prompt opened screen=none")
+                return false
+            }
+        }
+        return optimized
     }
 
     private val main = Handler(Looper.getMainLooper())

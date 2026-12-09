@@ -2001,4 +2001,11 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get resetSettingsDone => 'Đã đặt lại cài đặt';
+
+  @override
+  String get batteryNoticeBody =>
+      'Android may stop the VPN in the background to save battery. Let it run unrestricted so it stays connected.';
+
+  @override
+  String get batteryNoticeAllow => 'Allow';
 }

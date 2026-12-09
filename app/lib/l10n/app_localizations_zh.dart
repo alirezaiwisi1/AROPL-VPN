@@ -1922,6 +1922,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get resetSettingsDone => '设置已重置';
+
+  @override
+  String get batteryNoticeBody =>
+      'Android may stop the VPN in the background to save battery. Let it run unrestricted so it stays connected.';
+
+  @override
+  String get batteryNoticeAllow => 'Allow';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
