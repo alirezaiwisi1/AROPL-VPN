@@ -100,4 +100,31 @@ void main() {
     expect(settings.updateCheckedAt, isNull);
     expect(Updates.available.value, isNull);
   });
+
+  testWidgets('looks at once after the app was updated', (tester) async {
+    var calls = 0;
+    Updates.checkForUpdateForTesting = () async {
+      calls++;
+      return null;
+    };
+    final core = CoreController(
+      () async => throw StateError('not used by this test'),
+    );
+    // Looked a moment ago, but from an older version of the app.
+    final settings = AppSettings()
+      ..updateCheckedAt = DateTime.now()
+      ..updateCheckedVersion = '0.0.1';
+    Updates.start(core, settings);
+    addTearDown(() {
+      Updates.reset();
+      core.dispose();
+    });
+
+    await tester.pump(const Duration(minutes: 1));
+    expect(calls, 1);
+    expect(settings.updateCheckedVersion, appVersion);
+    // The same version waits the day again.
+    await tester.pump(const Duration(hours: 1));
+    expect(calls, 1);
+  });
 }

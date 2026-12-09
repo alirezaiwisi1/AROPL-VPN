@@ -71,6 +71,9 @@ class AppSettings extends ChangeNotifier {
   /// The last successful look for a newer version, and the newer version it
   /// found ("" for none) with its page, so the notice outlasts a restart.
   DateTime? updateCheckedAt;
+
+  /// The app version that made that look: a new version looks at once.
+  String updateCheckedVersion = '';
   String updateVersion = '';
   String updateUrl = '';
   Map<String, Object?> updateDetails = const {};
@@ -224,6 +227,9 @@ class AppSettings extends ChangeNotifier {
           s.dismissedUpdateAt = DateTime.tryParse(v);
         }
         if (j['update_version'] case final String v) s.updateVersion = v;
+        if (j['update_checked_version'] case final String v) {
+          s.updateCheckedVersion = v;
+        }
         if (j['update_url'] case final String v) s.updateUrl = v;
         if (j['update_details'] case final Map<String, Object?> v) {
           s.updateDetails = v;
@@ -276,6 +282,7 @@ class AppSettings extends ChangeNotifier {
     String? dismissedUpdate,
     DateTime? dismissedUpdateAt,
     DateTime? updateCheckedAt,
+    String? updateCheckedVersion,
     String? updateVersion,
     String? updateUrl,
     Map<String, Object?>? updateDetails,
@@ -301,6 +308,8 @@ class AppSettings extends ChangeNotifier {
     this.dismissedUpdate = dismissedUpdate ?? this.dismissedUpdate;
     this.dismissedUpdateAt = dismissedUpdateAt ?? this.dismissedUpdateAt;
     this.updateCheckedAt = updateCheckedAt ?? this.updateCheckedAt;
+    this.updateCheckedVersion =
+        updateCheckedVersion ?? this.updateCheckedVersion;
     this.updateVersion = updateVersion ?? this.updateVersion;
     this.updateUrl = updateUrl ?? this.updateUrl;
     this.updateDetails = updateDetails ?? this.updateDetails;
@@ -339,6 +348,7 @@ class AppSettings extends ChangeNotifier {
           'dismissed_update': dismissedUpdate,
           'dismissed_update_at': dismissedUpdateAt?.toIso8601String(),
           'update_checked_at': updateCheckedAt?.toIso8601String(),
+          'update_checked_version': updateCheckedVersion,
           'update_version': updateVersion,
           'update_url': updateUrl,
           'update_details': updateDetails,
