@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -359,4 +360,69 @@ func (l *lockedLog) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.String()
+}
+
+// udpRelay is a SOCKS5 proxy for one UDP association whose relay echoes
+// each packet back when answer is set, and drops it otherwise.
+func udpRelay(t *testing.T, answer bool) string {
+	t.Helper()
+	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = relay.Close() })
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, from, err := relay.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			if answer { // the header names the destination, as a reply names its source
+				_, _ = relay.WriteToUDP(buf[:n], from)
+			}
+		}
+	}()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, err := io.ReadFull(conn, make([]byte, 3)); err != nil {
+			return
+		}
+		_, _ = conn.Write([]byte{5, 0})
+		if _, err := io.ReadFull(conn, make([]byte, 10)); err != nil {
+			return
+		}
+		port := relay.LocalAddr().(*net.UDPAddr).Port
+		_, _ = conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, byte(port >> 8), byte(port)})
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	return ln.Addr().String()
+}
+
+// The proof that WARP directly carries calls passes on an answer to UDP
+// through its SOCKS5 port, and fails on silence when its time is up.
+func TestUDPAnsweredThroughTheEnginesSOCKS(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := udpAnswered(ctx, udpRelay(t, true)); err != nil {
+		t.Fatalf("answered relay: %v", err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if err := udpAnswered(ctx, udpRelay(t, false)); err == nil {
+		t.Fatal("a silent relay passed")
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("waited %s past its time", took)
+	}
 }
