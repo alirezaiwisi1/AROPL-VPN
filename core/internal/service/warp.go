@@ -459,6 +459,8 @@ func (d *Daemon) operator(ctx context.Context) netOperator {
 	defer cancel()
 	key, name, country := evasion.NetworkMemory().Operator(ctx, fetchDirect)
 	if key == "" {
+		// On a network just changed to, the fast way of SIM is missed here.
+		logx.Info("network: its operator was not found; kept by its local description for %s", operatorRetry)
 		d.operatorCache.mu.Lock()
 		d.operatorCache.local, d.operatorCache.op, d.operatorCache.failed = local, netOperator{}, time.Now()
 		d.operatorCache.mu.Unlock()
@@ -588,21 +590,27 @@ func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, testWarp(r.Context(), besideEngine.Load().Address()))
 		return
 	}
-	if _, err := s.d.startWarp(r.Context()); err != nil {
+	// The operator lookup in startWarp counts too: an answer after the
+	// app's 150 s (core_api.dart _slowest) showed the core as not answering.
+	ctx, cancel := context.WithTimeout(r.Context(), min(warpReadyWait, warpTestWait))
+	defer cancel()
+	if _, err := s.d.startWarp(ctx); err != nil {
 		writeJSON(w, http.StatusOK, warpTestResult{Error: err.Error()})
 		return
 	}
 	// The engine stays a while for another test, then goes when it does
 	// not carry the connections.
 	defer warpIdleStop()
-	ctx, cancel := context.WithTimeout(r.Context(), warpReadyWait)
-	defer cancel()
 	if err := warp.Default.WaitReady(ctx); err != nil {
 		writeJSON(w, http.StatusOK, warpTestResult{Error: "WARP did not connect in time"})
 		return
 	}
 	writeJSON(w, http.StatusOK, testWarp(ctx, warp.Default.Address()))
 }
+
+// warpTestWait is the longest the WARP page's test takes, under the app's
+// wait for its answer.
+const warpTestWait = 2 * time.Minute
 
 // testWarp fetches Cloudflare's trace through the engine's SOCKS5 port.
 func testWarp(ctx context.Context, socks string) warpTestResult {
