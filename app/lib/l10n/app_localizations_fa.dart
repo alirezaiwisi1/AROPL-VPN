@@ -1890,7 +1890,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get warpLogClear => 'پاک کردن لاگ';
 
   @override
-  String get warpPath => 'مسیر اتصال';
+  String get warpPath => 'مسیر WARP';
 
   @override
   String get warpOnlyWarnTitle => 'فقط WARP روشن شود؟';
@@ -1944,10 +1944,32 @@ class AppLocalizationsFa extends AppLocalizations {
   String get warpModeOffHint => 'از WARP استفاده نمی‌شود.';
 
   @override
+  String get warpPathAuto => 'خودکار (مسابقه)';
+
+  @override
+  String get warpPathDirect => 'مستقیم';
+
+  @override
+  String get warpPathMozilla => 'از داخل Mozilla';
+
+  @override
+  String get warpPathAutoHint =>
+      'هر دو مسیر با هم؛ اولی که وصل شود تماس‌ها را می‌برد و برای همین شبکه به خاطر سپرده می‌شود.';
+
+  @override
+  String get warpPathDirectHint =>
+      'WARP مستقیم به سرورهایش وصل می‌شود و Mozilla از داخل WARP. برای شبکه‌ای که WARP در آن کار می‌کند (مودم خانه).';
+
+  @override
+  String get warpPathMozillaHint =>
+      'Mozilla مستقیم، و WARP داخل تونل Mozilla (HTTP/2 روی پورت 443). برای شبکه‌ای که WARP را بسته ولی Mozilla باز است (اینترنت سیم‌کارت).';
+
+  @override
   String get warpGool => 'خروجی خارجی WARP (gool)';
 
   @override
-  String get warpGoolHint => 'WARP از یک هاپ دوم بیرون از کشور شما خارج می‌شود. کندتر است.';
+  String get warpGoolHint =>
+      'WARP از یک هاپ دوم بیرون از کشور شما خارج می‌شود. کندتر است.';
 
   @override
   String get failWarpGaveUp => 'WARP وصل نشد. دوباره امتحان کنید.';

@@ -108,7 +108,7 @@ func configureAPIRelay(n config.Network) error {
 		// WARP through Mozilla is "always"'s alone, with a tunnel or still
 		// searching for one.
 		warpBeside.Store(false)
-		warp.Default.StopVia()
+		warp.Via.Stop()
 	}
 	proxyKind, proxyAddress, username, password, viaWarp := warpRoute(n)
 	if err := resolver.SetUpstreamProxy(proxyKind, proxyAddress, username, password); err != nil {
@@ -118,13 +118,14 @@ func configureAPIRelay(n config.Network) error {
 	// and UDP: to the ports Mozilla does not carry (calls), or all of it
 	// when WARP alone is used.
 	if viaWarp {
-		proxy.SetWarpDial(warpDialer(proxyAddress))
-		proxy.SetWarpUDP(warpUDPOpener(proxyAddress), warpOnly(n))
+		proxy.SetWarpDial(warpDialer(warp.Default, proxyAddress))
+		proxy.SetWarpUDP(warpUDPOpener(warp.Default, proxyAddress), warpOnly(n))
 	} else if beside() {
 		// Mozilla directly; only those through WARP, which runs inside it.
-		addr := warp.Default.Address()
-		proxy.SetWarpDial(warpDialer(addr))
-		proxy.SetWarpUDP(warpUDPOpener(addr), false)
+		addr := warp.Via.Address()
+		proxy.SetWarpDial(warpDialer(warp.Via, addr))
+		proxy.SetWarpUDP(warpUDPOpener(warp.Via, addr), false)
+		logx.Info("WARP through Mozilla carries the WARP sites and the UDP Mozilla does not (calls) socks=%s", addr)
 	} else {
 		proxy.SetWarpDial(nil)
 		proxy.SetWarpUDP(nil, false)

@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
@@ -20,12 +22,136 @@ import (
 // WARP sites and the UDP Mozilla does not (calls). Mozilla itself never goes
 // through it.
 
-// warpBeside is set while that tunnel is up (warpReady) and carries them.
-var warpBeside atomic.Bool
+// warpBeside is set while that tunnel is up (besideOn) and carries them;
+// besideEngine is its engine: warp.Via, or warp.Default when a race found
+// WARP's gateways directly first while Mozilla answers directly too.
+var (
+	warpBeside   atomic.Bool
+	besideEngine atomic.Pointer[warp.Engine]
+)
 
-// beside reports whether the engine's tunnel now runs through Mozilla.
+// beside reports whether a WARP tunnel beside Mozilla's direct session now
+// carries the WARP sites and calls.
 func beside() bool {
-	return warpBeside.Load() && warp.Default.Way() == warp.ViaMozilla && warp.Default.Address() != ""
+	e := besideEngine.Load()
+	return warpBeside.Load() && e != nil && e.Address() != ""
+}
+
+// besideOn sends the WARP sites and calls through e's tunnel, Mozilla
+// staying direct; WARP through Mozilla is kept for the network.
+func (d *Daemon) besideOn(e *warp.Engine) {
+	besideEngine.Store(e)
+	if warpBeside.Swap(true) {
+		return
+	}
+	if e == warp.Via {
+		evasion.NetworkMemory().Ready(warpDir(), d.operator(context.Background()).key, warp.ViaMozilla)
+	}
+	if err := configureAPIRelay(d.config().Network); err != nil {
+		logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
+	}
+	if e == warp.Via {
+		logx.Info("WARP through Mozilla is up: the WARP sites and calls go through it")
+	} else {
+		logx.Info("WARP is up directly beside Mozilla: the WARP sites and calls go through it")
+	}
+}
+
+// warpRacing is set while settleRace picks the engine beside Mozilla;
+// warpRaceGen counts races, so an older one's end leaves a newer alone.
+var (
+	warpRacing  atomic.Bool
+	warpRaceGen atomic.Uint64
+)
+
+// warpRacePoll is how often a race looks at the two engines. Tests change it.
+var warpRacePoll = 100 * time.Millisecond
+
+// raceWarp is "always through WARP" on network.warp_path auto: WARP's
+// gateways directly and, once Mozilla answers directly, WARP through
+// Mozilla too; the first with a tunnel carries the calls, the other stops.
+// Mozilla's direct session is returned at once (the engine through Mozilla
+// needs it installed to reach anything). When Mozilla does not answer
+// directly, it waits for WARP and returns nil, nil: the caller then reaches
+// Mozilla through WARP.
+func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(context.Context) (*proxy.Controller, error)) (*proxy.Controller, error) {
+	change := d.networkChanges.Load()
+	endBeside(n)
+	logx.Info("WARP: path=auto: racing WARP directly and WARP through Mozilla")
+	if _, err := d.startWarp(ctx); err != nil {
+		logx.Warn("WARP: %s", logx.Err(err))
+	}
+	started := time.Now()
+	// WARP got a tunnel directly on this network before (the modem): it has
+	// warpBesideAfter to itself, as a direct try for Mozilla may wait out
+	// its deadline there, and the race could not go on until it ends.
+	if way := evasion.Remembered(warpDir(), d.operator(ctx).key); way != "" && way != warp.ViaMozilla {
+		logx.Info("WARP race: WARP got through directly here before way=%s; it goes first", way)
+		if d.useWarp(ctx, n, warpBesideAfter) {
+			return nil, nil
+		}
+		if ctx.Err() != nil {
+			return nil, &proxy.WarpError{Err: ctx.Err()}
+		}
+	}
+	controller, err := connect(proxy.OneGuardianRound(ctx))
+	if err != nil {
+		logx.Info("WARP race: Mozilla did not connect directly; WARP directly alone err=%s", logx.Err(err))
+		if ctx.Err() != nil || !d.useWarp(ctx, n, max(warpReadyWait-time.Since(started), time.Second)) {
+			return nil, &proxy.WarpError{Err: errors.New("WARP did not connect")}
+		}
+		return nil, nil
+	}
+	if warp.Default.Ready() {
+		logx.Info("WARP race: won by WARP directly (ready before Mozilla)")
+		d.besideOn(warp.Default)
+		return controller, nil
+	}
+	gen := warpRaceGen.Add(1)
+	warpRacing.Store(true)
+	d.startBeside(true)
+	go d.settleRace(gen, change, warpReadyWait, warpRacePoll) // read here: tests change them
+	return controller, nil
+}
+
+// settleRace waits for the first of the two engines with a tunnel, takes it
+// beside Mozilla and stops the other; it ends without a choice when the
+// network, the mode, or a newer race takes over. Neither in warpReadyWait:
+// WARP through Mozilla searches on alone, as on network.warp_path mozilla.
+func (d *Daemon) settleRace(gen, change uint64, wait, poll time.Duration) {
+	defer func() {
+		if warpRaceGen.Load() == gen {
+			warpRacing.Store(false)
+		}
+	}()
+	deadline := time.Now().Add(wait)
+	for {
+		if warpRaceGen.Load() != gen || d.networkChanges.Load() != change || warpActive.Load() ||
+			!warpAlways(d.config().Network) || warp.Via.Address() == "" {
+			return
+		}
+		switch {
+		case warp.Via.Ready():
+			logx.Info("WARP race: won by WARP through Mozilla")
+			warp.Default.Stop()
+			d.besideOn(warp.Via)
+			return
+		case warp.Default.Ready():
+			logx.Info("WARP race: won by WARP directly")
+			warp.Via.Stop()
+			d.besideOn(warp.Default)
+			return
+		case time.Now().After(deadline):
+			logx.Warn("WARP race: no tunnel either way in %s; WARP through Mozilla searches on", wait)
+			warp.Default.Stop()
+			return
+		}
+		select {
+		case <-d.stop:
+			return
+		case <-time.After(poll):
+		}
+	}
 }
 
 // mozillaSOCKS is a local SOCKS5 proxy whose every connection goes to
@@ -59,6 +185,11 @@ func (d *Daemon) mozillaProxy() (string, error) {
 type mozillaOnly struct{ d *Daemon }
 
 func (m mozillaOnly) OpenTunnel(authority string) (net.Conn, error) {
+	// The engine's scan also tries WARP's gateways on 500, 1701, 4500, 4443
+	// and 8095, which Mozilla refuses: refused here, without the round trip.
+	if _, port, err := net.SplitHostPort(authority); err != nil || !proxy.PortAllowed(port) {
+		return nil, errViaPort
+	}
 	e := m.d.currentEngine()
 	if e == nil || warpActive.Load() {
 		return nil, errProxyNotRunning
@@ -71,10 +202,17 @@ func (m mozillaOnly) OpenTunnel(authority string) (net.Conn, error) {
 	conn, err := c.OpenTunnel(authority)
 	if err != nil {
 		release()
+		// The next phone log says whether Mozilla reaches WARP's gateways
+		// (a 502 "Destination IP Prohibited" says Fastly refuses them).
+		logx.Info("WARP through Mozilla: Mozilla did not open gateway=%s err=%s", authority, logx.Err(err))
 		return nil, err
 	}
+	logx.Info("WARP through Mozilla: Mozilla opened gateway=%s", authority)
 	return releasingConn(conn, release), nil
 }
+
+// errViaPort is a gateway port Mozilla's proxy does not connect to.
+var errViaPort = errors.New("Mozilla's proxy does not connect to this port")
 
 // viaMozillaHere reports whether WARP got through only inside Mozilla on
 // this network before.
@@ -88,38 +226,45 @@ func (d *Daemon) connectBeside(ctx context.Context, connect func(context.Context
 	warpActive.Store(false)
 	// An older run through Mozilla goes, flag and all: else warpReady of the
 	// new run would find the flag set and not route through it. A search
-	// the direct way goes on until Mozilla connects (StartVia ends it).
+	// the direct way goes on until Mozilla connects (startBeside ends it).
 	warpBeside.Store(false)
-	warp.Default.StopVia()
+	warp.Via.Stop()
 	if err := configureAPIRelay(d.config().Network); err != nil {
 		return nil, err
 	}
 	logx.Info("WARP: its gateways do not answer here; Mozilla directly, and WARP through Mozilla for calls")
 	controller, err := connect(proxy.OneGuardianRound(ctx))
 	if err != nil {
+		logx.Info("WARP through Mozilla: Mozilla did not connect directly err=%s", logx.Err(err))
 		return nil, err
 	}
-	d.startBeside()
+	d.startBeside(false)
 	return controller, nil
 }
 
-// startBeside starts the engine through Mozilla; warpReady turns it on
-// once it has a tunnel.
-func (d *Daemon) startBeside() {
+// startBeside starts the engine through Mozilla (warp.Via); warpReady turns
+// it on once it has a tunnel. The search the direct way ends, unless racing
+// keeps it on.
+func (d *Daemon) startBeside(racing bool) {
+	if !racing {
+		warp.Default.Stop()
+	}
 	addr, err := d.mozillaProxy()
 	if err == nil {
-		_, err = warp.Default.StartVia(warpDir(), addr)
+		_, err = warp.Via.StartVia(warpDir(), addr)
 	}
 	if err != nil {
-		logx.Warn("WARP: through Mozilla failed to start err=%s", logx.Err(err))
+		logx.Warn("WARP through Mozilla: failed to start err=%s", logx.Err(err))
 	}
 }
 
 // endBeside stops WARP through Mozilla: another network, the proxy off, or
 // the mode changed. Also a run still without a tunnel (warpBeside unset).
 func endBeside(n config.Network) {
+	warpRaceGen.Add(1) // a race going on ends
+	warpRacing.Store(false)
 	on := warpBeside.Swap(false)
-	warp.Default.StopVia()
+	warp.Via.Stop()
 	if !on {
 		return
 	}

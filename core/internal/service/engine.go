@@ -245,7 +245,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	// Mozilla has one there, else in Europe.
 	if server == "" && country == "" && warpActive.Load() && !standIn {
 		codes := recommendedFallbackCountries
-		if colo, ok := warp.ColoOf(warp.Default.Info().Colo); ok {
+		if colo, ok := warp.ColoOf(shownEngine().Info().Colo); ok {
 			codes = append([]string{colo.Country}, codes...)
 		}
 		for _, code := range codes {

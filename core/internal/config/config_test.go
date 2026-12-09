@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -670,5 +671,25 @@ func TestValidateEdge(t *testing.T) {
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "network.edge") {
 			t.Errorf("edge %q: got %v, want a network.edge error", edge, err)
 		}
+	}
+}
+
+// network.warp_path is read from the settings file and takes auto (or
+// nothing), direct, or mozilla; anything else is refused.
+func TestWarpPath(t *testing.T) {
+	var cfg Config
+	if err := json.Unmarshal([]byte(`{"network":{"warp_always":true,"warp_path":"mozilla"}}`), &cfg); err != nil || cfg.Network.WarpPath != WarpPathMozilla {
+		t.Fatalf("path=%q err=%v", cfg.Network.WarpPath, err)
+	}
+	cfg = Default()
+	for _, path := range []string{"", WarpPathAuto, WarpPathDirect, WarpPathMozilla} {
+		cfg.Network.WarpPath = path
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("%q: %v", path, err)
+		}
+	}
+	cfg.Network.WarpPath = "quic"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("warp_path quic accepted")
 	}
 }

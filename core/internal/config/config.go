@@ -366,7 +366,12 @@ type Network struct {
 	WarpGool bool `json:"warp_gool,omitempty"`
 	// WarpAlways reaches Mozilla through WARP from the start, never
 	// directly, even on a network where Mozilla answers. With WarpEnabled.
-	WarpAlways            bool   `json:"warp_always,omitempty"`
+	WarpAlways bool `json:"warp_always,omitempty"`
+	// WarpPath is how WarpAlways reaches WARP: WarpPathDirect (WARP's
+	// gateways directly, Mozilla through WARP), WarpPathMozilla (Mozilla
+	// directly, WARP inside Mozilla's tunnel), or WarpPathAuto ("" too):
+	// both at once, the first with a tunnel wins.
+	WarpPath              string `json:"warp_path,omitempty"`
 	UpstreamProxyEnabled  bool   `json:"upstream_proxy_enabled"`
 	UpstreamProxyType     string `json:"upstream_proxy_type,omitempty"`
 	UpstreamProxy         string `json:"upstream_proxy"`
@@ -768,6 +773,13 @@ func ValidateRelay(raw string) error {
 	return nil
 }
 
+// The network.warp_path choices.
+const (
+	WarpPathAuto    = "auto"
+	WarpPathDirect  = "direct"
+	WarpPathMozilla = "mozilla"
+)
+
 // The network.api_relay_ech choices.
 const (
 	RelayECHOff     = "off"
@@ -877,6 +889,11 @@ func (c Config) Validate() error {
 	}
 	if err := ValidateRelay(c.Network.APIRelay); err != nil {
 		return fmt.Errorf("network.api_relay: %w", err)
+	}
+	switch c.Network.WarpPath {
+	case "", WarpPathAuto, WarpPathDirect, WarpPathMozilla:
+	default:
+		return fmt.Errorf("network.warp_path: %q is not auto, direct, or mozilla", c.Network.WarpPath)
 	}
 	switch c.Network.APIRelayECH {
 	case "", RelayECHOff, RelayECHOn, RelayECHRequire:

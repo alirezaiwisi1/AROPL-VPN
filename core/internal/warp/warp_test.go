@@ -47,7 +47,7 @@ func TestNoteLine(t *testing.T) {
 
 // The default port when it is free.
 func TestPickPort(t *testing.T) {
-	addr, err := pickPort()
+	addr, err := pickPort(true)
 	if err != nil || !strings.HasPrefix(addr, "127.0.0.1:") {
 		t.Fatalf("%q %v", addr, err)
 	}

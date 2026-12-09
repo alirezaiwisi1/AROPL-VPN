@@ -194,6 +194,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.fragment, l.tlsFragment),
   (SettingsSection.warp, l.warp),
   (SettingsSection.warp, l.warpMode),
+  (SettingsSection.warp, l.warpPath),
   (SettingsSection.warp, l.warpGool),
   (SettingsSection.routing, l.blockAds),
   (SettingsSection.routing, l.blockRules),
@@ -1044,6 +1045,32 @@ class _SettingsPageState extends State<SettingsPage> {
               l.warpModeOffHint,
             ],
           ),
+          // network.warp_path: how "always" reaches WARP; auto races both.
+          if (mode == 'always')
+            _Choice<String>(
+              icon: Icons.alt_route_rounded,
+              title: l.warpPath,
+              value: switch (_str(['network', 'warp_path'])) {
+                'direct' => 'direct',
+                'mozilla' => 'mozilla',
+                _ => 'auto',
+              },
+              onChanged: _saving || !available
+                  ? null
+                  : (path) => _save({
+                      ['network', 'warp_path']: path,
+                    }),
+              options: [
+                ('auto', l.warpPathAuto, null),
+                ('direct', l.warpPathDirect, null),
+                ('mozilla', l.warpPathMozilla, null),
+              ],
+              hints: [
+                l.warpPathAutoHint,
+                l.warpPathDirectHint,
+                l.warpPathMozillaHint,
+              ],
+            ),
           // network.warp_gool: WARP's exit outside the user's country.
           _Row(
             icon: Icons.public_rounded,

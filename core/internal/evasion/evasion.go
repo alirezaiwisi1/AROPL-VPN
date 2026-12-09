@@ -228,6 +228,18 @@ func (noNetworks) Ready(dir, key, tunnel string) {
 	}
 }
 
+// Remembered is the tunnel that last worked on the network key itself,
+// without the one of any network: "" when none, or when the active profile
+// does not tell.
+func Remembered(dir, key string) string {
+	if _, ok := active.(networkProfile); ok || key == "" || key == anyNetwork {
+		return ""
+	}
+	waysMu.Lock()
+	defer waysMu.Unlock()
+	return readWays(dir)[key]
+}
+
 func readWays(dir string) map[string]string {
 	var m map[string]string
 	if b, err := os.ReadFile(filepath.Join(dir, waysFile)); err == nil {

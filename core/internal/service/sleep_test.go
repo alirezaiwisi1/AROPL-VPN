@@ -242,7 +242,12 @@ func TestWarpAlwaysGoesThroughMozillaWhenWarpFailsOnTheNewNetwork(t *testing.T) 
 	warp.SetBinary(engine)
 	oldWait, oldAfter := warpReadyWait, warpBesideAfter
 	warpReadyWait, warpBesideAfter = 300*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { warp.Default.Stop(); warp.SetBinary(""); warpReadyWait, warpBesideAfter = oldWait, oldAfter })
+	t.Cleanup(func() {
+		endBeside(config.Network{})
+		warp.Default.Stop()
+		warp.SetBinary("")
+		warpReadyWait, warpBesideAfter = oldWait, oldAfter
+	})
 	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
 	if err := configureAPIRelay(d.cfg.Network); err != nil {
 		t.Fatal(err)
@@ -258,7 +263,7 @@ func TestWarpAlwaysGoesThroughMozillaWhenWarpFailsOnTheNewNetwork(t *testing.T) 
 	if len(throughWarp) != 1 || throughWarp[0] || e.currentController() != controller {
 		t.Fatalf("reconnects (through WARP?)=%v kept=%t", throughWarp, e.currentController() == controller)
 	}
-	if warp.Default.Way() != warp.ViaMozilla || warp.Default.Address() == "" {
-		t.Fatalf("WARP not started through Mozilla: way=%q", warp.Default.Way())
+	if warp.Via.Address() == "" || warp.Default.Address() != "" {
+		t.Fatalf("WARP not started through Mozilla alone: via=%q direct=%q", warp.Via.Address(), warp.Default.Address())
 	}
 }

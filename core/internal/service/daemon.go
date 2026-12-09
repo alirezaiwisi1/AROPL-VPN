@@ -402,6 +402,8 @@ func (d *Daemon) Shutdown() {
 	d.stopWarpProvision()
 	stopWarpIdle()
 	warp.Default.Stop()
+	warpBeside.Store(false)
+	warp.Via.Stop()
 	// The phone's process hosts the next start too: with the engine gone,
 	// that one must not take WARP for carrying the connections (it then
 	// never started the engine, and sent them to its closed port).
@@ -773,13 +775,32 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 	if always {
 		// WARP through Mozilla is the old network's; where it worked before,
 		// at once, else after WARP found no tunnel the direct way.
+		// network.warp_path: direct never goes through Mozilla, mozilla at
+		// once; auto as it went here before, else after warpBesideAfter.
+		// shortcut: no race here (one session cannot go both ways at once);
+		// the next connect after a failure races.
+		path := d.config().Network.WarpPath
 		endBeside(d.config().Network)
-		viaMozilla = d.viaMozillaHere(context.Background())
+		viaMozilla = path == config.WarpPathMozilla || path != config.WarpPathDirect && d.viaMozillaHere(context.Background())
 		if !viaMozilla {
+			wait := warpBesideAfter
+			if path == config.WarpPathDirect {
+				wait = warpReadyWait
+			}
 			d.restartWarp(change)
-			if err := d.waitWarpFor(change, warpBesideAfter); err != nil {
+			if err := d.waitWarpFor(change, wait); err != nil {
 				logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
-				viaMozilla = d.networkChanges.Load() == change
+				viaMozilla = path != config.WarpPathDirect && d.networkChanges.Load() == change
+			} else if d.networkChanges.Load() == change {
+				// Mozilla through WARP now: on the network before, Mozilla
+				// may have gone directly beside WARP (warpActive unset), and
+				// directly it waits out its deadline where only WARP gets
+				// through (SIM to the modem).
+				warpActive.Store(true)
+				if err := configureAPIRelay(d.config().Network); err != nil {
+					logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
+				}
+				logx.Info("WARP: tunnel on the new network; Mozilla through it")
 			}
 		}
 		if viaMozilla {
@@ -807,7 +828,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		if err = reconnectSession(controller); err == nil {
 			logx.Info("reconnected to Mozilla on the new network")
 			if viaMozilla {
-				d.startBeside()
+				d.startBeside(false)
 			} else if !always {
 				d.warpNeededAt.Store(0) // this network lets Mozilla through
 			}
