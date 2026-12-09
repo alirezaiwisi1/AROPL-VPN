@@ -646,3 +646,39 @@ func TestCloseIdleOpensANewConnection(t *testing.T) {
 		t.Fatalf("connections after CloseIdle: %d, want 2", conns.Load())
 	}
 }
+
+// An expired answer is still given when the servers fail or are slow
+// (serve-stale), and the slow fresh answer replaces it once it comes; one
+// expired longer than maxStale is not.
+func TestExpiredAnswerIsUsedWhenNoFreshOneComesInTime(t *testing.T) {
+	srv := &fakeServer{}
+	r := &Resolver{servers: []server{srv}, cache: make(map[string]cacheEntry)}
+	expired := func(ago time.Duration) {
+		r.mu.Lock()
+		r.cache["stale.example"] = cacheEntry{addrs: []netip.Addr{netip.MustParseAddr("203.0.113.20")}, source: "fake", expires: time.Now().Add(-ago)}
+		r.mu.Unlock()
+	}
+
+	expired(time.Hour)
+	res, err := r.Lookup(context.Background(), "stale.example")
+	if err != nil || !res.Cached || res.Addrs[0].String() != "203.0.113.20" {
+		t.Fatalf("servers failing: got %+v %v, want the expired answer", res, err)
+	}
+
+	srv.addr, srv.delay = "203.0.113.21", staleAfter+time.Second
+	start := time.Now()
+	res, err = r.Lookup(context.Background(), "stale.example")
+	if err != nil || res.Addrs[0].String() != "203.0.113.20" || time.Since(start) > staleAfter+500*time.Millisecond {
+		t.Fatalf("slow servers: got %+v %v after %s, want the expired answer after %s", res, err, time.Since(start), staleAfter)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if res, err := r.Lookup(context.Background(), "stale.example"); err != nil || res.Addrs[0].String() != "203.0.113.21" {
+		t.Fatalf("after the slow answer came: got %+v %v, want it cached", res, err)
+	}
+
+	srv.addr, srv.delay = "", 0
+	expired(maxStale + time.Minute)
+	if res, err := r.Lookup(context.Background(), "stale.example"); err == nil {
+		t.Fatalf("an answer expired past maxStale was used: %+v", res)
+	}
+}
