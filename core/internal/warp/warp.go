@@ -304,11 +304,7 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 	e.done = make(chan struct{})
 	e.ready.Store(false)
 	e.lostAt.Store(time.Now().UnixNano())
-	ways := evasion.Tunnels()
-	if gool.Load() {
-		// shortcut: gool with -6 is untried, so gool goes without the IPv6 way; add it back once seen working.
-		ways = slices.DeleteFunc(ways, func(w evasion.Tunnel) bool { return w.Name == evasion.IPv6 })
-	}
+	ways := Ways()
 	if upstream != "" {
 		ways = []evasion.Tunnel{{Name: ViaMozilla, Args: []string{"--upstream", "socks5://" + upstream}}}
 	}
@@ -324,6 +320,17 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 		logx.Info("WARP: starting the engine socks=%s", addr)
 	}
 	return addr, nil
+}
+
+// Ways are the ways the engine tries at its next start: evasion.Tunnels,
+// without IPv6 for gool.
+func Ways() []evasion.Tunnel {
+	ways := evasion.Tunnels()
+	if gool.Load() {
+		// shortcut: gool with -6 is untried, so gool goes without the IPv6 way; add it back once seen working.
+		ways = slices.DeleteFunc(ways, func(w evasion.Tunnel) bool { return w.Name == evasion.IPv6 })
+	}
+	return ways
 }
 
 // Stop ends the engine and waits for it to exit.

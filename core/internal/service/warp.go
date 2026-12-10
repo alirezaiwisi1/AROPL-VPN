@@ -72,7 +72,7 @@ var warpReadyWait = 150 * time.Second
 // an engine still without a tunnel again (connectWarpOnly), so one wait
 // must reach the last way.
 func warpLadderWait() time.Duration {
-	return max(warpReadyWait, warpReadyWait*time.Duration(len(evasion.Tunnels()))/3)
+	return max(warpReadyWait, warpReadyWait*time.Duration(len(warp.Ways()))/3)
 }
 
 // warpBesideAfter is how long "always through WARP" gives WARP's gateways
