@@ -67,7 +67,8 @@ String apkUrl(String releaseUrl, String abi) =>
 String? updateProxy(CoreStatus? status) {
   final proxy = status?.proxy;
   if (status?.state.phase != Phase.running || proxy == null) return null;
-  // In VPN mode the core opens no proxy for other apps (empty listen).
+  // In VPN mode the core opens no proxy for other apps (empty listen),
+  // unless the user shares it with other devices.
   if (proxy.loginRequired || proxy.listen.isEmpty) return null;
   return CoreLocator.listenUri(proxy.listen).authority;
 }

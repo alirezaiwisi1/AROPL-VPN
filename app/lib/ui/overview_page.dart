@@ -1450,7 +1450,13 @@ class _PhoneHome extends StatelessWidget {
                   !canSwitch &&
                   sharedWithLan(proxy.listen)) ...[
                 const SizedBox(height: 10),
-                Center(child: _LanChip(port: portOf(proxy.listen) ?? 10810)),
+                // A new network (another Wi-Fi) gives the phone a new address.
+                Center(
+                  child: _LanChip(
+                    key: ValueKey(status.networkChangedAt),
+                    port: portOf(proxy.listen) ?? 10810,
+                  ),
+                ),
               ],
               const Spacer(),
               if (settings.showAppModeSwitch && Platform.isAndroid) ...[
@@ -2660,7 +2666,7 @@ class _QuotaRing extends CustomPainter {
 /// The proxy's address on the local network, for other devices; a tap
 /// copies it.
 class _LanChip extends StatefulWidget {
-  const _LanChip({required this.port});
+  const _LanChip({super.key, required this.port});
 
   final int port;
 

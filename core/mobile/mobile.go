@@ -192,7 +192,8 @@ func Stop() {
 // or keeps it closed: the app keeps it closed in VPN mode, where the VPN
 // reaches the core through its own listener with a random password, so
 // no app on the phone (one left out of the VPN either) finds an open proxy.
-// It holds for later starts too.
+// A proxy the user shares with other devices (0.0.0.0) stays open anyway
+// (service.sharedListen). It holds for later starts too.
 func SetProxyListener(open bool) {
 	mu.Lock()
 	userProxy = open

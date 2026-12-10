@@ -42,7 +42,10 @@ func TestVPNModeKeepsSharedListener(t *testing.T) {
 		listen string
 		open   bool
 	}{{"127.0.0.1:0", false}, {"localhost:0", false}, {"", false}, {"0.0.0.0:0", true}} {
+		// Under the lock: the last engine's goroutines may still read it.
+		d.mu.Lock()
 		d.cfg.Proxy.Listen = tc.listen
+		d.mu.Unlock()
 		var logs bytes.Buffer
 		logx.SetOutput(&logs)
 		e, err := d.startEngine()
