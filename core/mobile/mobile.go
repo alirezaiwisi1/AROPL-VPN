@@ -455,8 +455,9 @@ func saveTunStarts(file string, n uint32) {
 // fakeSlice is the n-th tunnel's part of the fake range: one of its eight /18s
 // in turn. The library's map starts empty each time, so an address an app
 // cached from the last tunnel falls outside the new part: the library passes
-// it on as an address, the core refuses it as a forgotten fake, and the app
-// asks DNS again, instead of reaching whatever name the address means now.
+// it on as an address, the core serves it by its TLS hello's name or refuses
+// it as a forgotten fake (proxy.serveForgottenFake), instead of reaching
+// whatever name the address means now.
 func fakeSlice(n uint32) (network, netmask string) {
 	network, _ = tun.FakeNet()
 	a := net.ParseIP(network).To4()
