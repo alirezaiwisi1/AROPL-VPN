@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -328,5 +329,63 @@ func TestSOCKSRefusesNamesWithControlCharacters(t *testing.T) {
 	in := append([]byte{byte(len("www.example.com"))}, "www.example.com"...)
 	if host, err := readSOCKSAddr(bytes.NewReader(in), socksAtypDomain); err != nil || host != "www.example.com" {
 		t.Fatalf("a plain name: host=%q err=%v", host, err)
+	}
+}
+
+type helloOpener struct {
+	target chan string
+	first  chan []byte
+}
+
+func (o helloOpener) OpenTunnel(target string) (net.Conn, error) {
+	o.target <- target
+	ours, theirs := net.Pipe()
+	go func() {
+		buf := make([]byte, 5)
+		_, _ = io.ReadFull(theirs, buf)
+		o.first <- buf
+		theirs.Close()
+	}()
+	return ours, nil
+}
+
+// A fake address an app kept from an earlier tunnel (the TUN's rule refuses
+// it) is served by the name in its TLS hello, not refused.
+func TestSocksServerServesForgottenFakeByTLSName(t *testing.T) {
+	t.Parallel()
+
+	opener := helloOpener{target: make(chan string, 1), first: make(chan []byte, 1)}
+	server := &SOCKSServer{upstream: opener, Allow: func(host, port string) bool { return host == "v16m.tiktokcdn.com" }}
+	client, conn := net.Pipe()
+	defer client.Close()
+	go server.handleConn(conn)
+
+	reply := make([]byte, 10)
+	if _, err := client.Write([]byte{socksVersion5, 0x01, socksAuthNoAuth}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(client, reply[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Write([]byte{socksVersion5, socksCmdConnect, 0x00, socksAtypIPv4, 198, 18, 192, 51, 0x01, 0xbb}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(client, reply[:10]); err != nil {
+		t.Fatal(err)
+	}
+	if reply[1] != socksReplySuccess {
+		t.Fatalf("reply %d, want success", reply[1])
+	}
+	go func() { _ = tls.Client(client, &tls.Config{ServerName: "v16m.tiktokcdn.com"}).Handshake() }()
+	select {
+	case got := <-opener.target:
+		if got != "v16m.tiktokcdn.com:443" {
+			t.Fatalf("target %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no tunnel opened")
+	}
+	if first := <-opener.first; first[0] != 0x16 {
+		t.Fatalf("upstream got %x, want the TLS hello", first)
 	}
 }
