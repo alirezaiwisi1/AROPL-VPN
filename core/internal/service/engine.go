@@ -356,8 +356,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 // so the session does not renew it at once.
 const passReuseLeft = 10 * time.Minute
 
-// reconnectEngine wakes an engine that was connected before: a new pass
-// and session for the same server (or the one the failover moved to),
+// reconnectEngine wakes an engine that was connected before: a pass (the
+// kept one while it has passReuseLeft, else a new one) and a new session
+// for the same server (or the one the failover moved to),
 // without selecting or measuring again. idle.wakeMu is held.
 func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	auth, pass := e.upstream.Auth, e.upstream.Pass
