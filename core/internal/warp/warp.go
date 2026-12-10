@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -304,6 +305,10 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 	e.ready.Store(false)
 	e.lostAt.Store(time.Now().UnixNano())
 	ways := evasion.Tunnels()
+	if gool.Load() {
+		// shortcut: gool with -6 is untried, so gool goes without the IPv6 way; add it back once seen working.
+		ways = slices.DeleteFunc(ways, func(w evasion.Tunnel) bool { return w.Name == evasion.IPv6 })
+	}
 	if upstream != "" {
 		ways = []evasion.Tunnel{{Name: ViaMozilla, Args: []string{"--upstream", "socks5://" + upstream}}}
 	}

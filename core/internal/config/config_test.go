@@ -674,6 +674,25 @@ func TestValidateEdge(t *testing.T) {
 	}
 }
 
+// network.warp_sni is empty or a host name; a scheme, port or option-like
+// value is refused before it reaches the WARP engine's arguments.
+func TestValidateWarpSNI(t *testing.T) {
+	for _, sni := range []string{"", "chatgpt.com"} {
+		cfg := Default()
+		cfg.Network.WarpSNI = sni
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("%q: %v", sni, err)
+		}
+	}
+	for _, sni := range []string{"https://chatgpt.com", "chatgpt.com:443", "chat gpt.com", "-6"} {
+		cfg := Default()
+		cfg.Network.WarpSNI = sni
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "network.warp_sni") {
+			t.Errorf("%q: got %v, want a network.warp_sni error", sni, err)
+		}
+	}
+}
+
 // network.warp_path is read from the settings file and takes auto (or
 // nothing), direct, or mozilla; anything else is refused.
 func TestWarpPath(t *testing.T) {

@@ -93,9 +93,10 @@ func configureAPIRelay(n config.Network) error {
 		// at once when the direct connection does not get through.
 		warpActive.Store(false)
 	}
-	if warp.SetGool(n.WarpGool) {
-		// A running engine keeps its arguments: the next connection
-		// starts it again with gool or without.
+	if gool, sni := warp.SetGool(n.WarpGool), evasion.SetCustomSNI(n.WarpSNI); gool || sni {
+		// A running engine keeps its arguments and ways: the next
+		// connection starts it again with gool or without, and with the
+		// user's server name or without.
 		warpActive.Store(false)
 		warp.Default.Stop()
 	}

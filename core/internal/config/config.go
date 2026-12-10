@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/guardian"
 	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
@@ -364,6 +365,11 @@ type Network struct {
 	// the MASQUE tunnel (the engine's gool), so Cloudflare gives it an exit
 	// outside the user's country. Slower; off by default.
 	WarpGool bool `json:"warp_gool,omitempty"`
+	// WarpSNI, when set, is a server name the WARP engine's MASQUE
+	// handshake puts in its ClientHello, tried before its own ways
+	// (evasion.SetCustomSNI): one the network lets through, such as
+	// chatgpt.com. Empty by default.
+	WarpSNI string `json:"warp_sni,omitempty"`
 	// WarpAlways reaches Mozilla through WARP from the start, never
 	// directly, even on a network where Mozilla answers. With WarpEnabled.
 	WarpAlways bool `json:"warp_always,omitempty"`
@@ -889,6 +895,9 @@ func (c Config) Validate() error {
 	}
 	if err := ValidateRelay(c.Network.APIRelay); err != nil {
 		return fmt.Errorf("network.api_relay: %w", err)
+	}
+	if s := c.Network.WarpSNI; s != "" && !evasion.ValidSNI(s) {
+		return fmt.Errorf("network.warp_sni: %q is not a host name such as chatgpt.com (letters, digits, dots and hyphens; no scheme, port or space)", s)
 	}
 	switch c.Network.WarpPath {
 	case "", WarpPathAuto, WarpPathDirect, WarpPathMozilla:

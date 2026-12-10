@@ -532,6 +532,7 @@ class CoreStatus {
       warpActive = _bool(_map(j['warp'])['active']),
       warpOnly = _bool(_map(j['warp'])['only']),
       warpStarting = _bool(_map(j['warp'])['starting']),
+      warpAlways = _bool(_map(j['warp'])['always']),
       networkChangedAt = _time(j['network_changed_at']),
       confirmed = _bool(j['confirmed']),
       dataDir = _str(j['data_dir']),
@@ -592,6 +593,18 @@ class CoreStatus {
   final bool warpStarting;
   bool get warpSearching =>
       warpStarting || ((warpActive || warpOnly) && !warpReady);
+
+  /// "Always through WARP" is chosen (network.warp_always, not WARP alone).
+  final bool warpAlways;
+
+  /// The home screen's Telegram calls switch: on with "always through WARP",
+  /// and on Automatic while WARP carries the connections, where Telegram's
+  /// WARP rules and call UDP apply too (the core's warpRoute), unless the
+  /// user turned it off since the connect ([manualOff]). Never with the
+  /// user's upstream proxy, which takes WARP's place.
+  bool telegramCallsOn({bool manualOff = false}) =>
+      upstreamProxy.isEmpty &&
+      (warpAlways || (proxyOn && warpActive && !warpOnly && !manualOff));
 
   bool get systemProxySet => systemProxy == 'set';
   final bool systemProxySupported;

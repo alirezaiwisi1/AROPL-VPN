@@ -192,6 +192,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.relay, l.personalRelay),
   (SettingsSection.relay, l.sharedRelay),
   (SettingsSection.fragment, l.tlsFragment),
+  (SettingsSection.fragment, l.warpSni),
   (SettingsSection.warp, l.warp),
   (SettingsSection.warp, l.warpMode),
   (SettingsSection.warp, l.warpPath),
@@ -1136,35 +1137,53 @@ class _SettingsPageState extends State<SettingsPage> {
     return Panel(
       title: l.tlsFragment,
       icon: Icons.content_cut_rounded,
-      child: RadioGroup<String>(
-        groupValue: mode.isEmpty ? 'auto' : mode,
-        onChanged: (v) {
-          if (v == null || _saving) return;
-          _save({
-            ['network', 'hello_split']: v,
-          });
-        },
-        child: Column(
-          children: [
-            for (final (value, label, hint) in [
-              ('off', l.tlsFragmentOff, l.tlsFragmentOffHint),
-              ('auto', l.tlsFragmentAuto, l.tlsFragmentAutoHint),
-              (
-                'first-byte',
-                l.tlsFragmentFirstByte,
-                l.tlsFragmentFirstByteHint,
-              ),
-              ('sni', l.tlsFragmentSni, l.tlsFragmentSniHint),
-              ('record', l.tlsFragmentRecord, l.tlsFragmentRecordHint),
-            ])
-              RadioListTile<String>(
-                value: value,
-                title: Text(label),
-                subtitle: Text(hint),
-                contentPadding: EdgeInsets.zero,
-              ),
-          ],
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RadioGroup<String>(
+            groupValue: mode.isEmpty ? 'auto' : mode,
+            onChanged: (v) {
+              if (v == null || _saving) return;
+              _save({
+                ['network', 'hello_split']: v,
+              });
+            },
+            child: Column(
+              children: [
+                for (final (value, label, hint) in [
+                  ('off', l.tlsFragmentOff, l.tlsFragmentOffHint),
+                  ('auto', l.tlsFragmentAuto, l.tlsFragmentAutoHint),
+                  (
+                    'first-byte',
+                    l.tlsFragmentFirstByte,
+                    l.tlsFragmentFirstByteHint,
+                  ),
+                  ('sni', l.tlsFragmentSni, l.tlsFragmentSniHint),
+                  ('record', l.tlsFragmentRecord, l.tlsFragmentRecordHint),
+                ])
+                  RadioListTile<String>(
+                    value: value,
+                    title: Text(label),
+                    subtitle: Text(hint),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          // network.warp_sni: tried first by the WARP engine when set.
+          _TextSetting(
+            label: l.warpSni,
+            hint: l.warpSniHint,
+            value: _str(['network', 'warp_sni']),
+            validator: (v) => v.trim().isEmpty || validSni(v.trim())
+                ? null
+                : l.warpSniInvalid,
+            onSave: (v) => _save({
+              ['network', 'warp_sni']: v.trim(),
+            }),
+          ),
+        ],
       ),
     );
   }
