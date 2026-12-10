@@ -333,6 +333,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			logx.Warn("saving proxy selection failed path=%s err=%s", d.paths.Selection, logx.Err(err))
 		}
 	}
+	upstream.Auth, upstream.Pass = auth, pass // kept for the next wake (reconnectEngine)
 	e.upstream, e.connected = upstream, true
 	e.idle.mu.Lock()
 	e.selected, e.selectionSource = selected, selectionSource
@@ -350,15 +351,29 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	return controller, nil
 }
 
-// reconnectEngine wakes an engine that was connected before: a new pass
-// and session for the same server (or the one the failover moved to),
+// passReuseLeft is how much validity a kept pass needs for a wake to use
+// it rather than fetch a new one: more than the controller's renewal lead,
+// so the session does not renew it at once.
+const passReuseLeft = 10 * time.Minute
+
+// reconnectEngine wakes an engine that was connected before: a pass (the
+// kept one while it has passReuseLeft, else a new one) and a new session
+// for the same server (or the one the failover moved to),
 // without selecting or measuring again. idle.wakeMu is held.
 func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
-	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
-	cancel()
-	if err != nil {
-		return nil, err
+	auth, pass := e.upstream.Auth, e.upstream.Pass
+	if pass == nil || time.Until(pass.ExpiresAt()) < passReuseLeft {
+		passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+		var err error
+		auth, pass, err = d.pool.AcquirePass(passCtx, e.upstream.Guardian)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		// No Guardian round: where it is filtered, it alone sent the wake
+		// through WARP.
+		logx.Info("reusing the Mozilla pass until it expires proxy_pass_exp=%s", pass.ExpiresAt().Format(time.RFC3339))
 	}
 	if e.upstream.Failover != nil {
 		if selected, _ := e.selection(); selected.Addr != "" && selected.Addr != e.upstream.Server.Addr {
@@ -371,7 +386,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	cfg.Auth, cfg.Pass = auth, pass
 	cfg.Transports = e.wakeTransports()
 	controller, err := proxy.NewController(cfg)
+	e.upstream.Auth, e.upstream.Pass = auth, pass
 	if err != nil {
+		e.upstream.Pass = nil // refused, maybe: the next wake fetches a new one
 		if next, ok := cfg.Failover.Failed(cfg.Location, fallbackList(cfg.Fallback), cfg.Server, err); ok {
 			e.serverSwitched(next)
 		}

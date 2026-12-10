@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,7 +50,8 @@ var (
 // While WARP carries the connections and looks for its tunnel again, the
 // sessions through it are not counted dead by their keepalive.
 func init() {
-	proxy.SetUpstreamPathDown(func() bool { return warpActive.Load() && !warp.Default.Ready() })
+	// Not for Mozilla's data directly (connectSplit): WARP is not its path.
+	proxy.SetUpstreamPathDown(func() bool { return warpActive.Load() && !proxy.DirectData() && !warp.Default.Ready() })
 }
 
 // warpHeadStart is how long a direct connection is given before the WARP
@@ -119,12 +121,12 @@ func warpPathAuto(n config.Network) bool {
 // warpOnly reports whether everything goes through WARP alone, never
 // Mozilla (network.warp_only).
 func warpOnly(n config.Network) bool {
-	return (n.WarpOnly || (n.WarpAlways && warpOnlyFallback.Load())) && warp.Available()
+	return (n.WarpOnly || (warpOnlyFallback.Load() && warpWanted(n))) && warp.Available()
 }
 
-// warpOnlyFallback: on "always through WARP", WARP came up but Mozilla did
-// not answer through it, so WARP alone is used until the next connect or
-// network change (clearWarpFallback).
+// warpOnlyFallback: on "always through WARP" or Automatic, WARP came up but
+// Mozilla did not answer through it, so WARP alone is used until the next
+// connect or network change (clearWarpFallback).
 var warpOnlyFallback atomic.Bool
 
 // warpFallbackRetry is how long WARP alone stands in for "always through
@@ -156,10 +158,11 @@ func clearWarpFallback(n config.Network) {
 	}
 }
 
-// fallBackToWarpOnly switches "always through WARP" to WARP alone; false
-// when it does not apply (another mode, or WARP itself is not up).
+// fallBackToWarpOnly switches "always through WARP", or Automatic once it
+// went to WARP, to WARP alone; false when it does not apply (WARP off, or
+// not up).
 func fallBackToWarpOnly(n config.Network) bool {
-	if !warpAlways(n) || !warpActive.Load() || warpOnlyFallback.Swap(true) {
+	if !warpWanted(n) || !warpActive.Load() || warpOnlyFallback.Swap(true) {
 		return false
 	}
 	warpOnlyFallbackAt.Store(time.Now().UnixNano())
@@ -236,10 +239,16 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 	}
 	memory := evasion.NetworkMemory()
 	network := d.operator(ctx).key
-	if d.directBlockedHere() || d.warpNeededRecently() || memory.Needed(warpDir(), network) {
+	// An unknown network ("") inherits no other network's memory.
+	if d.directBlockedHere() || d.warpNeededRecently(network) || network != "" && memory.Needed(warpDir(), network) {
 		logx.Info("WARP: WARP was needed lately; connecting through it network=%q", network)
 		if d.useWarp(ctx, n, warpReadyWait) {
-			return connect(ctx)
+			c, err := d.connectSplit(ctx, connect)
+			if err == nil || ctx.Err() != nil {
+				return c, err
+			}
+			logx.Warn("WARP: Mozilla did not connect through WARP on a network that needed it; trying directly err=%s", logx.Err(err))
+			dropWarp(n)
 		}
 		d.warpNeededAt.Store(0) // WARP broke here: try direct too
 		d.directBlocked.Store(0)
@@ -289,8 +298,49 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 		return nil, err
 	}
 	memory.Note(warpDir(), network)
-	d.warpNeededAt.Store(time.Now().UnixNano())
+	d.noteWarpNeeded(network)
+	return d.connectSplit(ctx, connect)
+}
+
+// connectSplit connects through WARP with Mozilla's data directly and only
+// the control plane (token, pass) through WARP: Mozilla's HTTP/2 inside
+// WARP's is TCP in TCP, slow for streams. Where the data did not connect so
+// on this network, and when this try fails, the data goes through WARP too,
+// as before.
+func (d *Daemon) connectSplit(ctx context.Context, connect func(context.Context) (*proxy.Controller, error)) (*proxy.Controller, error) {
+	here := d.networkChanges.Load() + 1
+	if d.dataChainAt.Load() != here {
+		proxy.SetDirectData(true)
+		logx.Info("Mozilla data goes directly; only the control plane goes through WARP")
+		c, err := connect(ctx)
+		if ctx.Err() != nil || err == nil && proxy.DirectData() {
+			return c, err
+		}
+		d.dataChainAt.Store(here)
+		if err == nil {
+			return c, nil // its dial went through WARP instead (said there)
+		}
+		logx.Warn("Mozilla did not connect with its data directly; sending it through WARP too err=%s", logx.Err(err))
+	}
+	proxy.SetDirectData(false)
+	logx.Info("Mozilla data goes through WARP too, as the control plane does")
 	return connect(ctx)
+}
+
+// warpNetKey names the network for warpNeededOn: this network change and
+// its operator, "" when the operator cannot be told.
+func (d *Daemon) warpNetKey(network string) string {
+	if network == "" {
+		return ""
+	}
+	return strconv.FormatUint(d.networkChanges.Load(), 10) + "|" + network
+}
+
+// noteWarpNeeded records that Mozilla needed WARP now, on network.
+func (d *Daemon) noteWarpNeeded(network string) {
+	key := d.warpNetKey(network)
+	d.warpNeededOn.Store(&key)
+	d.warpNeededAt.Store(time.Now().UnixNano())
 }
 
 // warpNeededFor is how long Mozilla needing WARP is remembered; after it a
@@ -298,10 +348,12 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 // carries the connections until then.
 const warpNeededFor = 30 * time.Minute
 
-// warpNeededRecently reports Mozilla came through WARP within warpNeededFor.
-func (d *Daemon) warpNeededRecently() bool {
-	at := d.warpNeededAt.Load()
-	return at != 0 && time.Since(time.Unix(0, at)) < warpNeededFor
+// warpNeededRecently reports Mozilla came through WARP within warpNeededFor
+// on this network (the same network change and operator, which is known).
+func (d *Daemon) warpNeededRecently(network string) bool {
+	at, on := d.warpNeededAt.Load(), d.warpNeededOn.Load()
+	return at != 0 && on != nil && *on != "" && *on == d.warpNetKey(network) &&
+		time.Since(time.Unix(0, at)) < warpNeededFor
 }
 
 // directBlockedHere reports that this network's reconnect found Mozilla

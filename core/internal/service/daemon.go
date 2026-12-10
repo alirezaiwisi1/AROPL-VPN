@@ -250,9 +250,16 @@ type Daemon struct {
 	// older network stops (reconnectOnNewNetwork).
 	networkChanges atomic.Uint64
 	// warpNeededAt is when Mozilla last came through WARP on Automatic
-	// (Unix ns, 0: never): for warpNeededFor the connects, and network
-	// changes, keep to WARP with no direct try (warpNeededRecently).
+	// (Unix ns, 0: never): for warpNeededFor the connects on that network
+	// keep to WARP with no direct try (warpNeededRecently).
 	warpNeededAt atomic.Int64
+	// warpNeededOn is the network warpNeededAt was noted on (warpNetKey):
+	// another network, or one that cannot be told, does not inherit it.
+	warpNeededOn atomic.Pointer[string]
+	// dataChainAt is 1 + the network change on which Mozilla's data did not
+	// connect directly beside WARP (connectSplit): it goes through WARP at
+	// once there.
+	dataChainAt atomic.Uint64
 	// directBlocked is 1 + the network change on which Mozilla's session
 	// did not reconnect directly (reconnectOnNewNetwork): the connect that
 	// follows on that network goes through WARP at once; on the next

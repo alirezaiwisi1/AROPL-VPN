@@ -172,8 +172,12 @@ class CoreService : VpnService() {
                 // VALIDATED flipping back on the same network is no change: it
                 // flickers where Google's check is blocked, and a change starts
                 // WARP again, which cuts every UDP flow (a call's audio).
+                // Or another network than the core last heard of: a switch
+                // while the VPN was off (modem to SIM) reached no one, and the
+                // core would take the new network for the old one.
                 val changed = (current != null && current != network) ||
                     (current == null && lost) ||
+                    (current == null && reportedNetwork != null && reportedNetwork != network) ||
                     (reportedDown != !available)
                 // Only for another network: a signal or bandwidth update needs no binder call.
                 if (current != network) setUnderlyingNetworks(arrayOf(network))
@@ -184,6 +188,7 @@ class CoreService : VpnService() {
                     mobile.Mobile.networkChanged(available)
                     reportedDown = !available
                 }
+                reportedNetwork = network
                 if (offline != !available) {
                     offline = !available
                     refreshNotification()
@@ -891,6 +896,10 @@ class CoreService : VpnService() {
         /** The core was last told that no network is connected. */
         @Volatile
         private var reportedDown = false
+
+        /** The network the core was last told of (null: none yet in this process). */
+        @Volatile
+        private var reportedNetwork: Network? = null
 
         /** The VPN is on: the service runs. */
         @Volatile
