@@ -1299,7 +1299,7 @@ class _PhoneHome extends StatelessWidget {
               ),
               if (Platform.isAndroid && status.warpAvailable) ...[
                 const SizedBox(height: 10),
-                _TelegramCallMode(core: core, palette: p),
+                _TelegramCallMode(core: core, status: status, palette: p),
               ],
               const SizedBox(height: 8),
               if (connected)
@@ -1781,11 +1781,19 @@ class _PhoneHome extends StatelessWidget {
 
 /// The home screen's Telegram call switch: on is "always through WARP"
 /// (WARP alone when Mozilla does not answer through it), off is Automatic.
-/// Telegram's WARP rules and its call UDP apply only while WARP carries.
+/// Telegram's WARP rules and its call UDP apply only while WARP carries,
+/// which Automatic's fallback to WARP does too: the switch shows that as on
+/// (CoreStatus.telegramCallsOn) without saving anything, so the connection
+/// is left as it is.
 class _TelegramCallMode extends StatefulWidget {
-  const _TelegramCallMode({required this.core, required this.palette});
+  const _TelegramCallMode({
+    required this.core,
+    required this.status,
+    required this.palette,
+  });
 
   final CoreController core;
+  final CoreStatus status;
   final _HomePalette palette;
 
   @override
@@ -1794,43 +1802,32 @@ class _TelegramCallMode extends StatefulWidget {
 
 class _TelegramCallModeState extends State<_TelegramCallMode> {
   bool _saving = false;
-  bool? _enabled;
-  // The user's upstream proxy takes WARP's place in the core: no WARP.
-  bool _blocked = false;
+  // Turned off by the user while Automatic went through WARP: it stays off
+  // until the next connect.
+  bool _manualOff = false;
+  // What a save asked for, shown until the status says so.
+  bool? _wanted;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_readMode());
-  }
-
-  Future<void> _readMode() async {
-    try {
-      final config = await widget.core.settings();
-      final network = config['network'];
-      final net = network is Map<String, Object?>
-          ? network
-          : const <String, Object?>{};
-      final blocked = net['upstream_proxy_enabled'] == true;
-      final on =
-          !blocked &&
-          net['warp_enabled'] == true &&
-          net['warp_always'] == true &&
-          net['warp_only'] != true;
-      if (mounted) {
-        setState(() {
-          _enabled = on;
-          _blocked = blocked;
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _enabled = false);
-    }
+  void didUpdateWidget(_TelegramCallMode old) {
+    super.didUpdateWidget(old);
+    if (!old.status.proxyOn && widget.status.proxyOn) _manualOff = false;
+    if (_wanted == widget.status.warpAlways) _wanted = null;
   }
 
   Future<void> _setEnabled(bool enabled) async {
-    setState(() => _saving = true);
-    await runShowingErrors(
+    final s = widget.status;
+    if (!s.warpAlways && s.telegramCallsOn() && (!enabled || _manualOff)) {
+      // Automatic through WARP: only what the switch shows changes.
+      setState(() => _manualOff = !enabled);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _manualOff = !enabled;
+      _wanted = enabled;
+    });
+    final ok = await runShowingErrors(
       context,
       () => widget.core.editSettings((config) {
         final network = config['network'];
@@ -1844,20 +1841,28 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
         }
       }),
     );
-    await _readMode();
-    if (mounted) setState(() => _saving = false);
+    if (mounted) {
+      setState(() {
+        _saving = false;
+        if (!ok) _wanted = null;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
     final isPersian = Localizations.localeOf(context).languageCode == 'fa';
-    final enabled = _enabled ?? false;
+    final status = widget.status;
+    final enabled = _wanted ?? status.telegramCallsOn(manualOff: _manualOff);
+    final blocked = status.upstreamProxy.isNotEmpty;
     final title = isPersian ? 'تماس گروهی تلگرام' : 'Telegram group calls';
-    final hint = _blocked
+    final hint = blocked
         ? (isPersian
               ? 'با پروکسی بالادستی کار نمی‌کند'
               : 'Not with an upstream proxy')
+        : enabled && !(_wanted ?? status.warpAlways)
+        ? (isPersian ? 'خودکار، الان از WARP' : 'Automatic, through WARP now')
         : enabled
         ? (isPersian
               ? 'همه از WARP؛ اگر Mozilla جواب ندهد، فقط WARP'
@@ -1916,7 +1921,7 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
               ),
             ),
             const SizedBox(width: 8),
-            if (_saving || _enabled == null)
+            if (_saving)
               SizedBox(
                 width: 22,
                 height: 22,
@@ -1928,7 +1933,7 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
             else
               Switch.adaptive(
                 value: enabled,
-                onChanged: _blocked ? null : (value) => _setEnabled(value),
+                onChanged: blocked ? null : (value) => _setEnabled(value),
               ),
           ],
         ),

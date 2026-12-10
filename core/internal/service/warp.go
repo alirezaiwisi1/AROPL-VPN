@@ -579,6 +579,7 @@ func warpStatus(n config.Network) WarpStatus {
 		Active:    warpActive.Load(),
 		Ready:     warp.Default.Ready() || beside() && warp.Via.Ready(),
 		Starting:  warpStarting.Load(),
+		Always:    warpAlways(n) && !n.WarpOnly,
 	}
 }
 

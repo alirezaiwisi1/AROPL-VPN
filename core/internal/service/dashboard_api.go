@@ -1119,4 +1119,7 @@ type WarpStatus struct {
 	// Starting: a connection waits for WARP to come up (a search on a new
 	// network can take a minute or two).
 	Starting bool `json:"starting,omitempty"`
+	// Always: "always through WARP" is chosen (network.warp_always, not
+	// WARP alone): the home screen's Telegram calls switch is on.
+	Always bool `json:"always,omitempty"`
 }

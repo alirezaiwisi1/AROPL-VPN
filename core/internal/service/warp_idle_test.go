@@ -488,3 +488,18 @@ func TestWarpSNISavedWithGool(t *testing.T) {
 		t.Fatal("unchanged settings stopped the engine")
 	}
 }
+
+// The status says "always through WARP" for the Telegram calls switch, but
+// not for WARP alone or with WARP off.
+func TestWarpStatusAlways(t *testing.T) {
+	d := warpOff(t)
+	n := d.cfg.Network
+	for _, c := range []struct {
+		always, only, enabled, want bool
+	}{{true, false, true, true}, {true, true, true, false}, {true, false, false, false}, {false, false, true, false}} {
+		n.WarpAlways, n.WarpOnly, n.WarpEnabled = c.always, c.only, c.enabled
+		if got := warpStatus(n).Always; got != c.want {
+			t.Errorf("%+v: always=%t", c, got)
+		}
+	}
+}
