@@ -2158,6 +2158,35 @@ void main() {
     );
     expect(selected('sni'), isTrue);
 
+    // Custom WARP SNI is its own option; its field shows only when picked.
+    Map<String, Object?> network() =>
+        api.config['network'] as Map<String, Object?>;
+    final field = find.widgetWithText(TextField, 'Custom WARP SNI (MASQUE)');
+    expect(field, findsNothing);
+    final custom = find.text('Custom WARP SNI (MASQUE)');
+    await tester.ensureVisible(custom);
+    await tester.pumpAndSettle();
+    await tester.tap(custom);
+    await tester.pumpAndSettle();
+    expect(selected('custom'), isTrue);
+    expect(network()['hello_split'], 'sni');
+    await tester.enterText(field, 'chatgpt.com');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(network()['warp_sni'], 'chatgpt.com');
+    expect(selected('custom'), isTrue);
+
+    // Automatic again in one tap, and the custom SNI is dropped.
+    final auto = find.text('Automatic');
+    await tester.ensureVisible(auto);
+    await tester.pumpAndSettle();
+    await tester.tap(auto);
+    await tester.pumpAndSettle();
+    expect(network()['hello_split'], 'auto');
+    expect(network()['warp_sni'], '');
+    expect(selected('auto'), isTrue);
+    expect(field, findsNothing);
+
     await tester.pumpWidget(const SizedBox());
     core.dispose();
   });
