@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
+	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
@@ -457,5 +458,33 @@ func TestBlockedDirectlyConnectsThroughWarpFirst(t *testing.T) {
 	})
 	if err != nil || calls != 1 || !throughWarp {
 		t.Fatalf("err=%v calls=%d throughWarp=%t", err, calls, throughWarp)
+	}
+}
+
+// A save that turns gool on and sets the WARP server name applies both: the
+// running engine stops, and its next start has the "custom" way first; the
+// same settings again leave a running engine alone.
+func TestWarpSNISavedWithGool(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	t.Cleanup(func() { warp.SetGool(false); evasion.SetCustomSNI("") })
+	n := d.cfg.Network
+	n.WarpGool, n.WarpSNI = true, "chatgpt.com"
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if warp.Default.Address() != "" || warpActive.Load() {
+		t.Fatal("the engine kept running on its old ways")
+	}
+	if ways := evasion.Tunnels(); ways[0].Name != "custom" || ways[0].Args[1] != "chatgpt.com" {
+		t.Fatalf("ways %v", ways)
+	}
+	if _, err := warp.Default.StartWith(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if warp.Default.Address() == "" {
+		t.Fatal("unchanged settings stopped the engine")
 	}
 }
