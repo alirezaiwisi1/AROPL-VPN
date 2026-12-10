@@ -3170,7 +3170,9 @@ class _BatteryNoticeState extends State<_BatteryNotice> {
       if (!opened) return;
       widget.settings.update(batteryPromptDone: true);
       if (mounted) setState(() {});
-    }, onError: (_) => _opened = false);
+    }, onError: (_) {
+      _opened = false;
+    });
   }
 
   @override
