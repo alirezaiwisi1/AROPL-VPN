@@ -939,6 +939,10 @@ class CoreService : VpnService() {
                 if (onComplete != null) pendingStartCallbacks.remove(onComplete)
                 throw e
             }
+            // Started from the app too: the widget and tile show "connecting",
+            // so a tap on them cancels this start rather than seeming to turn on.
+            QuickTile.refresh(context)
+            ConnectWidget.updateAll(context)
         }
 
         /** Ends the VPN's tunnel and its device, and the core's side of it. */

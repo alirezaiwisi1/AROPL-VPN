@@ -138,7 +138,8 @@ func LocalAddress(host string) bool {
 // warpWay opens a connection through WARP alone while WARP carries the
 // connections (SetWarpDial); nil otherwise, and the rules that send a
 // connection through WARP send it through Mozilla instead. ready reports
-// whether WARP has its tunnel now.
+// whether WARP has its tunnel now; nil when Mozilla itself goes through
+// WARP, and a WARP site then waits for WARP (dial) instead.
 type warpWay struct {
 	dial  func(ctx context.Context, network, address string) (net.Conn, error)
 	ready func() bool

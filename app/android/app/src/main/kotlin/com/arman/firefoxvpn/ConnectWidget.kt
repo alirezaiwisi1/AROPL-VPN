@@ -102,6 +102,7 @@ class ConnectWidget : AppWidgetProvider() {
 
         private fun current(context: Context): Shown {
             val state = when {
+                CoreService.isStarting -> CONNECTING
                 !CoreService.on -> OFF
                 CoreService.connected -> CONNECTED
                 else -> CONNECTING

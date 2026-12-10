@@ -75,7 +75,7 @@ func logCrashes(reports map[string]string) {
 		} else if name == crashApp {
 			// A crash, an exit Android recorded, or why the VPN went off
 			// while the core did not run (CrashReport.noteOrKeep).
-			logx.Warn("the app's report from the last run follows file=%s lines=%d", name, len(lines))
+			logx.Warn("the app's report from while the core did not run follows file=%s lines=%d", name, len(lines))
 		} else {
 			logx.Warn("the last run ended in a crash; its report follows file=%s lines=%d", name, len(lines))
 		}

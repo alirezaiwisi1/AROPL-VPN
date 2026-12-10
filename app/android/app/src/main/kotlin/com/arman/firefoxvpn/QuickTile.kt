@@ -46,7 +46,8 @@ class QuickTile : TileService() {
 
     private fun show() {
         val tile = qsTile ?: return
-        tile.state = if (CoreService.on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        // Connecting shows as on: a tap then cancels it (onClick).
+        tile.state = if (CoreService.on || CoreService.isStarting) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
     }
 
