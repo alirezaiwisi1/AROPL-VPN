@@ -389,3 +389,56 @@ func TestSocksServerServesForgottenFakeByTLSName(t *testing.T) {
 		t.Fatalf("upstream got %x, want the TLS hello", first)
 	}
 }
+
+// A forgotten fake address is served only on HTTPS's port and only by a name
+// the VPN carries: on another port it is refused at once (a server-first
+// protocol would otherwise wait out helloWait), and a hello naming a site
+// the VPN does not carry opens nothing.
+func TestSocksServerForgottenFakeRefusals(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name string
+		port [2]byte
+		sni  string // sent after a success reply
+	}{{"mail port", [2]byte{0x00, 143}, ""}, {"name not carried", [2]byte{0x01, 0xbb}, "blocked.example"}} {
+		opener := helloOpener{target: make(chan string, 1), first: make(chan []byte, 1)}
+		server := &SOCKSServer{upstream: opener, Allow: func(host, port string) bool { return host == "v16m.tiktokcdn.com" }}
+		client, conn := net.Pipe()
+		done := make(chan struct{})
+		go func() { server.handleConn(conn); close(done) }()
+
+		reply := make([]byte, 10)
+		_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := client.Write([]byte{socksVersion5, 0x01, socksAuthNoAuth}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(client, reply[:2]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Write([]byte{socksVersion5, socksCmdConnect, 0x00, socksAtypIPv4, 198, 18, 192, 51, c.port[0], c.port[1]}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(client, reply[:10]); err != nil {
+			t.Fatalf("%s: %v (held, not refused at once)", c.name, err)
+		}
+		if c.sni == "" {
+			if reply[1] != socksReplyNotAllow {
+				t.Fatalf("%s: reply %d, want %d", c.name, reply[1], socksReplyNotAllow)
+			}
+		} else {
+			go func() { _ = tls.Client(client, &tls.Config{ServerName: c.sni}).Handshake() }()
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: connection held", c.name)
+		}
+		select {
+		case got := <-opener.target:
+			t.Fatalf("%s: opened %q", c.name, got)
+		default:
+		}
+		client.Close()
+	}
+}

@@ -296,7 +296,14 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _load() async {
     try {
       final config = await _core.settings();
-      if (mounted) setState(() => _config = config);
+      // A Custom WARP SNI pick that was never saved (or was saved empty, or
+      // reset) no longer shows: the list shows what the core holds.
+      if (mounted) {
+        setState(() {
+          _config = config;
+          _customSni = false;
+        });
+      }
     } on CoreApiException catch (e) {
       if (mounted) showError(context, e.message);
     } on CoreUnavailable {

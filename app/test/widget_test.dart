@@ -2176,6 +2176,24 @@ void main() {
     expect(network()['warp_sni'], 'chatgpt.com');
     expect(selected('custom'), isTrue);
 
+    // Saved empty, the custom SNI is gone: the list shows the mode in force.
+    await tester.enterText(field, '');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(network()['warp_sni'], '');
+    expect(selected('sni'), isTrue);
+    expect(field, findsNothing);
+
+    // Picked again for the next step.
+    await tester.ensureVisible(custom);
+    await tester.pumpAndSettle();
+    await tester.tap(custom);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'chatgpt.com');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(selected('custom'), isTrue);
+
     // Automatic again in one tap, and the custom SNI is dropped.
     final auto = find.text('Automatic');
     await tester.ensureVisible(auto);

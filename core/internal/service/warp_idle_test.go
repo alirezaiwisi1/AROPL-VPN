@@ -503,3 +503,15 @@ func TestWarpStatusAlways(t *testing.T) {
 		}
 	}
 }
+
+// WARP alone waits for the ways its engine really tries: gool goes without
+// the IPv6 one, so it waits one way less.
+func TestWarpLadderWaitCountsTheEngineWays(t *testing.T) {
+	t.Cleanup(func() { warp.SetGool(false) })
+	warp.SetGool(false)
+	plain := warpLadderWait()
+	warp.SetGool(true)
+	if got, want := warpLadderWait(), plain*5/6; got != want {
+		t.Fatalf("gool waits %s, want %s (plain %s)", got, want, plain)
+	}
+}
