@@ -198,9 +198,10 @@ func TestWaitReady(t *testing.T) {
 	}
 }
 
-// The built-in ladder is plain, fragment, sni with those flags. A start on
-// the way remembered for the network that finds no gateway drops back to
-// plain (with today's arguments exactly), then the rest of the ladder.
+// The built-in ladder is plain, fragment, sni, chatgpt, chatgpt-fragment,
+// ipv6 with those flags. A start on the way remembered for the network that
+// finds no gateway drops back to plain (with today's arguments exactly),
+// then the rest of the ladder.
 func TestSuperviseLadderFromRemembered(t *testing.T) {
 	dir := t.TempDir()
 	mem := evasion.NetworkMemory()
@@ -225,7 +226,7 @@ func TestSuperviseLadderFromRemembered(t *testing.T) {
 	if e.Way() != "fragment" {
 		t.Fatalf("started on %q", e.Way())
 	}
-	time.Sleep(1500 * time.Millisecond) // three runs of 300 ms, then a 2 s wait
+	time.Sleep(2500 * time.Millisecond) // six runs of 300 ms, then a 2 s wait
 	e.Stop()
 	var runs []string
 	for _, l := range e.Info().Lines {
@@ -234,7 +235,8 @@ func TestSuperviseLadderFromRemembered(t *testing.T) {
 		}
 	}
 	plain := "--masque --h2 --bind " + addr
-	want := []string{plain + " --fragment", plain, plain + " --fragment --masque-sni consumer-masque.cloudflareclient.com"}
+	want := []string{plain + " --fragment", plain, plain + " --fragment --masque-sni consumer-masque.cloudflareclient.com",
+		plain + " --masque-sni chatgpt.com", plain + " --fragment --masque-sni chatgpt.com", plain + " -6"}
 	if fmt.Sprint(runs) != fmt.Sprint(want) {
 		t.Fatalf("ladder:\n got %q\nwant %q", runs, want)
 	}
@@ -245,5 +247,16 @@ func TestSuperviseLadderFromRemembered(t *testing.T) {
 	defer SetGool(false)
 	if a := engineArgs("127.0.0.1:1", evasion.Tunnel{}); strings.Join(a, " ") != "--gool --h2 --bind 127.0.0.1:1" {
 		t.Fatalf("gool args %q", a)
+	}
+	// Gool goes without the IPv6 way, its other ways in their places.
+	if _, err := e.StartWith(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, w := range *e.ways.Load() {
+		names = append(names, w.Name)
+	}
+	if got := strings.Join(names, " "); got != "plain fragment sni chatgpt chatgpt-fragment" {
+		t.Fatalf("gool ways %q", got)
 	}
 }

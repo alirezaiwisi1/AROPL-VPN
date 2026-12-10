@@ -61,10 +61,19 @@ var (
 	prewarmWarp   = func(d *Daemon, ctx context.Context) error { _, err := d.startWarp(ctx); return err }
 )
 
-// warpReadyWait bounds the wait for the engine: on a network where its
-// last gateway no longer answers it tries three ways, up to 45 s each.
-// Tests change it.
+// warpReadyWait bounds one wait for the engine: on a network where its
+// last gateway no longer answers, three ways at up to 45 s each. The
+// engine goes on to the next ways after it, for the next wait. Tests
+// change it.
 var warpReadyWait = 150 * time.Second
+
+// warpLadderWait is warpReadyWait stretched over every way the engine has
+// (warpReadyWait is sized for three): for WARP alone, whose next try starts
+// an engine still without a tunnel again (connectWarpOnly), so one wait
+// must reach the last way.
+func warpLadderWait() time.Duration {
+	return max(warpReadyWait, warpReadyWait*time.Duration(len(evasion.Tunnels()))/3)
+}
 
 // warpBesideAfter is how long "always through WARP" gives WARP's gateways
 // directly before Mozilla directly with WARP inside it, in a race on a
@@ -897,7 +906,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	if _, err := d.startWarp(ctx); err != nil {
 		return nil, err
 	}
-	wait, cancel := context.WithTimeout(ctx, warpReadyWait)
+	wait, cancel := context.WithTimeout(ctx, warpLadderWait())
 	defer cancel()
 	if err := warp.Default.WaitReady(wait); err != nil {
 		return nil, fmt.Errorf("WARP did not connect: %w", err)

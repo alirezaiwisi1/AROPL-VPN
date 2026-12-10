@@ -1052,6 +1052,16 @@ class AppLocalizationsVi extends AppLocalizations {
   String get tlsFragmentOffHint => 'Kết nối TLS thông thường';
 
   @override
+  String get warpSni => 'Custom WARP SNI (MASQUE)';
+
+  @override
+  String get warpSniHint => 'e.g. chatgpt.com — empty = default';
+
+  @override
+  String get warpSniInvalid =>
+      'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, without https://, a port or spaces.';
+
+  @override
   String get sectionBypass => 'Nếu Mozilla bị chặn';
 
   @override

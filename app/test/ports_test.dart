@@ -18,6 +18,24 @@ void main() {
     expect(validPort(70000), isFalse);
   });
 
+  test('takes a host name for the WARP server name, nothing else', () {
+    for (final ok in ['chatgpt.com', 'a.b-c.d1', 'localhost']) {
+      expect(validSni(ok), isTrue, reason: ok);
+    }
+    for (final bad in [
+      '',
+      'https://chatgpt.com',
+      'chatgpt.com:443',
+      'chat gpt.com',
+      '-6',
+      'a..b',
+      'chatgpt.com.',
+      '${'a.' * 126}ab',
+    ]) {
+      expect(validSni(bad), isFalse, reason: bad);
+    }
+  });
+
   test('suggests a free port after a taken one', () async {
     final taken = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(taken.close);

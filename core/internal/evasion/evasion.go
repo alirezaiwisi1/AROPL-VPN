@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
+	"sync/atomic"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
 )
@@ -125,27 +127,67 @@ type Tunnel struct {
 // Tunnels are the ways the WARP engine reaches its gateways, in the order
 // they are tried when none answers. The built-in profile's: the engine's
 // own way, then the ClientHello in pieces (for a firewall that resets one
-// whose name it reads), then that with the WARP client's own server name.
+// whose name it reads), then that with the WARP client's own server name;
+// then a server name the firewall lets through (Iran resets
+// www.cloudflare.com over IPv4, not chatgpt.com), whole and in pieces, and
+// IPv6, where it resets none. New ways go at the end: ways.json keeps them
+// by name, and a network keeps the way that worked there. The user's own
+// server name (SetCustomSNI), when set, comes first.
 func Tunnels() []Tunnel {
+	var out []Tunnel
+	if name := customSNI.Load(); name != nil && *name != "" {
+		out = append(out, Tunnel{Name: "custom", Args: []string{"--masque-sni", *name}})
+	}
 	if p, ok := active.(interface {
 		Tunnels() []struct {
 			Name      string
 			Args, Env []string
 		}
 	}); ok {
-		var out []Tunnel
+		n := len(out)
 		for _, t := range p.Tunnels() {
 			out = append(out, Tunnel{Name: t.Name, Args: t.Args, Env: t.Env})
 		}
-		if len(out) > 0 {
+		if len(out) > n {
 			return out
 		}
 	}
-	return []Tunnel{
-		{Name: "plain"},
-		{Name: "fragment", Args: []string{"--fragment"}},
-		{Name: "sni", Args: []string{"--fragment", "--masque-sni", "consumer-masque.cloudflareclient.com"}},
+	return append(out,
+		Tunnel{Name: "plain"},
+		Tunnel{Name: "fragment", Args: []string{"--fragment"}},
+		Tunnel{Name: "sni", Args: []string{"--fragment", "--masque-sni", "consumer-masque.cloudflareclient.com"}},
+		Tunnel{Name: "chatgpt", Args: []string{"--masque-sni", "chatgpt.com"}},
+		Tunnel{Name: "chatgpt-fragment", Args: []string{"--fragment", "--masque-sni", "chatgpt.com"}},
+		Tunnel{Name: IPv6, Args: []string{"-6"}},
+	)
+}
+
+// IPv6 names the way over IPv6 alone.
+const IPv6 = "ipv6"
+
+// customSNI is network.warp_sni: the server name of the "custom" way.
+var customSNI atomic.Pointer[string]
+
+// SetCustomSNI sets the server name the "custom" way puts in its ClientHello
+// ("" for none; an invalid one counts as ""), and reports whether
+// that changed. Tunnels read at the engine's next start.
+func SetCustomSNI(name string) bool {
+	if !ValidSNI(name) {
+		name = ""
 	}
+	old := customSNI.Swap(&name)
+	return (old == nil && name != "") || (old != nil && *old != name)
+}
+
+// sniPattern is a host name: dot-separated labels of letters, digits and
+// inner hyphens. No scheme, port, space, or leading hyphen, so the value
+// can never read as one of the engine's options.
+var sniPattern = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// ValidSNI reports whether name is a host name the "custom" way may use
+// (config.Validate checks network.warp_sni with it).
+func ValidSNI(name string) bool {
+	return len(name) <= 253 && sniPattern.MatchString(name)
 }
 
 // ViaMozilla names the way the WARP engine dials its gateways through
