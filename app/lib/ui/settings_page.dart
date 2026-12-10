@@ -276,6 +276,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Map<String, Object?>? _config;
   bool _saving = false;
   String? _dnsPreset;
+  // Custom WARP SNI picked in the TLS fragment list but not saved yet.
+  bool _customSni = false;
 
   CoreController get _core => widget.core;
 
@@ -1134,6 +1136,10 @@ class _SettingsPageState extends State<SettingsPage> {
   /// that filters by server name (network.hello_split).
   Widget _fragment(AppLocalizations l) {
     final mode = _str(['network', 'hello_split']);
+    final warpSni = _str(['network', 'warp_sni']);
+    final group = warpSni.isNotEmpty || _customSni
+        ? 'custom'
+        : (mode.isEmpty ? 'auto' : mode);
     return Panel(
       title: l.tlsFragment,
       icon: Icons.content_cut_rounded,
@@ -1141,11 +1147,16 @@ class _SettingsPageState extends State<SettingsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           RadioGroup<String>(
-            groupValue: mode.isEmpty ? 'auto' : mode,
+            groupValue: group,
             onChanged: (v) {
               if (v == null || _saving) return;
+              // Custom only shows the field; it is saved from there.
+              if (v == 'custom') return setState(() => _customSni = true);
+              _customSni = false;
+              // Any other choice drops the custom SNI: WARP back to its ladder.
               _save({
                 ['network', 'hello_split']: v,
+                ['network', 'warp_sni']: '',
               });
             },
             child: Column(
@@ -1160,6 +1171,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   ('sni', l.tlsFragmentSni, l.tlsFragmentSniHint),
                   ('record', l.tlsFragmentRecord, l.tlsFragmentRecordHint),
+                  ('custom', l.warpSni, l.warpSniHint),
                 ])
                   RadioListTile<String>(
                     value: value,
@@ -1170,19 +1182,21 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
           // network.warp_sni: tried first by the WARP engine when set.
-          _TextSetting(
-            label: l.warpSni,
-            hint: l.warpSniHint,
-            value: _str(['network', 'warp_sni']),
-            validator: (v) => v.trim().isEmpty || validSni(v.trim())
-                ? null
-                : l.warpSniInvalid,
-            onSave: (v) => _save({
-              ['network', 'warp_sni']: v.trim(),
-            }),
-          ),
+          if (group == 'custom') ...[
+            const SizedBox(height: 12),
+            _TextSetting(
+              label: l.warpSni,
+              hint: l.warpSniHint,
+              value: _str(['network', 'warp_sni']),
+              validator: (v) => v.trim().isEmpty || validSni(v.trim())
+                  ? null
+                  : l.warpSniInvalid,
+              onSave: (v) => _save({
+                ['network', 'warp_sni']: v.trim(),
+              }),
+            ),
+          ],
         ],
       ),
     );
