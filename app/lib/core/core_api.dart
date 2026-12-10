@@ -376,25 +376,6 @@ class CoreApi {
 
   Future<void> openFolder() => _json('POST', '/api/open-folder', const {});
 
-  /// Starts downloading [version] of the app (the desktop app's core; 409
-  /// for a copy that does not update itself).
-  Future<void> downloadUpdate(String version, {Map<String, Object?>? source}) =>
-      _json('POST', '/api/update/download', {
-        'version': version,
-        'source': ?source,
-      });
-
-  /// Installs the downloaded [version]: the core starts the installation,
-  /// which waits for this app ([pid]) and its core to quit, then starts the
-  /// app again with [args]. The core unpacks the new version before it
-  /// answers, which a slow disk makes take a while.
-  Future<void> installUpdate(String version, int pid, List<String> args) =>
-      _json('POST', '/api/update/install', {
-        'version': version,
-        'pid': pid,
-        'args': args,
-      }, _slowest);
-
   /// A sign-in link to the web dashboard: it opens signed in, once, within
   /// 15 minutes.
   Future<Uri> loginLink() async {

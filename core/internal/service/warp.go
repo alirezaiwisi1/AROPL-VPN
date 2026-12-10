@@ -712,7 +712,8 @@ func socksDial(address string) func(ctx context.Context, network, target string)
 // warpTunnelHold is how long a connection through WARP waits for WARP to
 // have its tunnel again (it lost it, and searches): a short loss then
 // costs the connection a wait, not a failure. After it, the connection is
-// tried anyway.
+// tried anyway. A routing rule's WARP site on a port Mozilla carries does
+// not wait: it goes through Mozilla meanwhile (proxy's warpWay.ready).
 const warpTunnelHold = 10 * time.Second
 
 // warpDialer is socksDial to the WARP engine, after waiting up to

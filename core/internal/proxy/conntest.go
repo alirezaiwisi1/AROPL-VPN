@@ -72,7 +72,7 @@ func RunConnectionTest(opener tunnelOpener, target string, exitTimeout, timeout 
 	if a, ok := opener.(clientAffinityTunnelOpener); ok {
 		// The connection the phone's TUN traffic uses (one local client),
 		// so the exit shown is the one sites see.
-		opener = clientOpener{a, tunClientKey}
+		opener = clientOpener{a, TunClientKey}
 	}
 	result := ConnectionTestResult{At: time.Now(), Target: target}
 	var tunnelOpened, tlsStart, tlsDone, firstByte time.Time
@@ -236,9 +236,10 @@ func responseProbe(opener tunnelOpener, target string, timeout time.Duration) (i
 	return elapsedMS(tlsDone, firstByte), true
 }
 
-// tunClientKey is the client the phone's TUN traffic reaches the proxy as
-// (clientAffinityKey of hev-socks5-tunnel's 127.0.0.1).
-const tunClientKey = "127.0.0.1"
+// TunClientKey is the client the phone's TUN traffic reaches the proxy as
+// (clientAffinityKey of hev-socks5-tunnel's 127.0.0.1): the TUN listener
+// listens on it (service.OpenTunListener), so hev connects from it.
+const TunClientKey = "127.0.0.1"
 
 // clientOpener opens tunnels as one client, on that client's connection.
 type clientOpener struct {

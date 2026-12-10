@@ -197,6 +197,17 @@ object CrashReport {
         }
     }
 
+    /**
+     * [note], or, while the core does not run (it stopped, or never
+     * started), kept for its next start, which writes it into the log.
+     */
+    fun noteOrKeep(context: Context, message: String) {
+        try {
+            if (mobile.Mobile.running()) mobile.Mobile.note(message) else append(context, "${now()} android: $message\n")
+        } catch (_: Throwable) {
+        }
+    }
+
     /** The device, for the log: who made it, Android, the processor, memory. */
     fun noteDevice(context: Context) {
         try {

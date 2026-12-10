@@ -56,25 +56,6 @@ class Release {
       'downloads': {for (final e in downloads.entries) e.key: e.value.toJson()},
     },
   };
-
-  /// The desktop updater always unpacks an archive, including installed
-  /// Windows copies; the manual Download button may offer its installer.
-  Map<String, Object?>? installSource({String? os, String? platformVersion}) {
-    if (downloads.isEmpty) return null;
-    final key = archiveKey(
-      os ?? Platform.operatingSystem,
-      platformVersion ?? Platform.version,
-    );
-    final asset = downloads[key];
-    if (asset == null) {
-      throw const FormatException('No update archive for this system');
-    }
-    return {
-      ...asset.toJson(),
-      'checksums_url': checksumsUrl,
-      'signature_url': signatureUrl,
-    };
-  }
 }
 
 String archiveKey(String os, String platformVersion) => switch (os) {

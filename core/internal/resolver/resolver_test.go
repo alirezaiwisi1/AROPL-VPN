@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -680,5 +681,44 @@ func TestExpiredAnswerIsUsedWhenNoFreshOneComesInTime(t *testing.T) {
 	expired(maxStale + time.Minute)
 	if res, err := r.Lookup(context.Background(), "stale.example"); err == nil {
 		t.Fatalf("an answer expired past maxStale was used: %+v", res)
+	}
+}
+
+// Callers of an expired name while its fresh lookup still runs wait for
+// that one: on a weak network each retry started another lookup on every
+// server.
+func TestExpiredNameIsLookedUpOnceAtATime(t *testing.T) {
+	srv := &fakeServer{addr: "203.0.113.21", delay: staleAfter + 500*time.Millisecond}
+	r := &Resolver{servers: []server{srv}, cache: make(map[string]cacheEntry)}
+	r.cache["stale.example"] = cacheEntry{addrs: []netip.Addr{netip.MustParseAddr("203.0.113.20")}, source: "fake", expires: time.Now().Add(-time.Hour)}
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			if res, err := r.Lookup(context.Background(), "stale.example"); err != nil || res.Addrs[0].String() != "203.0.113.20" {
+				t.Errorf("got %+v %v, want the expired answer", res, err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := srv.hits.Load(); n != 1 {
+		t.Fatalf("%d fresh lookups for one expired name, want 1", n)
+	}
+	time.Sleep(time.Second)
+	if res, err := r.Lookup(context.Background(), "stale.example"); err != nil || res.Addrs[0].String() != "203.0.113.21" {
+		t.Fatalf("after the fresh answer came: got %+v %v", res, err)
+	}
+}
+
+// LookupIPv6 uses an expired IPv6 answer as Lookup does, under its own key.
+func TestExpiredIPv6AnswerIsUsedWhenServersFail(t *testing.T) {
+	srv := &fakeServer{}
+	r := &Resolver{servers: []server{srv}, cache: make(map[string]cacheEntry)}
+	r.cache[ipv6Key+"stale.example"] = cacheEntry{addrs: []netip.Addr{netip.MustParseAddr("2001:db8::20")}, source: "fake", expires: time.Now().Add(-time.Hour)}
+	res, err := r.LookupIPv6(context.Background(), "stale.example")
+	if err != nil || !res.Cached || res.Addrs[0].String() != "2001:db8::20" {
+		t.Fatalf("servers failing: got %+v %v, want the expired IPv6 answer", res, err)
+	}
+	if _, err := r.Lookup(context.Background(), "stale.example"); err == nil {
+		t.Fatal("the IPv6 entry answered an IPv4 lookup")
 	}
 }

@@ -37,8 +37,8 @@ func TestConnectionTestUsesTUNsConnection(t *testing.T) {
 		t.Fatalf("tunnels %q: the test and the exit check did not both open one", k.keys)
 	}
 	for _, key := range k.keys {
-		if key != tunClientKey {
-			t.Fatalf("tunnel opened for client %q, want %q", key, tunClientKey)
+		if key != TunClientKey {
+			t.Fatalf("tunnel opened for client %q, want %q", key, TunClientKey)
 		}
 	}
 }

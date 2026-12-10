@@ -135,8 +135,7 @@ class _AnnouncementPanelState extends State<AnnouncementPanel>
             builder: (context, _) {
               final item = store.visible.firstOrNull;
               if (item == null) return const SizedBox.shrink();
-              if (!Updates.windowHidden() &&
-                  _lifecycle != AppLifecycleState.hidden &&
+              if (_lifecycle != AppLifecycleState.hidden &&
                   _lifecycle != AppLifecycleState.paused) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted) store.presented(item);

@@ -219,7 +219,7 @@ func TestEngineStartsAsleepAndConnectsOnFirstUse(t *testing.T) {
 	}
 	// What the tray and the app mode read to apply system_proxy.mode
 	// "set": a running phase and the listen address.
-	tray := decodeBody[TrayStatus](t, newDashboardClient(t, d).do(http.MethodGet, "/api/status", nil))
+	tray := decodeBody[StatusView](t, newDashboardClient(t, d).do(http.MethodGet, "/api/status", nil))
 	if tray.State.Phase != PhaseRunning || tray.Proxy == nil || tray.Proxy.Listen == "" || tray.Proxy.SleepingSince.IsZero() {
 		t.Fatalf("an asleep proxy counts as running for the system proxy: %+v %+v", tray.State, tray.Proxy)
 	}
@@ -418,7 +418,7 @@ func TestProxyOffClosesThePortAndOnReopensIt(t *testing.T) {
 		conn.Close()
 		t.Fatal("the proxy's port is still open while off")
 	}
-	tray := decodeBody[TrayStatus](t, newDashboardClient(t, d).do(http.MethodGet, "/api/status", nil))
+	tray := decodeBody[StatusView](t, newDashboardClient(t, d).do(http.MethodGet, "/api/status", nil))
 	if tray.State.Phase != PhaseOff {
 		t.Fatalf("the API reports %q while off", tray.State.Phase)
 	}

@@ -422,62 +422,6 @@ abstract final class TunCode {
   static const lost = 'lost';
 }
 
-/// The Windows app's own update (core/internal/update): the core downloads
-/// a newer release, checks its signature, and installs it while the app
-/// restarts.
-class UpdateState {
-  UpdateState.fromJson(Map<String, Object?> j)
-    : state = _str(j['state']),
-      version = _str(j['version']),
-      done = _int(j['done']),
-      total = _int(j['total']),
-      error = _str(j['error']),
-      last = switch (_mapOrNull(j['last'])) {
-        final m? => UpdateResult.fromJson(m),
-        null => null,
-      };
-
-  /// idle, downloading, ready, installing, or failed.
-  final String state;
-
-  /// The version downloading, ready, installing, or that failed.
-  final String version;
-
-  /// The package's bytes while it downloads ([total] 0 when unknown).
-  final int done;
-  final int total;
-
-  /// Why the last download or install failed (the core's English).
-  final String error;
-
-  /// What the update before this start did.
-  final UpdateResult? last;
-
-  bool get downloading => state == 'downloading';
-  bool get ready => state == 'ready';
-  bool get installing => state == 'installing';
-  bool get failed => state == 'failed';
-
-  /// The download's progress, 0 to 1; null while the size is unknown.
-  double? get progress => total > 0 ? (done / total).clamp(0, 1) : null;
-}
-
-/// What an update did, reported by the next start.
-class UpdateResult {
-  UpdateResult.fromJson(Map<String, Object?> j)
-    : from = _str(j['from']),
-      to = _str(j['to']),
-      ok = _bool(j['ok']),
-      error = _str(j['error']);
-
-  final String from;
-  final String to;
-
-  /// The new version runs; otherwise the old one was kept or put back.
-  final bool ok;
-  final String error;
-}
-
 /// A real delay below this many milliseconds is good; more may be a passing
 /// queue (CoreController._refreshDelay).
 const delayGoodMs = 400;
@@ -575,10 +519,6 @@ class CoreStatus {
         final m? => TunState.fromJson(m),
         null => null,
       },
-      update = switch (_mapOrNull(j['update'])) {
-        final m? => UpdateState.fromJson(m),
-        null => null,
-      },
       autoConnecting = _bool(j['auto_connecting']),
       connectPending = _bool(j['connect_pending']),
       connectFailure = _str(j['connect_failure']),
@@ -662,10 +602,6 @@ class CoreStatus {
   final TunState? tun;
 
   bool get tunMode => systemProxy == 'tun';
-
-  /// The app's own update, when this copy installs updates by itself (the
-  /// Windows app's core); null where the app offers the download instead.
-  final UpdateState? update;
 
   /// The computer's apps go through the VPN: the system proxy is set, or
   /// the TUN runs.

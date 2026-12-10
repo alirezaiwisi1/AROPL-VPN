@@ -952,7 +952,7 @@ class CoreService : VpnService() {
          * goes into the core's log ("android: VPN turned off reason=...").
          */
         fun turnOff(context: Context, reason: String) {
-            CrashReport.note("VPN turned off reason=$reason")
+            CrashReport.noteOrKeep(context, "VPN turned off reason=$reason")
             // Stopping a service started for the foreground before it got
             // there makes Android kill the whole app: it stops itself then.
             val early = startupRequested && !promoted

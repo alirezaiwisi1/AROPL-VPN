@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,5 +206,27 @@ func TestTunnelAllowsUDPThroughWarp(t *testing.T) {
 	proxy.SetWarpUDP(nil, false)
 	if got, want := d.TunUDPPorts(), d.VPNUDPPorts(); !slices.Equal(got, want) {
 		t.Errorf("TUN ports without WARP %v, want Mozilla's %v", got, want)
+	}
+}
+
+// A WARP site on a port Mozilla does not carry (WhatsApp's 5222) reaches
+// WARP while WARP carries the WARP sites, as its UDP does.
+func TestTunnelAllowsWarpSitesOnAnyPortWhileWarpCarriesThem(t *testing.T) {
+	d := newTestDaemon(t)
+	writeTestGeoIP(t, d, map[string][]string{"private": {"10.0.0.0/8"}})
+	d.applyRouting(config.Routing{Enabled: true, Warp: []string{"domain:wa.test"}})
+	if d.currentRouter() == nil {
+		t.Fatal("the routing did not load")
+	}
+	if d.TunnelAllows("g.wa.test", "5222") {
+		t.Fatal("allowed without WARP: Mozilla would refuse it")
+	}
+	proxy.SetWarpDial(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("unused") }, nil)
+	t.Cleanup(func() { proxy.SetWarpDial(nil, nil) })
+	if !d.TunnelAllows("g.wa.test", "5222") {
+		t.Fatal("a WARP site on 5222 is refused while WARP carries the WARP sites")
+	}
+	if d.TunnelAllows("chat.example", "5222") {
+		t.Fatal("a proxied destination keeps Mozilla's ports")
 	}
 }

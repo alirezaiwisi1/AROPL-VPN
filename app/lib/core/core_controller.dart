@@ -273,15 +273,6 @@ class CoreController extends ChangeNotifier {
   /// Turns the proxy on by itself, for an app started with the computer.
   Future<void> autoConnect() => _act(() => _require().autoConnect());
 
-  /// Starts downloading [version] of the app (the Windows app's core).
-  Future<void> downloadUpdate(String version, {Map<String, Object?>? source}) =>
-      _act(() => _require().downloadUpdate(version, source: source));
-
-  /// Installs the downloaded [version]; the app ([pid]) quits once this
-  /// returns, and starts again with [args].
-  Future<void> installUpdate(String version, int pid, List<String> args) =>
-      _act(() => _require().installUpdate(version, pid, args));
-
   /// The core's config.json as raw JSON.
   Future<Map<String, Object?>> settings() => _require().settings();
 

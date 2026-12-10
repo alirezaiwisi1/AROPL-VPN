@@ -18,7 +18,8 @@ const (
 	// crashGo receives the Go runtime's fatal output (debug.SetCrashOutput).
 	crashGo = "crash-go.txt"
 	// crashApp is written by the app (CrashReport.kt): an uncaught Java
-	// exception, and the exits Android recorded since the last start.
+	// exception, the exits Android recorded since the last start, and why
+	// the VPN went off while the core did not run.
 	crashApp = "crash-app.txt"
 	// androidLog is written by the app in a diagnostic build: its own
 	// lines at error level and above that Android's log kept from before
@@ -71,6 +72,10 @@ func logCrashes(reports map[string]string) {
 			// Errors, not always a crash: the lines say what they are.
 			logx.Warn("Android's log before this start, this app's errors; it follows lines=%d", len(lines))
 			prefix = "android| "
+		} else if name == crashApp {
+			// A crash, an exit Android recorded, or why the VPN went off
+			// while the core did not run (CrashReport.noteOrKeep).
+			logx.Warn("the app's report from the last run follows file=%s lines=%d", name, len(lines))
 		} else {
 			logx.Warn("the last run ended in a crash; its report follows file=%s lines=%d", name, len(lines))
 		}
