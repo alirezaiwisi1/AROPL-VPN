@@ -216,10 +216,12 @@ const helloWait = 10 * time.Second
 // knows (an app cached it from an earlier tunnel: TikTok keeps them for hours,
 // whatever the TTL) by the name in its TLS hello, instead of refusing it: each
 // refusal costs a live stream a stall while the app asks DNS again. It reports
-// false, leaving the refusal to the caller, for anything but a fake address.
+// false, leaving the refusal to the caller, for anything but a fake address on
+// HTTPS's port: elsewhere a server may speak first (mail on 143), and its
+// client would sit out helloWait instead of being refused at once.
 func (s *SOCKSServer) serveForgottenFake(client net.Conn, clientAddr, host, port string, start time.Time) bool {
 	ip, err := netip.ParseAddr(host)
-	if err != nil || !tun.IsFake(ip) {
+	if err != nil || !tun.IsFake(ip) || port != "443" {
 		return false
 	}
 	if err := writeSOCKSReply(client, socksReplySuccess, client.LocalAddr()); err != nil {
