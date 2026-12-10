@@ -37,7 +37,7 @@ void main() {
       final flag = languageFlags[code];
       expect(flag, isNotNull, reason: code);
       expect(bundledFlags, contains(flag), reason: code);
-      final ext = pngFlags.contains(flag) ? 'png' : 'svg';
+      final ext = flag == qaimFlag ? 'png' : 'svg';
       final file = File('assets/flags/$flag.$ext');
       expect(file.existsSync(), isTrue, reason: flag);
     }
@@ -50,11 +50,14 @@ void main() {
           f.uri.pathSegments.last.replaceAll(RegExp(r'\.(svg|png)$'), ''),
     };
     expect(files, bundledFlags);
-    expect(bundledFlags, containsAll(pngFlags));
+    expect(bundledFlags, contains(qaimFlag));
     expect(File('assets/flags/ir.svg').existsSync(), isFalse);
+    expect(File('assets/flags/ir.png').existsSync(), isFalse);
   });
 
-  testWidgets("Iran's flag is the carried PNG, not asked", (tester) async {
+  testWidgets('IR and Persian show the carried Qaim PNG, not asked', (
+    tester,
+  ) async {
     final core = _FlagCore();
     RemoteFlags.use(core);
     await tester.pumpWidget(
@@ -64,7 +67,17 @@ void main() {
     expect(core.asked, isEmpty);
     expect(find.byType(SvgPicture), findsNothing);
     final image = tester.widget<Image>(find.byType(Image));
-    expect((image.image as AssetImage).assetName, 'assets/flags/ir.png');
+    expect((image.image as AssetImage).assetName, 'assets/flags/qaim.png');
+    expect(languageFlags['fa'], qaimFlag);
+    await tester.pumpWidget(
+      MaterialApp(home: CountryFlag(code: languageFlags['fa']!, width: 36)),
+    );
+    await tester.pumpAndSettle();
+    expect(core.asked, isEmpty);
+    expect(
+      (tester.widget<Image>(find.byType(Image)).image as AssetImage).assetName,
+      'assets/flags/qaim.png',
+    );
   });
 
   testWidgets('a flag the app lacks comes from the core, once', (tester) async {

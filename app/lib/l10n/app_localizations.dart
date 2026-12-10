@@ -987,6 +987,12 @@ abstract class AppLocalizations {
   /// **'Iran'**
   String get regionIr;
 
+  /// Name of the project's own flag image (black and yellow, البیعة لله), read by screen readers. Not the flag of Iran.
+  ///
+  /// In en, this message translates to:
+  /// **'Qaim (Al-Bay\'ah lillah)'**
+  String get qaimFlag;
+
   /// No description provided for @regionCn.
   ///
   /// In en, this message translates to:

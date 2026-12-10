@@ -593,19 +593,24 @@ class CoreService : VpnService() {
     }
 
     /**
-     * The VPN's notification: the flag and name (in the phone's language) of
-     * the country [code] the traffic leaves from, or "Connecting…" while it
-     * is unknown; a Stop action.
+     * The Qaim flag, "البیعة لله" (Flutter's assets/flags/qaim.png, as in the
+     * app): the notification's large icon for every connection; null if
+     * unreadable.
      */
-    /** The app's Iran flag (Flutter's assets/flags/ir.png, as in the app); null if unreadable. */
-    private val irFlag: Bitmap? by lazy {
-        runCatching { assets.open("flutter_assets/assets/flags/ir.png").use(BitmapFactory::decodeStream) }.getOrNull()
+    private val qaimFlag: Bitmap? by lazy {
+        runCatching { assets.open("flutter_assets/assets/flags/qaim.png").use(BitmapFactory::decodeStream) }.getOrNull()
     }
+
+    /**
+     * The VPN's notification: the Qaim flag (the large icon), and the flag
+     * and name (in the phone's language) of the country [code] the traffic
+     * leaves from, or "Connecting…" while it is unknown; a Stop action.
+     */
 
     private fun notification(code: String): Notification {
         val state = when {
             code == NO_NETWORK -> getString(R.string.notification_no_network)
-            // Iran's flag is the app's own picture (the large icon), not the emoji.
+            // IR shows the Qaim flag (the large icon), not the emoji.
             code.equals("IR", true) -> Locale.Builder().setRegion(code).build().displayCountry
             code.length == 2 -> "${flag(code)}  ${Locale.Builder().setRegion(code).build().displayCountry}"
             else -> getString(R.string.notification_connecting)
@@ -636,7 +641,7 @@ class CoreService : VpnService() {
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
-            .setLargeIcon(if (code.equals("IR", true)) irFlag else null)
+            .setLargeIcon(qaimFlag)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, getString(R.string.notification_stop), stop).build())

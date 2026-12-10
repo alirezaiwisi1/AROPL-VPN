@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -72,4 +73,24 @@ func mustConfig(t *testing.T, n uint32) string {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// The count goes on across process starts, so the first tunnel after an app
+// restart does not take the last process's first slice again.
+func TestTunStartsOutliveTheProcess(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tun-slice")
+	saveTunStarts(file, 5)
+	if n := loadTunStarts(file); n != 5 {
+		t.Fatalf("loaded %d, want 5", n)
+	}
+	// Without a saved count, ten starts must not all begin at slice 0.
+	zero := 0
+	for range 10 {
+		if loadTunStarts(filepath.Join(t.TempDir(), "none"))%8 == 0 {
+			zero++
+		}
+	}
+	if zero == 10 {
+		t.Fatal("every start without a saved count began at slice 0")
+	}
 }

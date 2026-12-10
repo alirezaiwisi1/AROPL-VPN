@@ -6,16 +6,24 @@ import 'core_api.dart';
 /// assets/flags; the core has the same ones.
 const bundledFlags = {
   'ar', 'at', 'au', 'be', 'bg', 'br', 'ca', 'cl', 'co', 'de', 'dk', //
-  'es', 'fi', 'fr', 'gb', 'gh', 'ie', 'ir', 'it', 'jp', 'kr', 'mx', //
+  'es', 'fi', 'fr', 'gb', 'gh', 'ie', 'it', 'jp', 'kr', 'mx', //
   'my', 'nl', 'no', 'nz', 'pe', 'ph', 'pt', 'se', 'sg', 'th', 'us', //
   'za', //
   // The languages' flags (languageFlags) that no location has.
   'az', 'bd', 'cn', 'hu', 'id', 'ru', 'sa', 'tr', 'tw', 'vn', //
+  qaimFlag,
 };
 
-/// The carried flags that are PNG images, not SVG: Iran's is the user's
-/// own image (assets/flags/LICENSE).
-const pngFlags = {'ir'};
+/// The Qaim flag, "البیعة لله" (Al-Bay'ah lillah): the project's own PNG
+/// image (assets/flags/qaim.png, assets/flags/LICENSE), not an SVG. It is the
+/// Persian language's flag and stands for the code IR (flagFor).
+const qaimFlag = 'qaim';
+
+/// The carried flag shown for a country or language flag code.
+String flagFor(String code) {
+  final lower = code.toLowerCase();
+  return lower == 'ir' ? qaimFlag : lower;
+}
 
 /// Flags the app does not carry (a location Mozilla added later), asked
 /// from the core once per run; the core downloads and keeps them.

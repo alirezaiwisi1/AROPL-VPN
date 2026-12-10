@@ -97,8 +97,9 @@ type engineState struct {
 // stopped, waiting for an account, or restarting after a settings change.
 type Daemon struct {
 	paths DataPaths
-	// noUserProxy keeps the user's listener (proxy.listen) closed: the
-	// phone's VPN mode reaches the engine through the TUN listener alone.
+	// noUserProxy keeps the user's listener (proxy.listen) closed when it is
+	// loopback: the phone's VPN mode reaches the engine through the TUN
+	// listener alone. A shared one (sharedListen) stays open.
 	noUserProxy atomic.Bool
 	// The last passed connection test logged (testPassRepeats), under mu.
 	testPassPlace string
@@ -590,8 +591,9 @@ func (d *Daemon) setOn(on bool) {
 // SetUserProxy opens the user's SOCKS5/HTTP listener (proxy.listen) or keeps
 // it closed. The phone keeps it closed in VPN mode: every app on the phone,
 // the ones left out of the VPN too, reaches loopback, and that listener has
-// no password by default. A change restarts a running engine; one that is
-// not running reads it when it starts.
+// no password by default. A listener the user shares with other devices
+// (sharedListen) stays open either way (startEngine). A change restarts a
+// running engine; one that is not running reads it when it starts.
 func (d *Daemon) SetUserProxy(open bool) {
 	if d.noUserProxy.Swap(!open) != !open && d.currentEngine() != nil {
 		d.RequestRestart()
@@ -623,7 +625,7 @@ func (d *Daemon) PrivateDashboardAddress() string {
 // address of the listener this daemon's engine holds (on loopback for a
 // listen address on every interface), and its login. addr is "" while no
 // engine listens, so nothing is sent to another program that may hold the
-// configured port. The phone's VPN mode sends its connections there.
+// configured port. WARP's registration ahead of time goes through it.
 func (d *Daemon) ProxyEndpoint() (addr, user, password string) {
 	cfg := d.config()
 	engine := d.currentEngine()

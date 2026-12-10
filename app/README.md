@@ -105,7 +105,8 @@ Arguments: `--data-dir=<path>` (overrides the above) and `--core=<path>`
 - About shows the versions and checks GitHub for a newer release
   (`githubRepo` in `lib/app_info.dart`, empty until the repository exists).
 - Country flags are the core's SVG flags (flag-icons, MIT), drawn with
-  flutter_svg; Iran's is the project's own image (`assets/flags/ir.png`).
+  flutter_svg; the Qaim flag ("البیعة لله", shown for Persian and for IR) is the
+  project's own image (`assets/flags/qaim.png`).
 
 ## Android
 

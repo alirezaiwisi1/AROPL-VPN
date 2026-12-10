@@ -505,6 +505,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get regionIr => '伊朗';
 
   @override
+  String get qaimFlag => 'Qaim (Al-Bay\'ah lillah)';
+
+  @override
   String get regionCn => '中国';
 
   @override

@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -114,6 +115,8 @@ func Start(dataDir string, on bool) error {
 	_ = os.Remove(paths.LocalToken)
 	tunConfigFile = filepath.Join(paths.Dir, "tun2socks.yml")
 	_ = os.Remove(tunConfigFile)
+	tunSliceFile = filepath.Join(paths.Dir, "tun-slice")
+	tunStarts = loadTunStarts(tunSliceFile)
 	// What the app's in-app updates of 1.0.6 downloaded: nothing removes it
 	// now that the app no longer installs updates.
 	_ = os.RemoveAll(filepath.Join(paths.Dir, "update"))
@@ -189,7 +192,8 @@ func Stop() {
 // or keeps it closed: the app keeps it closed in VPN mode, where the VPN
 // reaches the core through its own listener with a random password, so
 // no app on the phone (one left out of the VPN either) finds an open proxy.
-// It holds for later starts too.
+// A proxy the user shares with other devices (0.0.0.0) stays open anyway
+// (service.sharedListen). It holds for later starts too.
 func SetProxyListener(open bool) {
 	mu.Lock()
 	userProxy = open
@@ -400,6 +404,7 @@ func TunConfig(mtu int32) (string, error) {
 		return "", err
 	}
 	tunStarts++
+	saveTunStarts(tunSliceFile, tunStarts)
 	if err := securefile.WritePrivate(tunConfigFile, []byte(config)); err != nil {
 		return "", err
 	}
@@ -419,8 +424,33 @@ func StopTun() {
 	}
 }
 
-// tunStarts counts the tunnels TunConfig made (under mu).
-var tunStarts uint32
+// tunStarts counts the tunnels TunConfig made (under mu). It goes on from
+// the last process's count (tunSliceFile, read in Start): starting at 0 each
+// time gave the first tunnel after every app restart the same slice, where a
+// fake address an app still holds (TikTok, Facebook keep them) now stands for
+// another name, and the app reached the wrong host.
+var (
+	tunStarts    uint32
+	tunSliceFile string
+)
+
+// loadTunStarts is the count saved in file, or a random one without it: either
+// way not 0 after every start.
+func loadTunStarts(file string) uint32 {
+	data, err := os.ReadFile(file)
+	if err == nil {
+		if n, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 32); err == nil {
+			return uint32(n)
+		}
+	}
+	return rand.Uint32()
+}
+
+func saveTunStarts(file string, n uint32) {
+	if err := securefile.WritePrivate(file, []byte(strconv.FormatUint(uint64(n), 10))); err != nil {
+		logx.Warn("saving the TUN slice failed err=%s", logx.Err(err))
+	}
+}
 
 // fakeSlice is the n-th tunnel's part of the fake range: one of its eight /18s
 // in turn. The library's map starts empty each time, so an address an app

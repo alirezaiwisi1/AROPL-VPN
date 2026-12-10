@@ -520,6 +520,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get regionIr => 'ایران';
 
   @override
+  String get qaimFlag => 'البیعة لله';
+
+  @override
   String get regionCn => 'چین';
 
   @override

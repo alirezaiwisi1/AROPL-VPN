@@ -522,6 +522,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get regionIr => 'İran';
 
   @override
+  String get qaimFlag => 'Qaim (Al-Bay\'ah lillah)';
+
+  @override
   String get regionCn => 'Çin';
 
   @override

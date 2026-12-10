@@ -67,12 +67,3 @@ func listenTCP(listener, addr string) (net.Listener, error) {
 	}
 	return nil, &ListenError{Listener: listener, Address: addr, Err: err}
 }
-
-// probeListen checks that addr can be listened on now, without keeping it.
-func probeListen(listener, addr string) error {
-	ln, err := listenTCP(listener, addr)
-	if err != nil {
-		return err
-	}
-	return ln.Close()
-}
