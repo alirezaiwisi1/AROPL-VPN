@@ -526,6 +526,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get regionIr => 'Irán';
 
   @override
+  String get qaimFlag => 'Qaim (Al-Bay\'ah lillah)';
+
+  @override
   String get regionCn => 'Kína';
 
   @override

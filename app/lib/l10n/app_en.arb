@@ -354,6 +354,8 @@
   "routingDirectHint": "Sites and IPs of the chosen country skip the VPN: they open faster and save quota.",
   "region": "Country",
   "regionIr": "Iran",
+  "qaimFlag": "Qaim (Al-Bay'ah lillah)",
+  "@qaimFlag": {"description": "Name of the project's own flag image (black and yellow, البیعة لله), read by screen readers. Not the flag of Iran."},
   "regionCn": "China",
   "regionRu": "Russia",
   "regionAf": "Afghanistan",

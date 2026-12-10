@@ -424,6 +424,7 @@ class CountryFlag extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final height = width * 3 / 4;
+    final flag = flagFor(code);
     final fallback = Container(
       width: width,
       height: height,
@@ -469,20 +470,24 @@ class CountryFlag extends StatelessWidget {
                 color: scheme.onPrimaryContainer,
               ),
             )
-          : code.length != 2
-          ? fallback
-          : pngFlags.contains(code.toLowerCase())
+          : flag == qaimFlag
           ? Image.asset(
-              'assets/flags/${code.toLowerCase()}.png',
+              'assets/flags/$qaimFlag.png',
               width: width,
               height: height,
               fit: BoxFit.cover,
               filterQuality: FilterQuality.medium,
+              semanticLabel: Localizations.of<AppLocalizations>(
+                context,
+                AppLocalizations,
+              )?.qaimFlag,
               errorBuilder: (_, _, _) => fallback,
             )
-          : bundledFlags.contains(code.toLowerCase())
+          : code.length != 2
+          ? fallback
+          : bundledFlags.contains(flag)
           ? SvgPicture.asset(
-              'assets/flags/${code.toLowerCase()}.svg',
+              'assets/flags/$flag.svg',
               width: width,
               height: height,
               fit: BoxFit.cover,
@@ -542,7 +547,7 @@ const languageNames = {
 /// Portuguese, Taiwan for Traditional Chinese).
 const languageFlags = {
   'en': 'us',
-  'fa': 'ir',
+  'fa': qaimFlag,
   'ar': 'sa',
   'zh': 'cn',
   'zh_Hant': 'tw',

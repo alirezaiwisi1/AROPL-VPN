@@ -85,11 +85,17 @@ func (e *proxyEngine) listenAddr() string {
 func (d *Daemon) startEngine() (*proxyEngine, error) {
 	cfg := d.config()
 	// A taken listen address is reported first, whatever the accounts.
+	// VPN mode closes it, unless the user shares it with other devices
+	// (a non-loopback listen address, such as 0.0.0.0): the user's own choice.
+	// A taken port does not stop the VPN, which needs no listener of its own.
 	var ln net.Listener
-	if !d.noUserProxy.Load() {
+	if vpn := d.noUserProxy.Load(); !vpn || sharedListen(cfg.Proxy.Listen) {
 		var err error
 		if ln, err = listenTCP(ListenerProxy, cfg.Proxy.Listen); err != nil {
-			return nil, err
+			if !vpn {
+				return nil, err
+			}
+			logx.Warn("the shared proxy did not open; the VPN runs without it listen=%s err=%s", cfg.Proxy.Listen, logx.Err(err))
 		}
 	}
 	closeLn := func() {
@@ -130,7 +136,7 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 	socks.Auth = proxy.SOCKSCredentials(cfg.Proxy.Username, cfg.Proxy.Password)
 	socks.Notices = d.notices
 	socks.Conns, socks.Transport = d.conns, engine.currentTransport
-	if socks.Auth == nil && !hostIsLoopbackListen(cfg.Proxy.Listen) {
+	if ln != nil && socks.Auth == nil && !hostIsLoopbackListen(cfg.Proxy.Listen) {
 		logx.Warn("the SOCKS5 proxy is reachable from other devices without a password; set proxy.username and proxy.password listen=%s", cfg.Proxy.Listen)
 	}
 	if ln != nil {

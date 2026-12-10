@@ -1087,6 +1087,13 @@ func respondResult(w http.ResponseWriter, err error) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// sharedListen reports whether addr is a valid listen address other devices
+// can reach (0.0.0.0, a LAN address): not loopback.
+func sharedListen(addr string) bool {
+	_, _, err := net.SplitHostPort(addr)
+	return err == nil && !hostIsLoopbackListen(addr)
+}
+
 func hostIsLoopbackListen(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {

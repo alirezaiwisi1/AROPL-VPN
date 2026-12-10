@@ -524,6 +524,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get regionIr => 'Иран';
 
   @override
+  String get qaimFlag => 'Qaim (Al-Bay\'ah lillah)';
+
+  @override
   String get regionCn => 'Китай';
 
   @override
