@@ -138,7 +138,6 @@ class FakeApi implements CoreApi {
       'system_proxy_taken': {'by': systemProxyTakenBy},
     if (tunSupported) 'tun_supported': true,
     if (tunSupported && tun != null) 'tun': tun,
-    if (update != null) 'update': update,
     if (noNetwork) 'no_network': true,
     if (upstreamProxy.isNotEmpty) 'upstream_proxy': upstreamProxy,
     'proxy': recommended
@@ -201,34 +200,6 @@ class FakeApi implements CoreApi {
 
   @override
   Future<void> setPower(bool on) async => this.on = on;
-
-  /// The status's `update` (the Windows app's own update), and what the app
-  /// asked of it.
-  Map<String, Object?>? update;
-  final downloads = <String>[];
-  final downloadSources = <Map<String, Object?>?>[];
-  final installs = <(String, List<String>)>[];
-
-  @override
-  Future<void> downloadUpdate(
-    String version, {
-    Map<String, Object?>? source,
-  }) async {
-    downloads.add(version);
-    downloadSources.add(source);
-    update = {
-      'state': 'downloading',
-      'version': version,
-      'done': 30,
-      'total': 100,
-    };
-  }
-
-  @override
-  Future<void> installUpdate(String version, int pid, List<String> args) async {
-    installs.add((version, args));
-    update = {'state': 'installing', 'version': version};
-  }
 
   @override
   Future<RoutingInfo> routing() async => RoutingInfo.fromJson({
@@ -3314,8 +3285,6 @@ void main() {
 
     Future<(FakeApi, CoreController, AppSettings)> pumpUpdates(
       WidgetTester tester, {
-      Map<String, Object?>? update,
-      List<String> args = const [],
       Release? found,
       String known = '',
     }) async {
@@ -3323,13 +3292,13 @@ void main() {
       tester.view.physicalSize = const Size(1200, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final api = FakeApi()..update = update;
+      final api = FakeApi();
       final core = CoreController(
         () async => api,
         pollInterval: const Duration(hours: 1),
       );
       final settings = AppSettings()..updateVersion = known;
-      Updates.start(core, settings, args: args);
+      Updates.start(core, settings);
       Updates.available.value = found;
       await tester.pumpWidget(VpnApp(core: core, settings: settings));
       core.start();
@@ -3535,231 +3504,6 @@ void main() {
         await done(tester, core);
       },
     );
-
-    testWidgets('background updates pass the manifest archive to the core', (
-      tester,
-    ) async {
-      final (api, core, _) = await pumpUpdates(
-        tester,
-        update: {'state': 'idle'},
-        found: const Release(
-          '9.9.9',
-          page,
-          checksumsUrl: 'https://cdn.example/sums',
-          signatureUrl: 'https://cdn.example/signature',
-          downloads: {
-            'archive-x64': ReleaseDownload(
-              'Arman-VPN-Windows-x64.zip',
-              'https://cdn.example/package',
-            ),
-            'archive': ReleaseDownload(
-              'Arman-VPN-Windows-x64.zip',
-              'https://cdn.example/package',
-            ),
-            'amd64': ReleaseDownload(
-              'Arman-VPN-Windows-x64.zip',
-              'https://cdn.example/package',
-            ),
-            'arm64': ReleaseDownload(
-              'Arman-VPN-Windows-x64.zip',
-              'https://cdn.example/package',
-            ),
-          },
-        ),
-      );
-      await tester.pump();
-      expect(api.downloadSources.single, {
-        'file': 'Arman-VPN-Windows-x64.zip',
-        'url': 'https://cdn.example/package',
-        'checksums_url': 'https://cdn.example/sums',
-        'signature_url': 'https://cdn.example/signature',
-      });
-      await done(tester, core);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
-
-    testWidgets('a version found downloads by itself; Update installs it', (
-      tester,
-    ) async {
-      final (api, core, _) = await pumpUpdates(
-        tester,
-        update: {'state': 'idle'},
-        found: const Release('9.9.9', page),
-      );
-      var quit = 0;
-      Updates.quitApp = () async => quit++;
-      await tester.pump();
-      expect(api.downloads, ['9.9.9']);
-      expect(find.text('Downloading version 9.9.9…'), findsOneWidget);
-      final bar = tester.widget<LinearProgressIndicator>(
-        find.byType(LinearProgressIndicator),
-      );
-      expect(bar.value, closeTo(0.3, 0.001));
-      // Downloaded: it waits for the next start, or for Update, which
-      // installs it at once, and the app quits.
-      api.update = {'state': 'ready', 'version': '9.9.9'};
-      await core.refresh();
-      await tester.pump();
-      expect(api.installs, isEmpty);
-      expect(find.text('Version 9.9.9 is ready to install.'), findsOneWidget);
-      await tester.tap(find.text('Update'));
-      await tester.pump();
-      await tester.pump();
-      expect(api.installs.single.$1, '9.9.9');
-      expect(api.installs.single.$2, isEmpty);
-      expect(quit, 1);
-      await tester.pump();
-      expect(
-        find.text(
-          'Installing version 9.9.9. The app will close and open again.',
-        ),
-        findsOneWidget,
-      );
-      await done(tester, core);
-    });
-
-    testWidgets('a version downloaded before installs at the start', (
-      tester,
-    ) async {
-      var quit = 0;
-      Updates.quitApp = () async => quit++;
-      final (api, core, _) = await pumpUpdates(
-        tester,
-        update: {'state': 'ready', 'version': '9.9.9'},
-        args: ['--autostart', '--data-dir=elsewhere'],
-      );
-      // With the app's own arguments (its data folder too, so the new
-      // version opens the same one), and before it connects.
-      expect(api.installs.single.$1, '9.9.9');
-      expect(api.installs.single.$2, ['--autostart', '--data-dir=elsewhere']);
-      expect(Updates.installingAtStart.value, isTrue);
-      expect(quit, 1);
-      await done(tester, core);
-    });
-
-    testWidgets('a download that a newer release replaced is not installed', (
-      tester,
-    ) async {
-      var quit = 0;
-      Updates.quitApp = () async => quit++;
-      // 9.9.8 was downloaded and left; 9.9.9 has been found since.
-      final (api, core, _) = await pumpUpdates(
-        tester,
-        update: {'state': 'ready', 'version': '9.9.8'},
-        known: '9.9.9',
-        found: const Release('9.9.9', page),
-      );
-      expect(api.installs, isEmpty);
-      expect(Updates.installingAtStart.value, isFalse);
-      expect(quit, 0);
-      // The newer one is fetched instead.
-      expect(api.downloads, contains('9.9.9'));
-      await done(tester, core);
-    });
-
-    testWidgets('right after a failed update the start installs nothing', (
-      tester,
-    ) async {
-      final (api, core, _) = await pumpUpdates(
-        tester,
-        update: {
-          'state': 'ready',
-          'version': '9.9.9',
-          'last': {
-            'from': '9.9.8',
-            'to': '9.9.9',
-            'ok': false,
-            'error': 'moving the old data aside: in use',
-          },
-        },
-        found: const Release('9.9.9', page),
-      );
-      expect(api.installs, isEmpty);
-      expect(Updates.installingAtStart.value, isFalse);
-      expect(
-        find.text(
-          "The update to version 9.9.9 didn't finish, so the app went back "
-          'to the previous version.',
-        ),
-        findsOneWidget,
-      );
-      await done(tester, core);
-    });
-
-    testWidgets('a version found downloads once by itself', (tester) async {
-      final (api, core, _) = await pumpUpdates(
-        tester,
-        update: {'state': 'idle'},
-      );
-      Updates.found(const Release('9.9.9', page));
-      await tester.pump();
-      expect(api.downloads, ['9.9.9']);
-      // It failed: not again until the next start.
-      api.update = {
-        'state': 'failed',
-        'version': '9.9.9',
-        'error': 'the signature does not match',
-      };
-      await core.refresh();
-      await tester.pump();
-      expect(api.downloads, ['9.9.9']);
-      expect(find.text("Couldn't update to version 9.9.9."), findsOneWidget);
-      expect(find.text('Try again'), findsOneWidget);
-      await done(tester, core);
-    });
-
-    testWidgets('after an update the home page says what it did', (
-      tester,
-    ) async {
-      final (api, core, _) = await pumpUpdates(
-        tester,
-        update: {
-          'state': 'idle',
-          'last': {'from': '9.9.8', 'to': '9.9.9', 'ok': true},
-        },
-      );
-      expect(find.text('Updated to version 9.9.9.'), findsOneWidget);
-      await tester.tap(find.byTooltip('Dismiss'));
-      await tester.pump();
-      expect(find.text('Updated to version 9.9.9.'), findsNothing);
-      Updates.resultSeen.value = false;
-      api.update = {
-        'state': 'idle',
-        'last': {
-          'from': '9.9.8',
-          'to': '9.9.9',
-          'ok': false,
-          'error': 'moving the old core aside: in use',
-        },
-      };
-      await core.refresh();
-      await tester.pump();
-      expect(
-        find.text(
-          "The update to version 9.9.9 didn't finish, so the app went back "
-          'to the previous version.',
-        ),
-        findsOneWidget,
-      );
-      await done(tester, core);
-    });
-
-    test('the status reads the update', () {
-      final s = CoreStatus.fromJson({
-        'update': {
-          'state': 'downloading',
-          'version': '1.2.3',
-          'done': 25,
-          'total': 100,
-          'last': {'from': '1.2.2', 'to': '1.2.3', 'ok': false, 'error': 'x'},
-        },
-      });
-      expect(s.update!.downloading, isTrue);
-      expect(s.update!.progress, 0.25);
-      expect(s.update!.last!.ok, isFalse);
-      expect(s.update!.last!.error, 'x');
-      expect(CoreStatus.fromJson({}).update, isNull);
-      expect(UpdateState.fromJson({'state': 'downloading'}).progress, isNull);
-    });
   });
 
   test('the computer uses the VPN with the system proxy or a running TUN', () {

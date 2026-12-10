@@ -139,15 +139,6 @@ void main() {
           jsonDecode(jsonEncode(release.toJson())),
         )!;
         expect(cached.toJson(), release.toJson());
-        if (os != 'android') {
-          final source = cached.installSource(
-            os: os,
-            platformVersion: 'linux_arm64',
-          )!;
-          expect(source['checksums_url'], release.checksumsUrl);
-          expect(source['signature_url'], release.signatureUrl);
-          expect(source['url'], '$base/v$version/${source['file']}');
-        }
       }
     }
   });
@@ -231,7 +222,7 @@ void main() {
     expect(release.checksumsUrl, shared['checksums_url']);
     expect(release.signatureUrl, shared['signature_url']);
     expect(
-      release.installSource(os: 'windows')!['url'],
+      release.downloads['archive-x64']!.url,
       'https://another-host.example/get/archive-x64?version=15',
     );
   });
@@ -635,7 +626,7 @@ void main() {
         current: '1.0.0',
       ))!;
       expect(
-        release.installSource(os: 'windows')!['url'],
+        release.downloads['archive-x64']!.url,
         'https://downloads.example/AROPL-VPN-Windows-x64.zip',
       );
       expect(requests, ['GET /updates.json', 'GET /releases/latest']);
@@ -676,25 +667,21 @@ void main() {
     final value = record('https://downloads.example', mandatory: true);
     final release = releaseFromJson(value)!;
     expect(release.mandatory, isTrue);
-    final source = release.installSource(os: 'windows');
-    expect(source, {
+    expect(release.downloads['archive-x64']!.toJson(), {
       'file': 'package-archive-x64.zip',
       'url': 'https://downloads.example/download/archive-x64?version=1.2.3',
-      'checksums_url': 'https://downloads.example/checksums',
-      'signature_url': 'https://downloads.example/signature',
     });
+    expect(release.checksumsUrl, 'https://downloads.example/checksums');
+    expect(release.signatureUrl, 'https://downloads.example/signature');
     expect(
       releaseFromJson(jsonDecode(jsonEncode(release.toJson())))!.toJson(),
       release.toJson(),
     );
     expect(
-      release.installSource(
-        os: 'linux',
-        platformVersion: 'linux_arm64',
-      )!['file'],
+      release.downloads[archiveKey('linux', 'linux_arm64')]!.file,
       'package-arm64.zip',
     );
-    expect(release.installSource(os: 'macos')!['file'], 'package-archive.zip');
+    expect(release.downloads['archive']!.file, 'package-archive.zip');
   });
 
   test(
@@ -882,10 +869,7 @@ void main() {
           DateTime.now().isBefore(deadline));
       final cached = releaseFromJson(saved.updateDetails)!;
       expect(cached.mandatory, isTrue);
-      expect(
-        cached.installSource(os: 'windows'),
-        release.installSource(os: 'windows'),
-      );
+      expect(cached.toJson(), release.toJson());
     },
   );
 }

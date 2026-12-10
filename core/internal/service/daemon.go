@@ -322,6 +322,8 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 	proxy.OnSpareEdgesNeeded(d.spareEdgesNeeded)
 	// The gateway WARP works with is kept for the operator (warp.go).
 	warp.SetOnReady(d.warpReady)
+	// WARP directly that won the race is proved again when a WARP site fails.
+	proxy.OnWarpRuleFailed(d.recheckWarpDirect)
 	return d, nil
 }
 

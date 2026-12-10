@@ -136,8 +136,8 @@ func (d *Daemon) DirectApps() []string {
 // mode) sends a connection to host:port to the proxy: DNS, which the proxy
 // answers itself; a port Mozilla's proxy carries (and GitHub's SSH, which goes
 // to its HTTPS port); or a destination that goes directly (any port): the local
-// network's, or one the routing sends so.
-// While WARP alone carries the connections, any port goes.
+// network's, or one the routing sends so; or a WARP site while WARP carries
+// them. While WARP alone carries the connections, any port goes.
 // Others are refused at once rather than tried: Mozilla would refuse them, and
 // they must not go out directly. So are the addresses that lead nowhere
 // (tunnelDeadEnd), so that the app asks for the name again.
@@ -156,7 +156,18 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 		return true
 	}
 	r := d.currentRouter()
-	return r != nil && r.Decide(context.Background(), host, nil) == routing.Direct
+	if r == nil {
+		return false
+	}
+	// A WARP site goes through WARP on any port while WARP carries them, as
+	// its UDP does (TunnelAllowsUDP).
+	switch r.Decide(context.Background(), host, nil) {
+	case routing.Direct:
+		return true
+	case routing.Warp:
+		return proxy.WarpCarriesTCP()
+	}
+	return false
 }
 
 // tunnelDeadEnd reports an address that leads nowhere through the VPN: the VPN

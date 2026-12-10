@@ -478,7 +478,7 @@ func TestUDPAnsweredThroughTheEnginesSOCKS(t *testing.T) {
 // udpOnlySOCKS serves SOCKS5 as WARP directly did on the modem log: UDP
 // ASSOCIATE answers (every packet is echoed), CONNECT gets "general SOCKS
 // server failure" unless tcp is set.
-func udpOnlySOCKS(t *testing.T, tcp bool) string {
+func udpOnlySOCKS(t *testing.T, tcp bool, delay time.Duration) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -514,6 +514,7 @@ func udpOnlySOCKS(t *testing.T, tcp bool) string {
 				}
 				switch {
 				case cmd == 1 && tcp:
+					time.Sleep(delay)
 					c.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 1})
 					io.Copy(io.Discard, c)
 				case cmd == 1:
@@ -533,6 +534,7 @@ func udpOnlySOCKS(t *testing.T, tcp bool) string {
 							if err != nil {
 								return
 							}
+							time.Sleep(delay)
 							u.WriteTo(buf[:m], from)
 						}
 					}()
@@ -547,10 +549,70 @@ func udpOnlySOCKS(t *testing.T, tcp bool) string {
 // WARP directly that carries UDP but no TCP does not win the race: the
 // WARP sites would each fail through it (modem log, 01:52).
 func TestCarriesBothNeedsTCP(t *testing.T) {
-	if carriesBoth(udpOnlySOCKS(t, false)) {
+	if carriesBoth(udpOnlySOCKS(t, false, 0)) {
 		t.Fatal("UDP alone proved WARP directly")
 	}
-	if !carriesBoth(udpOnlySOCKS(t, true)) {
+	if !carriesBoth(udpOnlySOCKS(t, true, 0)) {
 		t.Fatal("UDP and TCP did not prove WARP directly")
+	}
+}
+
+// UDP and TCP each get all of the proof's time: an answer that comes late
+// on one leaves the other its time (a slow UDP answer on SIM).
+func TestCarriesBothGivesUDPAndTCPTheirOwnTime(t *testing.T) {
+	old := warpProofWait
+	warpProofWait = 500 * time.Millisecond
+	t.Cleanup(func() { warpProofWait = old })
+	if !carriesBoth(udpOnlySOCKS(t, true, 300*time.Millisecond)) {
+		t.Fatal("UDP and TCP each 300 ms late failed a 500 ms proof")
+	}
+}
+
+// WARP directly that won the race and later carries no TCP is proved again
+// when a WARP site fails through it, at most every warpRecheckEvery; when
+// it fails, WARP through Mozilla takes the WARP sites and calls.
+func TestWarpDirectThatStopsCarryingGivesWayToWarpThroughMozilla(t *testing.T) {
+	d := raceEngine(t, "plain", "")
+	t.Cleanup(func() { warpRecheck.mu.Lock(); warpRecheck.at = time.Time{}; warpRecheck.mu.Unlock() })
+	connect := func(context.Context) (*proxy.Controller, error) { return &proxy.Controller{}, nil }
+	if _, err := d.connectWithWarp(context.Background(), connect); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, func() bool { return beside() && besideEngine.Load() == warp.Default }) {
+		t.Fatal("WARP directly did not win")
+	}
+	var proofs atomic.Int32
+	warpCarries = func(*warp.Engine) bool { proofs.Add(1); return false }
+	t.Setenv(fakeWarp, "ready") // WARP through Mozilla gets a tunnel
+	d.recheckWarpDirect()
+	d.recheckWarpDirect() // within warpRecheckEvery: no second proof
+	if proofs.Load() != 1 {
+		t.Fatalf("proved %d times, want 1", proofs.Load())
+	}
+	if warp.Default.Address() != "" {
+		t.Fatal("WARP directly still runs after it failed its proof")
+	}
+	if !waitFor(5*time.Second, func() bool { return beside() && besideEngine.Load() == warp.Via }) {
+		t.Fatalf("WARP through Mozilla did not take over: beside=%t", beside())
+	}
+}
+
+// Off the race's mode (network.warp_path direct or mozilla), a WARP site's
+// failure never stops WARP directly.
+func TestWarpRecheckOnlyOnTheRacesMode(t *testing.T) {
+	d := raceEngine(t, "plain", config.WarpPathDirect)
+	t.Cleanup(func() { warpRecheck.mu.Lock(); warpRecheck.at = time.Time{}; warpRecheck.mu.Unlock() })
+	if _, err := d.startWarp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(5*time.Second, warp.Default.Ready) {
+		t.Fatal("no tunnel")
+	}
+	d.besideOn(warp.Default)
+	var proofs atomic.Int32
+	warpCarries = func(*warp.Engine) bool { proofs.Add(1); return false }
+	d.recheckWarpDirect()
+	if proofs.Load() != 0 || warp.Default.Address() == "" {
+		t.Fatalf("proved %d times on path=direct", proofs.Load())
 	}
 }

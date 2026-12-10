@@ -33,7 +33,7 @@ class ConnectWidget : AppWidgetProvider() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != ACTION_TOGGLE) return
             // The same steps as QuickTile.onClick.
-            if (CoreService.on) {
+            if (CoreService.on || CoreService.isStarting) {
                 CoreService.turnOff(context, "widget")
             } else if (CoreService.usesVpn(context) && VpnService.prepare(context) != null) {
                 // The VPN permission is asked in the app.
@@ -102,6 +102,7 @@ class ConnectWidget : AppWidgetProvider() {
 
         private fun current(context: Context): Shown {
             val state = when {
+                CoreService.isStarting -> CONNECTING
                 !CoreService.on -> OFF
                 CoreService.connected -> CONNECTED
                 else -> CONNECTING

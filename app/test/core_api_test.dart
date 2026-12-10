@@ -231,24 +231,6 @@ void main() {
       expect(jsonDecode(seen['body'] as String), {'mode': 'clear'});
     });
 
-    test(
-      'passes manifest download metadata through the authenticated API',
-      () async {
-        final source = <String, Object?>{
-          'file': 'Arman-VPN-Windows-x64.zip',
-          'url': 'https://cdn.example/package',
-          'checksums_url': 'https://cdn.example/sums',
-          'signature_url': 'https://cdn.example/signature',
-        };
-        await api.downloadUpdate('1.2.3', source: source);
-        expect(seen['token'], 'secret-token');
-        expect(jsonDecode(seen['body'] as String), {
-          'version': '1.2.3',
-          'source': source,
-        });
-      },
-    );
-
     test('turns error answers into CoreApiException', () async {
       await expectLater(
         api.test(),

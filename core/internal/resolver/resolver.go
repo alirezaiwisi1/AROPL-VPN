@@ -88,6 +88,16 @@ type Resolver struct {
 	// serversFailed is when the servers last all failed; zero once they
 	// answer again.
 	serversFailed time.Time
+	// refreshing is orStale's fresh lookup of a cache key still running:
+	// the next callers wait for it instead of starting their own.
+	refreshing map[string]*refresh
+}
+
+// refresh is a fresh lookup's answer, set before done is closed.
+type refresh struct {
+	done   chan struct{}
+	result Result
+	err    error
 }
 
 type cacheEntry struct {
@@ -227,7 +237,7 @@ func (r *Resolver) Lookup(ctx context.Context, host string) (Result, error) {
 	if cached && time.Now().Before(entry.expires) {
 		return Result{Addrs: entry.addrs, Source: entry.source, Cached: true}, nil
 	}
-	return r.orStale(ctx, host, entry, cached, func(ctx context.Context) (Result, error) {
+	return r.orStale(ctx, host, host, entry, cached, func(ctx context.Context) (Result, error) {
 		if r.fallback {
 			return r.lookupWithSystem(ctx, host)
 		}
@@ -248,31 +258,40 @@ func (r *Resolver) Lookup(ctx context.Context, host string) (Result, error) {
 
 // orStale returns fresh's answer, or entry's (cached) once fresh failed or
 // took staleAfter, when its TTL ran out less than maxStale ago. fresh then
-// still runs to its end and caches what it gets.
-func (r *Resolver) orStale(ctx context.Context, host string, entry cacheEntry, cached bool, fresh func(context.Context) (Result, error)) (Result, error) {
+// still runs to its end and caches what it gets; one at a time for key,
+// the cache key: callers meanwhile wait for the same one.
+func (r *Resolver) orStale(ctx context.Context, key, host string, entry cacheEntry, cached bool, fresh func(context.Context) (Result, error)) (Result, error) {
 	if !cached || time.Since(entry.expires) > maxStale {
 		return fresh(ctx)
 	}
-	type answer struct {
-		result Result
-		err    error
+	r.mu.Lock()
+	f := r.refreshing[key]
+	if f == nil {
+		f = &refresh{done: make(chan struct{})}
+		if r.refreshing == nil {
+			r.refreshing = make(map[string]*refresh)
+		}
+		r.refreshing[key] = f
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*queryTimeout)
+			defer cancel()
+			f.result, f.err = fresh(ctx)
+			r.mu.Lock()
+			delete(r.refreshing, key)
+			r.mu.Unlock()
+			close(f.done)
+		}()
 	}
-	answers := make(chan answer, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*queryTimeout)
-		defer cancel()
-		result, err := fresh(ctx)
-		answers <- answer{result, err}
-	}()
+	r.mu.Unlock()
 	timer := time.NewTimer(staleAfter)
 	defer timer.Stop()
 	why := "no fresh answer within " + staleAfter.String()
 	select {
-	case a := <-answers:
-		if a.err == nil {
-			return a.result, nil
+	case <-f.done:
+		if f.err == nil {
+			return f.result, nil
 		}
-		why = logx.Err(a.err)
+		why = logx.Err(f.err)
 	case <-timer.C:
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -337,7 +356,7 @@ func (r *Resolver) LookupIPv6(ctx context.Context, host string) (Result, error) 
 	if cached && time.Now().Before(entry.expires) {
 		return Result{Addrs: entry.addrs, Source: entry.source, Cached: true}, nil
 	}
-	return r.orStale(ctx, host, entry, cached, func(ctx context.Context) (Result, error) {
+	return r.orStale(ctx, ipv6Key+host, host, entry, cached, func(ctx context.Context) (Result, error) {
 		return r.lookupIPv6(ctx, host)
 	})
 }

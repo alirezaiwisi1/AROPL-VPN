@@ -939,6 +939,10 @@ class CoreService : VpnService() {
                 if (onComplete != null) pendingStartCallbacks.remove(onComplete)
                 throw e
             }
+            // Started from the app too: the widget and tile show "connecting",
+            // so a tap on them cancels this start rather than seeming to turn on.
+            QuickTile.refresh(context)
+            ConnectWidget.updateAll(context)
         }
 
         /** Ends the VPN's tunnel and its device, and the core's side of it. */
@@ -952,7 +956,7 @@ class CoreService : VpnService() {
          * goes into the core's log ("android: VPN turned off reason=...").
          */
         fun turnOff(context: Context, reason: String) {
-            CrashReport.note("VPN turned off reason=$reason")
+            CrashReport.noteOrKeep(context, "VPN turned off reason=$reason")
             // Stopping a service started for the foreground before it got
             // there makes Android kill the whole app: it stops itself then.
             val early = startupRequested && !promoted

@@ -626,7 +626,7 @@ class _DesktopHome extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 24),
-        _UpdateNotice(core: core, settings: settings, palette: p),
+        _UpdateNotice(settings: settings, palette: p),
         _UdpNotice(status: status, settings: settings, palette: p),
         _BatteryNotice(settings: settings, connected: connected, palette: p),
         _Notices(notices: homeNotices(status.notices)),
@@ -1714,7 +1714,7 @@ class _PhoneHome extends StatelessWidget {
                 ),
               ],
               SizedBox(height: short ? 12 : 20),
-              _UpdateNotice(core: core, settings: settings, palette: p),
+              _UpdateNotice(settings: settings, palette: p),
               _UdpNotice(status: status, settings: settings, palette: p),
               _BatteryNotice(
                 settings: settings,
@@ -2796,153 +2796,65 @@ class _NoticesState extends State<_Notices> {
   }
 }
 
-/// A newer version on GitHub. The desktop apps (Windows, Linux, macOS)
-/// install it themselves: Update downloads it (its progress shows here),
-/// then the app closes and opens again as the new version; on Android it
-/// downloads here and Update opens Android's installer (or, with Update in
-/// the app off, Download opens the browser; Updates).
-/// After an update, what it did. Closed, a version's notice stays away
-/// until a later version.
+/// A newer version on GitHub: Download opens the browser (Updates). Closed,
+/// a version's notice stays away for a while, until a later version.
 class _UpdateNotice extends StatelessWidget {
-  const _UpdateNotice({
-    required this.core,
-    required this.settings,
-    required this.palette,
-  });
+  const _UpdateNotice({required this.settings, required this.palette});
 
-  final CoreController core;
   final AppSettings settings;
   final _HomePalette palette;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([
-      Updates.available,
-      Updates.failure,
-      Updates.resultSeen,
-    ]),
-    builder: (context, _) {
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: Updates.available,
+    builder: (context, release, _) {
       final l = AppLocalizations.of(context);
-      final update = core.status?.update;
-      final release = Updates.available.value;
-      final last = update?.last;
-      if (last != null &&
-          !Updates.resultSeen.value &&
-          release?.mandatory != true) {
-        return _UpdateBanner(
-          palette: palette,
-          icon: last.ok ? Icons.check_circle_rounded : Icons.history_rounded,
-          text: last.ok ? l.updateDone(last.to) : l.updateRolledBack(last.to),
-          tooltip: last.error,
-          problem: !last.ok,
-          onClose: () => Updates.resultSeen.value = true,
-        );
-      }
       if (release == null ||
           settings.updateNoticeHidden(release.version, release.mandatory)) {
         return const SizedBox.shrink();
       }
-      final VoidCallback? dismiss = release.mandatory
-          ? null
-          : () => settings.update(
-              dismissedUpdate: release.version,
-              dismissedUpdateAt: DateTime.now(),
-            );
-      if (update == null) {
-        return _UpdateBanner(
-          palette: palette,
-          icon: Icons.system_update_rounded,
-          text: release.mandatory
-              ? l.updateRequired(release.version)
-              : l.updateAvailable(release.version),
-          problem: release.mandatory,
-          action: release.url.isEmpty
-              ? null
-              : (
-                  label: l.download,
-                  icon: Icons.download_rounded,
-                  onPressed: () => openDownload(context, release),
-                ),
-          onClose: dismiss,
-        );
-      }
-      final mine = update.version == release.version;
-      if (mine && (update.downloading || update.installing)) {
-        return _UpdateBanner(
-          palette: palette,
-          icon: Icons.downloading_rounded,
-          text: update.downloading
-              ? l.updateDownloading(release.version)
-              : l.updateInstalling(release.version),
-          busy: true,
-          progress: update.downloading ? update.progress : null,
-        );
-      }
-      final failure =
-          Updates.failure.value ??
-          (mine && update.failed ? update.error : null);
-      if (failure != null) {
-        return _UpdateBanner(
-          palette: palette,
-          icon: Icons.error_outline_rounded,
-          text: l.updateFailed(release.version),
-          tooltip: failure,
-          problem: true,
-          action: (
-            label: l.tryAgain,
-            icon: Icons.refresh_rounded,
-            onPressed: () => Updates.update(release),
-          ),
-          onClose: dismiss,
-        );
-      }
       return _UpdateBanner(
         palette: palette,
         icon: Icons.system_update_rounded,
-        problem: release.mandatory,
         text: release.mandatory
             ? l.updateRequired(release.version)
-            : mine && update.ready
-            ? l.updateReady(release.version)
             : l.updateAvailable(release.version),
-        action: (
-          label: l.updateNow,
-          icon: Icons.system_update_alt_rounded,
-          onPressed: () => Updates.update(release),
-        ),
-        onClose: dismiss,
+        problem: release.mandatory,
+        action: release.url.isEmpty
+            ? null
+            : (
+                label: l.download,
+                icon: Icons.download_rounded,
+                onPressed: () => openDownload(context, release),
+              ),
+        onClose: release.mandatory
+            ? null
+            : () => settings.update(
+                dismissedUpdate: release.version,
+                dismissedUpdateAt: DateTime.now(),
+              ),
       );
     },
   );
 }
 
 /// The update notice's look: a rounded bar in the connected color (amber
-/// for a problem, with the core's reason on hover), a button, a close
-/// button, and a progress bar under the text while busy.
+/// for a problem), a button and a close button.
 class _UpdateBanner extends StatelessWidget {
   const _UpdateBanner({
     required this.palette,
     required this.icon,
     required this.text,
-    this.tooltip = '',
     this.problem = false,
     this.action,
-    this.busy = false,
-    this.progress,
     this.onClose,
   });
 
   final _HomePalette palette;
   final IconData icon;
   final String text;
-  final String tooltip;
   final bool problem;
   final ({String label, IconData icon, VoidCallback onPressed})? action;
-
-  /// A bar under the text: the download's [progress], or under way
-  /// (null).
-  final bool busy;
-  final double? progress;
   final VoidCallback? onClose;
 
   @override
@@ -2984,34 +2896,12 @@ class _UpdateBanner extends StatelessWidget {
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Tooltip(
-                                message: tooltip,
-                                child: Text(
-                                  text,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: p.text,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              if (busy) ...[
-                                const SizedBox(height: 8),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: LinearProgressIndicator(
-                                    value: progress,
-                                    minHeight: 4,
-                                    color: color,
-                                    backgroundColor: color.withValues(
-                                      alpha: 0.2,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
+                          child: Text(
+                            text,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: p.text,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ),
@@ -3112,8 +3002,7 @@ class _UdpNoticeState extends State<_UdpNotice> {
   static bool get _seen {
     final state = WidgetsBinding.instance.lifecycleState;
     return (state == AppLifecycleState.resumed ||
-            state == AppLifecycleState.inactive) &&
-        !Updates.windowHidden();
+        state == AppLifecycleState.inactive);
   }
 
   /// Whether to show the card for [program] ("" for none) now.
@@ -3211,7 +3100,8 @@ class _UdpNoticeState extends State<_UdpNotice> {
 
 /// Android, while connected: a one-time card when Android may stop the app to
 /// save battery (the log's battery=optimized). Allow opens Android's question;
-/// pressing it or closing the card hides the card for good.
+/// pressing it (when a screen opened) or closing the card hides the card for
+/// good.
 class _BatteryNotice extends StatefulWidget {
   const _BatteryNotice({
     required this.settings,
@@ -3266,10 +3156,23 @@ class _BatteryNoticeState extends State<_BatteryNotice> {
   }
 
   void _answer(String action) {
-    _opened = action == 'open';
-    widget.settings.update(batteryPromptDone: true);
-    AndroidCore.batteryPrompt(action);
-    setState(() {});
+    if (action != 'open') {
+      widget.settings.update(batteryPromptDone: true);
+      AndroidCore.batteryPrompt(action);
+      setState(() {});
+      return;
+    }
+    _opened = true;
+    AndroidCore.batteryPrompt(action).then((opened) {
+      // A phone with neither of Android's screens (screen=none) keeps the
+      // card: nothing was asked, and its close button still hides it.
+      _opened = opened;
+      if (!opened) return;
+      widget.settings.update(batteryPromptDone: true);
+      if (mounted) setState(() {});
+    }, onError: (_) {
+      _opened = false;
+    });
   }
 
   @override

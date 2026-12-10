@@ -19,7 +19,8 @@ class QuickTile : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (CoreService.on) {
+        // While connecting too: a tap cancels a long start (SIM).
+        if (CoreService.on || CoreService.isStarting) {
             CoreService.turnOff(this, "tile")
         } else if (CoreService.usesVpn(this) && VpnService.prepare(this) != null) {
             // The VPN permission is asked in the app.
@@ -45,7 +46,8 @@ class QuickTile : TileService() {
 
     private fun show() {
         val tile = qsTile ?: return
-        tile.state = if (CoreService.on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        // Connecting shows as on: a tap then cancels it (onClick).
+        tile.state = if (CoreService.on || CoreService.isStarting) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
     }
 

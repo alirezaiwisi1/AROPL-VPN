@@ -38,7 +38,7 @@ internal/warp/              the WARP engine (Aether, beside the core): runs and 
 internal/resolver/          DNS over HTTPS/TLS/plain for the program's own connections
 internal/egress/            binds the core's own sockets outside the TUN adapter while the TUN mode
                             runs (the default route besides the TUN, its DNS servers)
-internal/tun/               what the VPNs share: FakeDNS, the addresses that lead nowhere, and the
+internal/tun/               what the VPNs share: the fake-address range, the addresses that lead nowhere, and the
                             way into the core's SOCKS5 proxy (the desktop TUN service's; Android's
                             VPN runs app/android/hev-socks5-tunnel, the app's Tun2Socks.kt)
 internal/tunapi/            the core-to-TUN-service protocol: JSON lines over a channel only the users
@@ -81,7 +81,7 @@ Each package's tests are white-box tests next to its files. A package exports on
 | Service supervisor | [daemon.go](../internal/service/daemon.go), [engine.go](../internal/service/engine.go), [listen.go](../internal/service/listen.go) | `Daemon.Run`, `superviseEngine`, `startEngine`, `accountsChanged`, `updateSettings`, `setStateCode`; `listenTCP`, `probeListen`, `AddressInUseError`, `IsAddressInUse` (a taken address, EADDRINUSE or WSAEADDRINUSE) | `service/dashboard_test.go`, `service/listen_test.go` |
 | Dashboard and API | [dashboard.go](../internal/service/dashboard.go), [dashboard_api.go](../internal/service/dashboard_api.go), [web/](../internal/service/web/index.html) | `dashboardServer.guard`, handlers | `service/dashboard_test.go` |
 | Dashboard sign-in, connection test, logs | [signin_flow.go](../internal/service/signin_flow.go), [conntest.go](../internal/proxy/conntest.go), [failure.go](../internal/proxy/failure.go), [loghub.go](../internal/logx/loghub.go) | `signInRegistry`, `proxy.RunConnectionTest`, `proxy.FailureCode` (the failure codes of the status and the test), `logx.Hub`, `logx.Logs` | `service/dashboard_test.go`, `proxy/failure_test.go` |
-| Local API token and client | [localtoken.go](../internal/service/localtoken.go), [client.go](../internal/service/client.go) | `Daemon.hasLocalToken`, `service.Client`, `TrayStatus.StatusLines` | `service/localtoken_test.go`, `service/client_test.go` |
+| Local API token | [localtoken.go](../internal/service/localtoken.go) | `Daemon.hasLocalToken` | `service/localtoken_test.go` |
 | Logging, log file | [log.go](../internal/logx/log.go), [file.go](../internal/logx/file.go), [open_windows.go](../internal/logx/open_windows.go) | `logx.Info`, `logx.Err` (redacts errors that implement `Redacted`), `dailyFile`, `pruneLogs`, `logx.EnableFile` | `logx/file_test.go`, `proxy/redact_test.go` |
 | Account failover bridge | [accounts.go](../internal/proxy/accounts.go) | `AccountPool.AcquirePass`, `Record`, `observeActiveUsage` | `proxy/accounts_test.go`, `proxy/revoked_test.go` |
 | ProxyPass acquisition policy | [proxypass.go](../internal/proxy/proxypass.go), [auth.go](../internal/proxy/auth.go) | `fetchProxyPassCtx`, `recoverGuardianRejection`, `runtimeAuth`, `FreshRuntimeAuth` | `proxypass_test.go` |

@@ -171,13 +171,56 @@ func (d *Daemon) settleRace(gen, change uint64, unproven time.Time, wait, poll t
 	}
 }
 
+// warpRecheckEvery is how often a WARP site's failure through WARP
+// directly may prove it again (recheckWarpDirect); warpRecheck.at is
+// when it last did.
+const warpRecheckEvery = 2 * time.Minute
+
+var warpRecheck struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+// recheckWarpDirect runs after a WARP site's connection failed through WARP
+// (proxy.OnWarpRuleFailed). WARP directly proved UDP and TCP once, when it
+// won the race; on SIM it can lose TCP later and not get it back, while
+// WARP through Mozilla works. So on the race's mode alone (always, path
+// auto), at most every warpRecheckEvery, it is proved again, and when it
+// fails WARP through Mozilla takes the WARP sites and calls (as
+// connectBeside).
+func (d *Daemon) recheckWarpDirect() {
+	n := d.config().Network
+	if !beside() || besideEngine.Load() != warp.Default || !warpAlways(n) || !warpPathAuto(n) || warpOnly(n) {
+		return
+	}
+	warpRecheck.mu.Lock()
+	if !warpRecheck.at.IsZero() && time.Since(warpRecheck.at) < warpRecheckEvery {
+		warpRecheck.mu.Unlock()
+		return
+	}
+	warpRecheck.at = time.Now()
+	warpRecheck.mu.Unlock()
+	change := d.networkChanges.Load()
+	if warpCarries(warp.Default) {
+		return
+	}
+	if d.networkChanges.Load() != change || !beside() || besideEngine.Load() != warp.Default {
+		return // the proof took seconds; something else took over
+	}
+	logx.Warn("WARP directly no longer carries the WARP sites; WARP through Mozilla takes them and the calls")
+	warpBeside.Store(false) // besideOn(warp.Via) routes them again once it has a tunnel
+	if err := configureAPIRelay(d.config().Network); err != nil {
+		logx.Warn("WARP: going back to Mozilla for the WARP sites failed err=%s", logx.Err(err))
+	}
+	d.startBeside(false)
+}
+
 // warpProofWait is how long WARP directly has to carry one request before
 // it wins a race; warpProofAgain, how soon a tunnel that carried nothing is
-// tried again.
-const (
-	warpProofWait  = 6 * time.Second
-	warpProofAgain = 5 * time.Second
-)
+// tried again. Tests change warpProofWait.
+var warpProofWait = 6 * time.Second
+
+const warpProofAgain = 5 * time.Second
 
 // warpCarries reports whether UDP, the calls' way, and TCP, the WARP
 // sites', went through e's tunnel: on SIM, WARP directly can get a tunnel
@@ -188,16 +231,22 @@ var warpCarries = func(e *warp.Engine) bool { return carriesBoth(e.Address()) }
 func carriesBoth(socks string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), warpProofWait)
 	defer cancel()
-	if err := udpAnswered(ctx, socks); err != nil {
-		logx.Warn("WARP race: WARP directly has a tunnel but carried no UDP err=%s", logx.Err(err))
-		return false
-	}
+	// Both at once, each with all of warpProofWait: UDP lost twice on SIM
+	// left TCP under a second.
+	udp := make(chan error, 1)
+	go func() { udp <- udpAnswered(ctx, socks) }()
 	conn, err := socksDial(socks)(ctx, "tcp", warpProofTCP)
 	if err != nil {
-		logx.Warn("WARP race: WARP directly carried UDP but no TCP err=%s", logx.Err(err))
+		cancel()
+		<-udp
+		logx.Warn("WARP race: WARP directly has a tunnel but carried no TCP err=%s", logx.Err(err))
 		return false
 	}
 	conn.Close()
+	if err := <-udp; err != nil {
+		logx.Warn("WARP race: WARP directly carried TCP but no UDP err=%s", logx.Err(err))
+		return false
+	}
 	return true
 }
 
