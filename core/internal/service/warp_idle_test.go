@@ -253,7 +253,7 @@ func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 	if !waitWarp(false, 3*time.Second) {
 		t.Fatal("the WARP engine still runs after the direct connection succeeded")
 	}
-	if d.warpNeededRecently() {
+	if d.warpNeededRecently(d.operator(context.Background()).key) {
 		t.Fatal("the network was noted as needing WARP")
 	}
 }
@@ -288,17 +288,19 @@ func TestWarpAfterDirectFails(t *testing.T) {
 	if err != nil || calls != 2 || !directFirst || !throughWarp {
 		t.Fatalf("err=%v calls=%d directFirst=%t throughWarp=%t", err, calls, directFirst, throughWarp)
 	}
-	if !d.warpNeededRecently() {
+	if !d.warpNeededRecently(d.operator(context.Background()).key) {
 		t.Fatal("the network was not remembered as needing WARP")
 	}
 }
 
 // The remembered "needs WARP" survives a gool toggle (which restarts the
-// engine): the next connect goes through WARP with no direct try, also after
-// a network change, until warpNeededFor has passed.
+// engine): the next connect goes through WARP with no direct try. Another
+// network does not inherit it (the modem's to the SIM, where WARP may be
+// blocked), nor does one that cannot be told.
 func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	d := warpOff(t)
-	d.warpNeededAt.Store(time.Now().UnixNano())
+	here := d.operator(context.Background()).key
+	d.noteWarpNeeded(here)
 	warp.SetGool(false)
 	n := d.cfg.Network
 	n.WarpGool = true
@@ -317,16 +319,48 @@ func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	if err != nil || calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
-	// A network change tries the new network directly first (WARP may be
-	// blocked there), but keeps "needed" for the wake if that fails.
-	d.networkChange(true)
-	if !d.warpNeededRecently() || warpActive.Load() {
-		t.Fatalf("after a network change: needed=%t active=%t", d.warpNeededRecently(), warpActive.Load())
+	if d.warpNeededRecently("") {
+		t.Fatal("an unknown network inherited WARP")
 	}
-	d.warpNeededAt.Store(time.Now().Add(-warpNeededFor).UnixNano())
 	d.networkChange(true)
-	if d.warpNeededRecently() || warpActive.Load() {
-		t.Fatal("WARP kept after warpNeededFor")
+	if d.warpNeededRecently(d.operator(context.Background()).key) || warpActive.Load() {
+		t.Fatal("WARP kept after a network change")
+	}
+}
+
+// The user's case: Mozilla needed WARP on the modem; on the SIM (another
+// network) the next connect tries Mozilla directly first, not WARP.
+func TestWarpNeededNotInheritedByNextNetwork(t *testing.T) {
+	d := warpOff(t)
+	d.noteWarpNeeded(d.operator(context.Background()).key)
+	d.networkChange(true)
+	var directFirst bool
+	calls := 0
+	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
+		calls++
+		directFirst = !warpActive.Load()
+		return nil, nil
+	})
+	if err != nil || calls != 1 || !directFirst {
+		t.Fatalf("err=%v calls=%d directFirst=%t", err, calls, directFirst)
+	}
+}
+
+// On a network that needed WARP, a connect that fails through it is tried
+// directly, so a wrong memory never holds the connect on WARP for good.
+func TestWarpNeededFailsOverToDirect(t *testing.T) {
+	d := warpOff(t)
+	d.noteWarpNeeded(d.operator(context.Background()).key)
+	var direct int
+	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
+		if warpActive.Load() {
+			return nil, errors.New("blocked through WARP")
+		}
+		direct++
+		return nil, nil
+	})
+	if err != nil || direct != 1 {
+		t.Fatalf("err=%v direct=%d", err, direct)
 	}
 }
 
@@ -351,8 +385,8 @@ func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
 	if err := configureAPIRelay(n); err != nil || !warpActive.Load() {
 		t.Fatalf("WARP alone dropped WARP: err=%v", err)
 	}
-	if warpOnly(config.Network{WarpEnabled: true}) {
-		t.Fatal("the fallback applied on Automatic")
+	if !warpOnly(config.Network{WarpEnabled: true}) || warpOnly(config.Network{}) {
+		t.Fatal("the fallback did not apply on Automatic, or applied with WARP off")
 	}
 	expireWarpFallback(n)
 	if !warpOnly(n) {
@@ -513,5 +547,47 @@ func TestWarpLadderWaitCountsTheEngineWays(t *testing.T) {
 	warp.SetGool(true)
 	if got, want := warpLadderWait(), plain*5/6; got != want {
 		t.Fatalf("gool waits %s, want %s (plain %s)", got, want, plain)
+	}
+}
+
+// Through WARP Mozilla's data is tried directly first; when that fails the
+// data goes through WARP too, and the next connect on this network goes
+// so at once.
+func TestConnectSplitFallsBackToChain(t *testing.T) {
+	d := warpOff(t)
+	t.Cleanup(func() { proxy.SetDirectData(false) })
+	var paths []bool
+	connect := func(context.Context) (*proxy.Controller, error) {
+		paths = append(paths, proxy.DirectData())
+		if proxy.DirectData() {
+			return nil, errors.New("the pass is bound to WARP's exit")
+		}
+		return nil, nil
+	}
+	if _, err := d.connectSplit(context.Background(), connect); err != nil || len(paths) != 2 || !paths[0] || paths[1] {
+		t.Fatalf("err=%v paths=%v", err, paths)
+	}
+	paths = nil
+	if _, err := d.connectSplit(context.Background(), connect); err != nil || len(paths) != 1 || paths[0] {
+		t.Fatalf("again: err=%v paths=%v", err, paths)
+	}
+}
+
+// Automatic that went to WARP, with Mozilla not answering through it, goes
+// on WARP alone too, instead of failing.
+func TestAutomaticFallsBackToWarpOnly(t *testing.T) {
+	startFakeWarp(t, "ready", time.Minute)
+	t.Cleanup(func() { warpOnlyFallback.Store(false) })
+	n := config.Network{WarpEnabled: true}
+	warpActive.Store(false)
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if fallBackToWarpOnly(n) {
+		t.Fatal("fell back while Mozilla went directly")
+	}
+	warpActive.Store(true)
+	if !fallBackToWarpOnly(n) || !warpOnly(n) {
+		t.Fatal("Automatic did not fall back to WARP alone")
 	}
 }

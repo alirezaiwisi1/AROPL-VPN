@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
+	"github.com/armanlife/arman-vpn-client/core/internal/guardian"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
@@ -229,8 +232,9 @@ func TestSlowFailedReconnectGivesWarpItsTurn(t *testing.T) {
 			t.Fatalf("warp=%t: blocked directly=%t", warpOn, d.directBlockedHere())
 		}
 		d.networkChanges.Add(1)
-		if d.directBlockedHere() || d.warpNeededRecently() {
-			t.Fatalf("warp=%t: on the next network blocked=%t needed=%t", warpOn, d.directBlockedHere(), d.warpNeededRecently())
+		here := d.operator(context.Background()).key
+		if d.directBlockedHere() || d.warpNeededRecently(here) {
+			t.Fatalf("warp=%t: on the next network blocked=%t needed=%t", warpOn, d.directBlockedHere(), d.warpNeededRecently(here))
 		}
 	}
 }
@@ -369,5 +373,29 @@ func TestWakeEndsWhenTheNetworkChanges(t *testing.T) {
 	}
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("the wake outlived the network by %s", took)
+	}
+}
+
+// A wake reuses the pass it connected with while it has passReuseLeft, with
+// no Guardian round (filtered on some networks, which alone sent the wake
+// through WARP); a refused or failed session drops it for the next wake.
+func TestWakeReusesThePass(t *testing.T) {
+	d := newTestDaemon(t)
+	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := dead.Addr().String()
+	_ = dead.Close()
+	target, _ := url.Parse("https://" + addr)
+	e := &proxyEngine{}
+	e.upstream.ProxyURL, e.upstream.Timeout = target, time.Second
+	e.upstream.Pass = &guardian.ProxyPassInfo{RawToken: "kept", Claims: guardian.ProxyPassClaims{Exp: time.Now().Add(time.Hour).Unix()}, ReceivedAt: time.Now()}
+	_, err = d.reconnectEngine(context.Background(), e)
+	if err == nil || !strings.Contains(err.Error(), addr) {
+		t.Fatalf("the kept pass was not used for the session: %v", err)
+	}
+	if e.upstream.Pass != nil {
+		t.Fatal("a pass whose session failed was kept")
 	}
 }

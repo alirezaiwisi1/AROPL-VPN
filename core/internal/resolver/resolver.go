@@ -801,7 +801,7 @@ func Current() *Resolver { return current.Load() }
 // Dial connects through the upstream proxy when one is set, otherwise through
 // the installed resolver.
 func Dial(ctx context.Context, network, address string) (net.Conn, error) {
-	if p := upstream.Load(); p != nil {
+	if p := upstreamFor(ctx); p != nil {
 		return p.dial.DialContext(ctx, network, address)
 	}
 	return Current().DialContext(ctx, network, address)
@@ -811,7 +811,7 @@ func Dial(ctx context.Context, network, address string) (net.Conn, error) {
 // known. Through the upstream proxy only ctx limits it: the proxy reaches the
 // server in its own time, and a slow way there is what it is for.
 func DialWithin(ctx context.Context, wait time.Duration, network, address string) (net.Conn, error) {
-	if p := upstream.Load(); p != nil {
+	if p := upstreamFor(ctx); p != nil {
 		return p.dial.DialContext(ctx, network, address)
 	}
 	return Current().DialWithin(ctx, wait, network, address)
@@ -824,6 +824,24 @@ type upstreamProxy struct {
 }
 
 var upstream atomic.Pointer[upstreamProxy]
+
+// withoutUpstream marks a context whose dials skip the upstream proxy.
+type withoutUpstream struct{}
+
+// WithoutUpstream makes Dial, DialWithin and DialBoth under ctx connect
+// directly though an upstream proxy is set: Mozilla's data, while WARP
+// carries only the control plane.
+func WithoutUpstream(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutUpstream{}, true)
+}
+
+// upstreamFor is the upstream proxy the dials under ctx go through; nil for none.
+func upstreamFor(ctx context.Context) *upstreamProxy {
+	if ctx.Value(withoutUpstream{}) != nil {
+		return nil
+	}
+	return upstream.Load()
+}
 
 // proxyForward opens the connection to the upstream proxy itself: a name
 // through the installed resolver, and outside a running TUN.
@@ -958,7 +976,7 @@ func interleave(a, b []netip.Addr) []netip.Addr {
 // upstream proxy, the proxy picks; with the system resolver, Go's dialer
 // tries both versions itself.
 func DialBoth(ctx context.Context, address string) (net.Conn, error) {
-	if p := upstream.Load(); p != nil {
+	if p := upstreamFor(ctx); p != nil {
 		return p.dial.DialContext(ctx, "tcp", address)
 	}
 	r := Current()

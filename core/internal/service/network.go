@@ -112,6 +112,10 @@ func configureAPIRelay(n config.Network) error {
 		warp.Via.Stop()
 	}
 	proxyKind, proxyAddress, username, password, viaWarp := warpRoute(n)
+	if !viaWarp {
+		// Mozilla's data past WARP only: never past the user's own proxy.
+		proxy.SetDirectData(false)
+	}
 	if err := resolver.SetUpstreamProxy(proxyKind, proxyAddress, username, password); err != nil {
 		return err
 	}
