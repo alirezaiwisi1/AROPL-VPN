@@ -61,3 +61,21 @@ func TestOnlyPoolSessionsAreRecorded(t *testing.T) {
 		t.Fatalf("the pool's session was not recorded: %+v", s)
 	}
 }
+
+// With proxy.upstream_connections 1 there is no pool: the controller's only
+// session is still the user's traffic, so it is labelled and recorded too.
+func TestSoleSessionIsRecorded(t *testing.T) {
+	sessionLives = livesRing{}
+	t.Cleanup(func() { sessionLives = livesRing{} })
+	s, err := labelSole(&h2ProxySession{opened: time.Now().Add(-time.Minute)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.(*h2ProxySession).slotName(); got != "1/1" {
+		t.Fatalf("slot %q, want 1/1", got)
+	}
+	_ = s.Close()
+	if st := SessionStatsNow(); st == nil || st.Count != 1 {
+		t.Fatalf("the only session was not recorded: %+v", st)
+	}
+}

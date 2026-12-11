@@ -98,6 +98,16 @@ func labelSlot(session proxySession, i, size int) {
 	}
 }
 
+// labelSole names the controller's only session (no pool:
+// proxy.upstream_connections 1) "1/1", so its life is recorded and its loss
+// line names it as a pool slot's would.
+func labelSole(session proxySession, err error) (proxySession, error) {
+	if err == nil {
+		labelSlot(session, 0, 1)
+	}
+	return session, err
+}
+
 func newPooledProxySession(session proxySession) *pooledProxySession {
 	return &pooledProxySession{
 		session: session,
