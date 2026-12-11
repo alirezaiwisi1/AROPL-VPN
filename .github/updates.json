@@ -1,10 +1,10 @@
 {
-  "android": "1.0.35",
+  "android": "1.0.36",
   "linux": "1.0.26",
   "macos": "1.0.26",
   "windows": "1.0.26",
   "platforms": {
-    "android": { "version": "1.0.35" },
+    "android": { "version": "1.0.36" },
     "linux": {
       "version": "1.0.27",
       "release_url": "https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/tag/v1.0.27",
@@ -40,6 +40,18 @@
     }
   },
   "releases": {
+    "1.0.36": {
+      "release_url": "https://github.com/alirezaiwisi1/AROPL-VPN/releases/tag/v1.0.36",
+      "base_url": "https://github.com/alirezaiwisi1/AROPL-VPN/releases/download/v1.0.36/",
+      "checksums_file": "SHA256SUMS.txt",
+      "signature_file": "SHA256SUMS.txt.sig",
+      "downloads": {
+        "universal": { "file": "AROPL-VPN-1.0.36-Android-universal.apk" },
+        "arm64-v8a": { "file": "AROPL-VPN-1.0.36-Android-arm64-v8a.apk" },
+        "armeabi-v7a": { "file": "AROPL-VPN-1.0.36-Android-armeabi-v7a.apk" },
+        "x86_64": { "file": "AROPL-VPN-1.0.36-Android-x86_64.apk" }
+      }
+    },
     "1.0.35": {
       "release_url": "https://github.com/alirezaiwisi1/AROPL-VPN/releases/tag/v1.0.35",
       "base_url": "https://github.com/alirezaiwisi1/AROPL-VPN/releases/download/v1.0.35/",
