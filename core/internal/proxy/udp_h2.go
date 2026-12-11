@@ -246,6 +246,10 @@ func (c *udpH2Conn) applySettings(f *http2.SettingsFrame) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return f.ForeachSetting(func(s http2.Setting) error {
+		// MAX_FRAME_SIZE 0 would make writeCapsule loop forever on empty frames.
+		if err := s.Valid(); err != nil {
+			return fmt.Errorf("the proxy sent setting %s: %w", s, err)
+		}
 		switch s.ID {
 		case http2.SettingEnableConnectProtocol:
 			c.connectAllowed = s.Val == 1

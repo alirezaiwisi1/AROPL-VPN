@@ -298,7 +298,7 @@ class CoreService : VpnService() {
             mobile.Mobile.setProxyListener(!usesVpn(this))
             if (on) {
                 if (usesVpn(this)) {
-                    if (!startTunnel()) turnOff(this, "tunnel_failed")
+                    restartTunnel()
                 } else {
                     wantsTunnel = false
                     privateDns = null
@@ -436,6 +436,22 @@ class CoreService : VpnService() {
         super.onDestroy()
     }
 
+    /**
+     * Builds the tunnel again on the running VPN, off the main thread as the
+     * startup does: establish() and the native join of the last tunnel would
+     * block the UI.
+     */
+    private fun restartTunnel() = startupWorker.execute {
+        val ok = on && startTunnel()
+        main.post {
+            when {
+                // Turned off meanwhile; a newer start owns the tunnel itself.
+                !on && !startupRequested -> stopTunnel()
+                on && !ok -> turnOff(this, "tunnel_failed")
+            }
+        }
+    }
+
     /** Sets up the VPN interface and runs the tunnel to the core on its device. */
     private fun startTunnel(): Boolean {
         if (prepare(this) != null) {
@@ -460,12 +476,14 @@ class CoreService : VpnService() {
             applyApps(builder)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
             val tun = builder.establish() ?: return false
-            // A new interface forgets the last one's underlying network.
-            underlying?.let { setUnderlyingNetworks(arrayOf(it)) }
+            // Tun2Socks owns tun from here (it closes it when it cannot start):
+            // nothing may throw before, or the interface leaks.
             if (!Tun2Socks.start(config, tun)) {
                 Log.e(TAG, "the VPN's tunnel did not start")
                 return false
             }
+            // A new interface forgets the last one's underlying network.
+            underlying?.let { setUnderlyingNetworks(arrayOf(it)) }
             tunnelUpAt = System.currentTimeMillis()
             wantsTunnel = true
             noteSystemVpnSettings()
@@ -566,7 +584,7 @@ class CoreService : VpnService() {
         worker.execute {
             try {
                 if (suggest(this) && first) {
-                    main.post { if (on && !startTunnel()) turnOff(this, "tunnel_failed") }
+                    restartTunnel()
                 }
             } finally {
                 suggesting.set(false)

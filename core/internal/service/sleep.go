@@ -139,7 +139,9 @@ func (d *Daemon) useController(e *proxyEngine, why wakeReason) (c *proxy.Control
 	if c := e.reserve(); c != nil {
 		return c, e.releaseFunc(), nil
 	}
-	e.idle.wakeMu.Lock()
+	if !lockWithin(&e.idle.wakeMu, wakeQueueWait, d.stop) {
+		return nil, nil, proxy.NotConnected(errors.New("still connecting to Mozilla"))
+	}
 	defer e.idle.wakeMu.Unlock()
 	if c := e.reserve(); c != nil { // woken by another connection meanwhile
 		return c, e.releaseFunc(), nil
@@ -165,6 +167,30 @@ func (d *Daemon) useController(e *proxyEngine, why wakeReason) (c *proxy.Control
 		return c, e.releaseFunc(), nil
 	}
 	return nil, nil, errProxyNotRunning
+}
+
+// wakeQueueWait bounds a connection's wait for another's wake: hev gives
+// each connection 60 s (mobile.tunConnectTimeout), and a handler waiting
+// longer only holds one of the TUN listener's slots (tunMaxConnections).
+var wakeQueueWait = 60 * time.Second
+
+// lockWithin locks mu unless wait passes or stop closes first.
+func lockWithin(mu *sync.Mutex, wait time.Duration, stop <-chan struct{}) bool {
+	if mu.TryLock() {
+		return true
+	}
+	locked := make(chan struct{})
+	go func() { mu.Lock(); close(locked) }()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-locked:
+		return true
+	case <-timer.C:
+	case <-stop:
+	}
+	go func() { <-locked; mu.Unlock() }() // the lock this caller gave up
+	return false
 }
 
 func (e *proxyEngine) reserve() *proxy.Controller {

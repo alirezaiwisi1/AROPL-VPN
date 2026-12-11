@@ -524,6 +524,9 @@ type runEnd struct {
 	noGateway bool
 }
 
+// engineExitWait is how long the engine's output is read after it is ended.
+const engineExitWait = 2 * time.Second
+
 // run runs the engine once, the way w, and returns when it exits, or once
 // a scan found no gateway that answers (which ends it).
 func (e *Engine) run(ctx context.Context, bin, dir, addr string, w evasion.Tunnel) (runEnd, error) {
@@ -544,6 +547,10 @@ func (e *Engine) run(ctx context.Context, bin, dir, addr string, w evasion.Tunne
 	// Its own process: a log that ends here shows where a phone that ends
 	// apps with child processes ended this one.
 	logx.Info("WARP: engine process started pid=%d way=%s", cmd.Process.Pid, w.Name)
+	// A child of the engine that keeps its output open must not keep follow,
+	// and so Stop, waiting once the engine is ended.
+	unwatch := context.AfterFunc(runCtx, func() { time.AfterFunc(engineExitWait, func() { _ = out.Close() }) })
+	defer unwatch()
 	var end runEnd
 	e.follow(out, addr, func() {
 		end.ready = true

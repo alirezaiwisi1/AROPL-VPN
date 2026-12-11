@@ -207,8 +207,8 @@ func (p *proxySessionPool) openTunnel(authority, clientKey string) (net.Conn, er
 		}
 		pooled.release()
 		lastErr = err
-		if errors.Is(err, errSessionSaturated) {
-			continue
+		if errors.Is(err, errSessionSaturated) || refusedStream(err) {
+			continue // this session's streams; the next slot may have one
 		}
 		if !shouldRebuildProxySession(err) {
 			return nil, err
@@ -233,6 +233,10 @@ func (p *proxySessionPool) retireDeadSlots() {
 	}
 }
 
+// maxClientSlots bounds clientSlots: the local HTTP/SOCKS proxy's clients
+// are each a key, for the controller's life.
+const maxClientSlots = 1024
+
 func (p *proxySessionPool) nextSlot(clientKey string) int {
 	if clientKey == "" {
 		return int((p.next.Add(1) - 1) % uint64(len(p.sessions)))
@@ -246,6 +250,9 @@ func (p *proxySessionPool) nextSlot(clientKey string) int {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(clientKey))
 	slot := int(h.Sum32() % uint32(len(p.sessions)))
+	if len(p.clientSlots) >= maxClientSlots {
+		clear(p.clientSlots) // shortcut: forgets every client's moved slot at once; an LRU if that ever shows
+	}
 	p.clientSlots[clientKey] = slot
 	p.mu.Unlock()
 	return slot

@@ -151,6 +151,22 @@ var warpDial atomic.Pointer[warpWay]
 // through WARP; a new WARP dial clears it.
 var warpRulePausedUntil atomic.Int64
 
+// warpRound is the WARP rules' dials since the last pause: its ctx ends
+// when one of them fails through WARP (the pause starts).
+type warpRound struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func newWarpRound() *warpRound {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &warpRound{ctx, cancel}
+}
+
+var warpRuleRound atomic.Pointer[warpRound]
+
+func init() { warpRuleRound.Store(newWarpRound()) }
+
 // processStart makes monoNow monotonic: a pause measured on the wall clock
 // would last minutes when the phone's clock is set back.
 var processStart = time.Now()
@@ -380,7 +396,14 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 				w = nil
 			}
 			if w != nil && (!carried || monoNow() >= warpRulePausedUntil.Load()) {
-				ctx, cancel := context.WithTimeout(context.Background(), warpRuleDialTimeout)
+				round := warpRuleRound.Load()
+				parent := context.Background()
+				if carried {
+					// Ended by the pause: the others then waiting on WARP go
+					// through Mozilla at once, not each after its timeout.
+					parent = round.ctx
+				}
+				ctx, cancel := context.WithTimeout(parent, warpRuleDialTimeout)
 				defer cancel()
 				conn, err := w.dial(ctx, "tcp", authority)
 				if err == nil {
@@ -388,10 +411,15 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 					logx.Debug("route WARP target=%s", logx.Target(authority))
 					return countRouted(conn, &o.meter.up, &o.meter.down, RouteWarp), nil
 				}
-				warpRulePausedUntil.Store(monoNow() + int64(warpRulePause))
-				logx.Info("route WARP failed; WARP rules go through Mozilla for %s target=%s err=%s", warpRulePause, logx.Target(authority), logx.Err(err))
-				if f := onWarpRuleFailed.Load(); f != nil {
-					go (*f)()
+				if round.ctx.Err() == nil {
+					warpRulePausedUntil.Store(monoNow() + int64(warpRulePause))
+					logx.Info("route WARP failed; WARP rules go through Mozilla for %s target=%s err=%s", warpRulePause, logx.Target(authority), logx.Err(err))
+					if warpRuleRound.CompareAndSwap(round, newWarpRound()) {
+						round.cancel()
+					}
+					if f := onWarpRuleFailed.Load(); f != nil {
+						go (*f)()
+					}
 				}
 			}
 		}

@@ -419,6 +419,16 @@ func TestAProxyWithoutExtendedConnectIsRefused(t *testing.T) {
 	}
 }
 
+// A proxy's out-of-range setting (MAX_FRAME_SIZE 0, on which writeCapsule
+// would loop forever) fails the connection.
+func TestAnInvalidSettingIsRefused(t *testing.T) {
+	p := newFakeUDPProxy(t)
+	p.settings = []http2.Setting{{ID: http2.SettingEnableConnectProtocol, Val: 1}, {ID: http2.SettingMaxFrameSize, Val: 0}}
+	if _, err := p.tryDial(); err == nil || !strings.Contains(err.Error(), "MAX_FRAME_SIZE") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // The server's reset and end of a stream reach its reader.
 func TestAResetEndsTheStream(t *testing.T) {
 	p := newFakeUDPProxy(t)

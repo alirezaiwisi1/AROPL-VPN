@@ -354,12 +354,13 @@ func edgeStalled(host string, a netip.Addr) bool {
 	return ok && time.Since(v.(time.Time)) < stallAvoid
 }
 
-// ForgetEdgeFailures forgets which own and spare addresses answered: on
-// another network, the own ones may answer again.
+// ForgetEdgeFailures forgets which own and spare addresses answered, and
+// that Mozilla's data did not go directly: on another network, they may again.
 func ForgetEdgeFailures() {
 	ownFailed.Clear()
 	workingSpares.Clear()
 	stalledEdges.Clear()
+	directDataFailedAt.Store(0) // the data may go directly here at once
 }
 
 func ownFailedRecently(host string) bool {
