@@ -298,7 +298,7 @@ func TestRepeatedLossesShowTheNetworkCuttingTheConnection(t *testing.T) {
 	lines := captureLog(t)
 	addr := &net.TCPAddr{IP: net.ParseIP("203.0.113.9"), Port: 2499}
 	for i := range connLossPattern {
-		reportConnectionLost("p.example:2499", addr, time.Duration(30+10*i)*time.Second, 5, nil, nil)
+		reportConnectionLost(sessionLoss{proxyHost: "p.example:2499", remote: addr, lived: time.Duration(30+10*i) * time.Second, tcp: 5})
 	}
 	log := lines.String()
 	if strings.Count(log, "upstream connection lost proxy=") != connLossPattern-1 {
@@ -307,5 +307,22 @@ func TestRepeatedLossesShowTheNetworkCuttingTheConnection(t *testing.T) {
 	want := "upstream connection lost again: the network keeps cutting the connection to this server proxy=p.example:2499 ip=203.0.113.9 after=50s"
 	if !strings.Contains(log, want) || !strings.Contains(log, "lost_in_10m=3 average_life=40s") {
 		t.Fatalf("log:\n%s", log)
+	}
+}
+
+// A loss line says what the session was carrying, which pool slot it was,
+// and how it reached the server: the numbers the app's log was missing.
+func TestLossLineNamesTunnelsSlotAndPath(t *testing.T) {
+	lines := captureLog(t)
+	addr := &net.TCPAddr{IP: net.ParseIP("203.0.113.11"), Port: 2499}
+	reportConnectionLost(sessionLoss{
+		proxyHost: "p.example:2499", remote: addr, lived: 31 * time.Second,
+		tcp: 2, slot: "2/3", via: "warp",
+	})
+	log := lines.String()
+	for _, want := range []string{"tcp=2", "slot=2/3", "via=warp", "lives="} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("missing %q in:\n%s", want, log)
+		}
 	}
 }

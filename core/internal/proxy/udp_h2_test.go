@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
@@ -863,5 +864,26 @@ func TestAWrittenCapsuleKeepsItsWindowTaken(t *testing.T) {
 	c.mu.Unlock()
 	if window >= before {
 		t.Errorf("send window %d after a packet went out, want less than %d", window, before)
+	}
+}
+
+// A UDP connection that ends says so once, with its flow count, not once
+// per flow; a reset or close (bare errUDPConnClosed) says it only verbose.
+func TestUDPConnEndIsOneLinePerConnection(t *testing.T) {
+	lines := captureLog(t)
+	newConn := func() *udpH2Conn {
+		a, b := net.Pipe()
+		t.Cleanup(func() { _ = b.Close() })
+		c := &udpH2Conn{conn: a, done: make(chan struct{}), authority: "p.example:443", streams: map[uint32]*udpH2Stream{}}
+		for id := uint32(1); id <= 5; id += 2 {
+			c.streams[id] = &udpH2Stream{c: c, opened: make(chan error, 1), done: make(chan struct{})}
+		}
+		return c
+	}
+	newConn().fail(fmt.Errorf("%w: %w", errUDPConnClosed, io.EOF))
+	newConn().fail(errUDPConnClosed)
+	log := lines.String()
+	if n := strings.Count(log, "flows="); n != 1 || !strings.Contains(log, "upstream UDP connection lost proxy=p.example:443 flows=3") {
+		t.Fatalf("want one loss line with flows=3, got %d:\n%s", n, log)
 	}
 }

@@ -66,6 +66,7 @@ func newProxySessionPool(size int, create func() (proxySession, error), setCreat
 			logx.Warn("creating upstream session failed slot=%d size=%d err=%s", i+1, size, logx.Err(err))
 			break // the next slot would wait out the same blocked network; replenishSlot fills it
 		}
+		labelSlot(session, i, size)
 		pool.sessions[i] = newPooledProxySession(session)
 		successes++
 	}
@@ -84,6 +85,27 @@ func newProxySessionPool(size int, create func() (proxySession, error), setCreat
 		logx.Info("upstream proxy session pool established size=%d affinity=client-ip failover=enabled", successes)
 	}
 	return pool, nil
+}
+
+// slotLabeler is a session that names the pool slot it runs in, for its
+// loss line (an HTTP/2 session does; the others pass).
+type slotLabeler interface{ setLabel(string) }
+
+// labelSlot names session's slot, "2/3", for the log.
+func labelSlot(session proxySession, i, size int) {
+	if l, ok := session.(slotLabeler); ok {
+		l.setLabel(fmt.Sprintf("%d/%d", i+1, size))
+	}
+}
+
+// labelSole names the controller's only session (no pool:
+// proxy.upstream_connections 1) "1/1", so its life is recorded and its loss
+// line names it as a pool slot's would.
+func labelSole(session proxySession, err error) (proxySession, error) {
+	if err == nil {
+		labelSlot(session, 0, 1)
+	}
+	return session, err
 }
 
 func newPooledProxySession(session proxySession) *pooledProxySession {
@@ -378,6 +400,7 @@ func (p *proxySessionPool) replenishSlot(i int) {
 			_ = pooled.closeNow()
 			return
 		}
+		labelSlot(session, i, len(p.sessions)) // a session thrown away here is not the pool's
 		p.sessions[i] = pooled
 		p.mu.Unlock()
 		logx.Info("upstream proxy session replenished slot=%d", i+1)

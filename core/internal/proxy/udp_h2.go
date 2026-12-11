@@ -104,10 +104,9 @@ type udpH2Conn struct {
 	uploading func() bool
 
 	// Written only by writeLoop.
-	henc    *hpack.Encoder
-	hbuf    bytes.Buffer
-	nextID  uint32
-	maxSent uint32
+	henc   *hpack.Encoder
+	hbuf   bytes.Buffer
+	nextID uint32
 
 	ctrl   chan func() error
 	data   chan udpH2Packet
@@ -300,6 +299,15 @@ func (c *udpH2Conn) fail(err error) {
 		_ = c.conn.Close()
 		for _, s := range streams {
 			s.finish(err)
+		}
+		// One line per connection, not per flow: a reset or close (bare
+		// errUDPConnClosed) ends them on purpose, so only verbose says so.
+		if len(streams) > 0 {
+			if err == errUDPConnClosed {
+				logx.Debug("upstream UDP connection closed proxy=%s flows=%d", c.authority, len(streams))
+			} else {
+				logx.Info("upstream UDP connection lost proxy=%s flows=%d err=%s", c.authority, len(streams), logx.Err(err))
+			}
 		}
 	})
 }

@@ -288,7 +288,7 @@ class CoreService : VpnService() {
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(""))
                 return START_STICKY
             }
-            shownCountry = "-" // differs from any code: notify() posts it again
+            shownCountry = null // differs from every code, NO_NETWORK too: notify() posts it again
             refreshNotification()
             return START_STICKY
         }

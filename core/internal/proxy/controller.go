@@ -181,7 +181,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 	// slots it replenishes belong to a session being drained.
 	factory := func(target *url.URL, token string) (proxySession, error) {
 		if sessions == 1 {
-			return baseFactory(target, token)
+			return labelSole(baseFactory(target, token))
 		}
 		var tokenMu sync.RWMutex
 		createToken := token

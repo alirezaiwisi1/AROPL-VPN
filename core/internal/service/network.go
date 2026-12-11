@@ -112,6 +112,9 @@ func configureAPIRelay(n config.Network) error {
 		warp.Via.Stop()
 	}
 	proxyKind, proxyAddress, username, password, viaWarp := warpRoute(n)
+	// A loss line says which path the session was on (direct, warp, or the
+	// user's own proxy).
+	proxy.SetSessionViaWarp(viaWarp)
 	if !viaWarp {
 		// Mozilla's data past WARP only: never past the user's own proxy.
 		proxy.SetDirectData(false)

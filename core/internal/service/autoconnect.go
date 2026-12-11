@@ -72,14 +72,6 @@ func (d *Daemon) systemProxyApplies() bool {
 	return runtime.GOOS == "windows" || d.SystemProxySupported
 }
 
-// autoConnecting reports whether the system proxy waits for auto-connect's
-// test.
-func (d *Daemon) autoConnecting() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.autoConnect != nil
-}
-
 // endAutoConnect ends an auto-connect attempt: the user acted.
 func (d *Daemon) endAutoConnect() {
 	d.mu.Lock()

@@ -815,3 +815,29 @@ func TestDashboardSessionCookieIsSecureBehindHTTPS(t *testing.T) {
 		}
 	}
 }
+
+// DELETE /api/session needs no login: a made-up cookie must not be kept,
+// or anyone who reaches the panel grows its memory one request at a time.
+func TestDashboardLogoutKeepsNoMadeUpCookie(t *testing.T) {
+	d := newTestDaemon(t)
+	cfg := d.config()
+	cfg.Dashboard.Username = "admin"
+	password := "correct horse"
+	if _, err := d.updateSettings(cfg, &password); err != nil {
+		t.Fatal(err)
+	}
+	s := newDashboardServer(d)
+	c := &dashboardClient{t: t, handler: s.handler(), host: "vpn.lan:10820"}
+	for i := range 3 {
+		c.cookie = &http.Cookie{Name: sessionCookieName, Value: fmt.Sprintf("9999999999.forged%d", i)}
+		if code := c.do(http.MethodDelete, "/api/session", nil).Code; code != http.StatusOK {
+			t.Fatalf("logout: %d", code)
+		}
+	}
+	s.mu.Lock()
+	n := len(s.signedOut)
+	s.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d made-up cookies kept as signed out", n)
+	}
+}
