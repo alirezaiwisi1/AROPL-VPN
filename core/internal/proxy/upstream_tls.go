@@ -85,12 +85,7 @@ func firefoxHandshakeFor(proto string) func(context.Context, net.Conn, string) (
 	}
 }
 
-// goHandshake completes TLS on raw with Go's own hello, for HTTP/2.
-func goHandshake(ctx context.Context, raw net.Conn, name string) (net.Conn, error) {
-	return goHandshakeFor(alpnH2)(ctx, raw, name)
-}
-
-// goHandshakeFor is goHandshake for proto.
+// goHandshakeFor completes TLS with Go's own hello, for proto.
 func goHandshakeFor(proto string) func(context.Context, net.Conn, string) (net.Conn, error) {
 	return func(ctx context.Context, raw net.Conn, name string) (net.Conn, error) {
 		conn := tls.Client(raw, &tls.Config{

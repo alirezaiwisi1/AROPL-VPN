@@ -104,10 +104,9 @@ type udpH2Conn struct {
 	uploading func() bool
 
 	// Written only by writeLoop.
-	henc    *hpack.Encoder
-	hbuf    bytes.Buffer
-	nextID  uint32
-	maxSent uint32
+	henc   *hpack.Encoder
+	hbuf   bytes.Buffer
+	nextID uint32
 
 	ctrl   chan func() error
 	data   chan udpH2Packet

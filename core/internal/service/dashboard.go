@@ -449,7 +449,9 @@ func writePage(w http.ResponseWriter, status int, name string) {
 }
 
 func (s *dashboardServer) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+	// Only a real session is remembered: DELETE /api/session needs no
+	// login, and every made-up cookie would otherwise stay in signedOut.
+	if cookie, err := r.Cookie(sessionCookieName); err == nil && s.validSession(r) {
 		s.mu.Lock()
 		for value, expiry := range s.signedOut {
 			if time.Now().After(expiry) {

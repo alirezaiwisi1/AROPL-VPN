@@ -4,10 +4,8 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
-	"errors"
 	"net/http"
 	"os"
-	"strings"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
 )
@@ -24,18 +22,6 @@ func newLocalToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b[:]), nil
-}
-
-func readLocalToken(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	token := strings.TrimSpace(string(data))
-	if token == "" {
-		return "", errors.New("empty local API token")
-	}
-	return token, nil
 }
 
 // hasLocalToken reports whether r carries the daemon's local token.
