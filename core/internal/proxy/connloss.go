@@ -96,12 +96,32 @@ type connLoss struct {
 	lived time.Duration
 }
 
+// sessionLoss is one upstream session ending: what it was carrying, which
+// pool slot it was, and how it reached the server. A loss that takes open
+// tunnels with it is what the user feels, so the counts are in the line.
+type sessionLoss struct {
+	proxyHost string
+	remote    net.Addr
+	lived     time.Duration
+	// tcp and udp are the tunnels open when it ended: HTTP/2 CONNECT
+	// streams, and CONNECT-UDP capsule streams on the UDP connections.
+	tcp, udp int
+	// slot is "2/3" while the pool has the session; via is "direct" or
+	// "warp" (WARP carried it).
+	slot string
+	via  string
+	// connErr is the connection's first read or write error, pingErr the
+	// keepalive's last (nil while neither failed).
+	connErr, pingErr error
+}
+
 // reportConnectionLost logs, in one line, that the upstream connection to
 // proxyHost (at remote) ended after lived with tunnels open: why
-// (lossReason), and, when it keeps happening, how often and how soon,
-// which tells a network that cuts the connection from a server that
-// failed.
-func reportConnectionLost(proxyHost string, remote net.Addr, lived time.Duration, tunnels int, connErr, pingErr error) {
+// (lossReason), what it was carrying, and, when it keeps happening, how
+// often and how soon, which tells a network that cuts the connection from a
+// server that failed.
+func reportConnectionLost(l sessionLoss) {
+	proxyHost, remote, lived := l.proxyHost, l.remote, l.lived
 	ip := remoteIP(remote)
 	now := time.Now()
 	connLosses.Lock()
@@ -123,18 +143,25 @@ func reportConnectionLost(proxyHost string, remote net.Addr, lived time.Duration
 	connLosses.Unlock()
 	average := total / time.Duration(len(recent))
 
-	err := connErr
+	err := l.connErr
 	if err == nil {
-		err = pingErr
+		err = l.pingErr
 	}
-	reason := lossReason(connErr)
+	reason := lossReason(l.connErr)
+	slot, via := l.slot, l.via
+	if slot == "" {
+		slot = "-"
+	}
+	if via == "" {
+		via = "direct"
+	}
 	if len(recent) >= connLossPattern && average < connShortLife {
-		logx.Warn("upstream connection lost again: the network keeps cutting the connection to this server proxy=%s ip=%s after=%s reason=%q tunnels=%d lost_in_10m=%d average_life=%s err=%s",
-			proxyHost, ip, lived.Round(time.Second), reason, tunnels, len(recent), average.Round(time.Second), logx.Err(err))
+		logx.Warn("upstream connection lost again: the network keeps cutting the connection to this server proxy=%s ip=%s after=%s reason=%q tcp=%d udp=%d slot=%s via=%s lost_in_10m=%d average_life=%s %s err=%s",
+			proxyHost, ip, lived.Round(time.Second), reason, l.tcp, l.udp, slot, via, len(recent), average.Round(time.Second), sessionStatsLine(), logx.Err(err))
 		return
 	}
-	logx.Warn("upstream connection lost proxy=%s ip=%s after=%s reason=%q tunnels=%d err=%s",
-		proxyHost, ip, lived.Round(time.Second), reason, tunnels, logx.Err(err))
+	logx.Warn("upstream connection lost proxy=%s ip=%s after=%s reason=%q tcp=%d udp=%d slot=%s via=%s %s err=%s",
+		proxyHost, ip, lived.Round(time.Second), reason, l.tcp, l.udp, slot, via, sessionStatsLine(), logx.Err(err))
 }
 
 // lossReason says in a few words how a connection ended, from its first

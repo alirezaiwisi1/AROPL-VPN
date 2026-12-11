@@ -66,6 +66,7 @@ func newProxySessionPool(size int, create func() (proxySession, error), setCreat
 			logx.Warn("creating upstream session failed slot=%d size=%d err=%s", i+1, size, logx.Err(err))
 			break // the next slot would wait out the same blocked network; replenishSlot fills it
 		}
+		labelSlot(session, i, size)
 		pool.sessions[i] = newPooledProxySession(session)
 		successes++
 	}
@@ -84,6 +85,17 @@ func newProxySessionPool(size int, create func() (proxySession, error), setCreat
 		logx.Info("upstream proxy session pool established size=%d affinity=client-ip failover=enabled", successes)
 	}
 	return pool, nil
+}
+
+// slotLabeler is a session that names the pool slot it runs in, for its
+// loss line (an HTTP/2 session does; the others pass).
+type slotLabeler interface{ setLabel(string) }
+
+// labelSlot names session's slot, "2/3", for the log.
+func labelSlot(session proxySession, i, size int) {
+	if l, ok := session.(slotLabeler); ok {
+		l.setLabel(fmt.Sprintf("%d/%d", i+1, size))
+	}
 }
 
 func newPooledProxySession(session proxySession) *pooledProxySession {
@@ -332,7 +344,22 @@ func (p *proxySessionPool) retireSlot(i int, expected *pooledProxySession) {
 	go p.replenishSlot(i)
 }
 
+// replenishStagger spaces the replacement of slot i by its index: three
+// sessions that died together on a dead network must not redial the same
+// server in the same instant.
+const replenishStagger = 300 * time.Millisecond
+
+// replenishDelay is how long the replacement of slot i waits, so three
+// sessions that died together do not redial in one instant.
+func replenishDelay(i int) time.Duration {
+	if i <= 0 {
+		return 0
+	}
+	return time.Duration(i) * replenishStagger
+}
+
 func (p *proxySessionPool) replenishSlot(i int) {
+	time.Sleep(replenishDelay(i))
 	failures := 0
 	wait := func() bool {
 		d := replenishSteps[min(failures, len(replenishSteps)-1)]
@@ -371,6 +398,7 @@ func (p *proxySessionPool) replenishSlot(i int) {
 			continue
 		}
 
+		labelSlot(session, i, len(p.sessions))
 		pooled := newPooledProxySession(session)
 		p.mu.Lock()
 		if p.closed || p.sessions[i] != nil {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/controlplane"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
 )
 
 // The keepalive checks this often, PINGing only when no data has arrived since
@@ -92,6 +93,47 @@ type h2ProxySession struct {
 	goneAway atomic.Bool
 	// stopKeepAlive stops the keepalive goroutine on Close.
 	stopKeepAlive context.CancelFunc
+	// slot is the pool slot ("2/3") the session runs in, for the loss line;
+	// via is "direct" or "warp" (the connection went through WARP), and
+	// endReason is why it closed (keepalive, retired, closed), for the
+	// lifetime record.
+	slot      atomic.Pointer[string]
+	via       string
+	endReason atomic.Pointer[string]
+}
+
+// setLabel names the pool slot the session runs in; the pool calls it when
+// it fills a slot, while the keepalive may already read it.
+func (s *h2ProxySession) setLabel(slot string) { s.slot.Store(&slot) }
+
+// slotName is the slot for a log line, "-" before the pool named it.
+func (s *h2ProxySession) slotName() string {
+	if p := s.slot.Load(); p != nil {
+		return *p
+	}
+	return "-"
+}
+
+// closeReason notes why the session ended, for the lifetime record.
+func (s *h2ProxySession) closeReason(reason string) { s.endReason.Store(&reason) }
+
+// viaWarp is set while WARP carries the connections to Mozilla, so a loss
+// line says which path the session was on (the user's own proxy is a third).
+var viaWarp atomic.Bool
+
+// SetSessionViaWarp says whether new sessions to Mozilla go through WARP.
+func SetSessionViaWarp(on bool) { viaWarp.Store(on) }
+
+// sessionVia names the path a session is on: direct, warp, or the user's
+// upstream proxy.
+func sessionVia() string {
+	switch {
+	case viaWarp.Load():
+		return "warp"
+	case resolver.UpstreamProxy() != "":
+		return "upstream"
+	}
+	return "direct"
 }
 
 func newH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (*h2ProxySession, error) {
@@ -143,6 +185,7 @@ func dialH2ProxySessionContext(ctx context.Context, proxyURL *url.URL, token str
 		proxyHost: proxyHost,
 		token:     token,
 		timeout:   timeout,
+		via:       sessionVia(),
 	}
 	// x/net calls this only for a GOAWAY whose code is not NO_ERROR.
 	transport.CountError = func(name string) {
@@ -249,7 +292,18 @@ func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
 				continue
 			}
 			s.alive.Store(false)
-			reportConnectionLost(s.proxyHost, s.watched.RemoteAddr(), time.Since(s.opened), s.cc.State().StreamsActive, s.watched.failure(), err)
+			s.closeReason("keepalive")
+			reportConnectionLost(sessionLoss{
+				proxyHost: s.proxyHost,
+				remote:    s.watched.RemoteAddr(),
+				lived:     time.Since(s.opened),
+				tcp:       s.cc.State().StreamsActive,
+				udp:       udpFlowsOn(s.proxyHost),
+				slot:      s.slotName(),
+				via:       s.via,
+				connErr:   s.watched.failure(),
+				pingErr:   err,
+			})
 			// The tunnels waiting on the dead connection fail now and
 			// are retried on a new session, instead of waiting out
 			// their CONNECT timeout.
@@ -387,6 +441,12 @@ func (s *h2ProxySession) UpdateToken(token string) error {
 func (s *h2ProxySession) Close() error {
 	s.closeOnce.Do(func() {
 		s.alive.Store(false)
+		noteSessionLife(time.Since(s.opened))
+		reason := "closed"
+		if r := s.endReason.Load(); r != nil {
+			reason = *r
+		}
+		logx.Debug("upstream session ended lifetime=%s reason=%s slot=%s via=%s", time.Since(s.opened).Round(time.Second), reason, s.slotName(), s.via)
 		if s.stopKeepAlive != nil {
 			s.stopKeepAlive()
 		}

@@ -143,6 +143,11 @@ type Engine struct {
 	// lines (guarded by infoMu).
 	infoMu sync.Mutex
 	info   Info
+	// bad400 and bad400Gateway count one gateway's "connect-ip status 400"
+	// answers in a row (infoMu): aether's own reconnect keeps the gateway,
+	// so after gateway400Limit the way is given up for the next one.
+	bad400        int
+	bad400Gateway string
 }
 
 // Info is what the engine's log said of its tunnel, for the app's WARP
@@ -218,6 +223,35 @@ func exitOf(msg string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// gateway400Limit is how many "connect-ip status 400" answers in a row on
+// one gateway make the engine give the way up for the next: aether's own
+// reconnect picks the same gateway again, so waiting for it changes nothing.
+const gateway400Limit = 3
+
+// noteGateway400 counts a "connect-ip status 400" on the gateway the log last
+// named, and reports whether this gateway has now answered so
+// gateway400Limit times in a row.
+func (e *Engine) noteGateway400() bool {
+	e.infoMu.Lock()
+	defer e.infoMu.Unlock()
+	gw := e.info.Gateway
+	if gw == "" {
+		gw = "?"
+	}
+	if gw != e.bad400Gateway {
+		e.bad400Gateway, e.bad400 = gw, 0
+	}
+	e.bad400++
+	return e.bad400 >= gateway400Limit
+}
+
+// clearGateway400 forgets the count: a tunnel works, the gateway is good.
+func (e *Engine) clearGateway400() {
+	e.infoMu.Lock()
+	e.bad400, e.bad400Gateway = 0, ""
+	e.infoMu.Unlock()
 }
 
 // Default is the process's engine.
@@ -311,6 +345,7 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 	start := wayIndex(ways, first)
 	e.ways.Store(&ways)
 	e.way.Store(int32(start))
+	e.clearGateway400()
 	go e.supervise(ctx, bin, dir, addr, ways, start, e.done)
 	if upstream != "" {
 		logx.Info("WARP through Mozilla: starting the engine socks=%s transport=MASQUE over HTTP/2 (TCP) upstream=socks5://%s", addr, upstream)
@@ -594,6 +629,7 @@ func (e *Engine) follow(r io.Reader, addr string, markReady, noGateway func()) {
 		switch {
 		case strings.HasSuffix(msg, "socks5 server listening on "+addr):
 			e.setReady(true)
+			e.clearGateway400()
 			markReady()
 			if w := e.Way(); e.way.Load() > 0 {
 				logx.Info("WARP: ready way=%s %s", w, msg)
@@ -606,6 +642,17 @@ func (e *Engine) follow(r io.Reader, addr string, markReady, noGateway func()) {
 		case strings.Contains(msg, noGatewayLine):
 			logx.Warn("WARP: %s", msg)
 			noGateway()
+		case strings.Contains(msg, "connect-ip status 400"):
+			// The gateway took the CONNECT-IP request and refused it; the
+			// engine reconnects to the same one. After a few, the way is
+			// given up so supervise moves to the next (order unchanged).
+			e.setReady(false)
+			if e.noteGateway400() {
+				logx.Warn("WARP: the gateway refused connect-ip %d times; giving the way up for the next %s", gateway400Limit, msg)
+				noGateway()
+			} else {
+				logx.Warn("WARP: %s", msg)
+			}
 		case strings.Contains(line, "tunnel ended"), strings.Contains(line, "reconnecting"):
 			e.setReady(false)
 			logx.Warn("WARP: %s", msg)

@@ -29,6 +29,10 @@ type RuntimeStatus struct {
 	QuotaLimitBytes     *int64 `json:"quota_limit_bytes,omitempty"`
 	QuotaRemainingBytes *int64 `json:"quota_remaining_bytes,omitempty"`
 	QuotaResetAt        string `json:"quota_reset_at,omitempty"`
+	// Sessions are the lifetimes of the upstream sessions that ended
+	// recently: a network that keeps cutting them shows as a short median
+	// and p90 here, and on the dashboard's /status.
+	Sessions *SessionStats `json:"sessions,omitempty"`
 }
 
 func (c *Controller) CurrentStatus(reason string) RuntimeStatus {
@@ -45,6 +49,7 @@ func (c *Controller) CurrentStatus(reason string) RuntimeStatus {
 		status.Accepting = c.current.accepting
 	}
 	status.LastError = c.lastError
+	status.Sessions = SessionStatsNow()
 	if c.accounts != nil {
 		status.ActiveAccount = c.accounts.ActiveName()
 	}
