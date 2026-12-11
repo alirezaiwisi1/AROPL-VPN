@@ -25,6 +25,9 @@ type watchedConn struct {
 	writtenAtRead atomic.Int64
 	errOnce       sync.Once
 	err           atomic.Pointer[error]
+	// throughUpstream: the connection went through the upstream proxy
+	// (WARP or the user's), not directly; set before it is shared.
+	throughUpstream bool
 }
 
 func newWatchedConn(conn net.Conn) *watchedConn {
@@ -103,11 +106,11 @@ type sessionLoss struct {
 	proxyHost string
 	remote    net.Addr
 	lived     time.Duration
-	// tcp and udp are the tunnels open when it ended: HTTP/2 CONNECT
-	// streams, and CONNECT-UDP capsule streams on the UDP connections.
-	tcp, udp int
-	// slot is "2/3" while the pool has the session; via is "direct" or
-	// "warp" (WARP carried it).
+	// tcp is the tunnels (HTTP/2 CONNECT streams) open when it ended; UDP
+	// flows run on their own connections and do not end with it.
+	tcp int
+	// slot is "2/3" while the pool has the session; via is "direct",
+	// "warp" or "upstream" (sessionVia).
 	slot string
 	via  string
 	// connErr is the connection's first read or write error, pingErr the
@@ -156,12 +159,12 @@ func reportConnectionLost(l sessionLoss) {
 		via = "direct"
 	}
 	if len(recent) >= connLossPattern && average < connShortLife {
-		logx.Warn("upstream connection lost again: the network keeps cutting the connection to this server proxy=%s ip=%s after=%s reason=%q tcp=%d udp=%d slot=%s via=%s lost_in_10m=%d average_life=%s %s err=%s",
-			proxyHost, ip, lived.Round(time.Second), reason, l.tcp, l.udp, slot, via, len(recent), average.Round(time.Second), sessionStatsLine(), logx.Err(err))
+		logx.Warn("upstream connection lost again: the network keeps cutting the connection to this server proxy=%s ip=%s after=%s reason=%q tcp=%d slot=%s via=%s lost_in_10m=%d average_life=%s %s err=%s",
+			proxyHost, ip, lived.Round(time.Second), reason, l.tcp, slot, via, len(recent), average.Round(time.Second), sessionStatsLine(), logx.Err(err))
 		return
 	}
-	logx.Warn("upstream connection lost proxy=%s ip=%s after=%s reason=%q tcp=%d udp=%d slot=%s via=%s %s err=%s",
-		proxyHost, ip, lived.Round(time.Second), reason, l.tcp, l.udp, slot, via, sessionStatsLine(), logx.Err(err))
+	logx.Warn("upstream connection lost proxy=%s ip=%s after=%s reason=%q tcp=%d slot=%s via=%s %s err=%s",
+		proxyHost, ip, lived.Round(time.Second), reason, l.tcp, slot, via, sessionStatsLine(), logx.Err(err))
 }
 
 // lossReason says in a few words how a connection ended, from its first

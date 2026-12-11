@@ -344,22 +344,7 @@ func (p *proxySessionPool) retireSlot(i int, expected *pooledProxySession) {
 	go p.replenishSlot(i)
 }
 
-// replenishStagger spaces the replacement of slot i by its index: three
-// sessions that died together on a dead network must not redial the same
-// server in the same instant.
-const replenishStagger = 300 * time.Millisecond
-
-// replenishDelay is how long the replacement of slot i waits, so three
-// sessions that died together do not redial in one instant.
-func replenishDelay(i int) time.Duration {
-	if i <= 0 {
-		return 0
-	}
-	return time.Duration(i) * replenishStagger
-}
-
 func (p *proxySessionPool) replenishSlot(i int) {
-	time.Sleep(replenishDelay(i))
 	failures := 0
 	wait := func() bool {
 		d := replenishSteps[min(failures, len(replenishSteps)-1)]
@@ -398,7 +383,6 @@ func (p *proxySessionPool) replenishSlot(i int) {
 			continue
 		}
 
-		labelSlot(session, i, len(p.sessions))
 		pooled := newPooledProxySession(session)
 		p.mu.Lock()
 		if p.closed || p.sessions[i] != nil {
@@ -406,6 +390,7 @@ func (p *proxySessionPool) replenishSlot(i int) {
 			_ = pooled.closeNow()
 			return
 		}
+		labelSlot(session, i, len(p.sessions)) // a session thrown away here is not the pool's
 		p.sessions[i] = pooled
 		p.mu.Unlock()
 		logx.Info("upstream proxy session replenished slot=%d", i+1)

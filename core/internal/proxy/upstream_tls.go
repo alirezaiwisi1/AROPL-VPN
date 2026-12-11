@@ -155,6 +155,7 @@ func handshakeAt(ctx context.Context, proxyHost, at, name string, shake func(con
 		return nil, nil, err
 	}
 	raw := newWatchedConn(hellosplit.Wrap(dialed))
+	raw.throughUpstream = resolver.ThroughUpstream(ctx)
 	conn, err := shake(ctx, raw, name)
 	if err != nil {
 		_ = raw.Close()

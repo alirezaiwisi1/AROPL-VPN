@@ -317,10 +317,10 @@ func TestLossLineNamesTunnelsSlotAndPath(t *testing.T) {
 	addr := &net.TCPAddr{IP: net.ParseIP("203.0.113.11"), Port: 2499}
 	reportConnectionLost(sessionLoss{
 		proxyHost: "p.example:2499", remote: addr, lived: 31 * time.Second,
-		tcp: 2, udp: 1, slot: "2/3", via: "warp",
+		tcp: 2, slot: "2/3", via: "warp",
 	})
 	log := lines.String()
-	for _, want := range []string{"tcp=2", "udp=1", "slot=2/3", "via=warp", "lives="} {
+	for _, want := range []string{"tcp=2", "slot=2/3", "via=warp", "lives="} {
 		if !strings.Contains(log, want) {
 			t.Fatalf("missing %q in:\n%s", want, log)
 		}

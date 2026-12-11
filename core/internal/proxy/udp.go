@@ -151,9 +151,7 @@ func (u *udpUpstream) usable(server string) (*udpH2Conn, error) {
 			continue
 		}
 		kept = append(kept, c)
-		// The least loaded takes a new flow: flows live and die with their
-		// connection, so piling them on one makes its loss take all of them.
-		if c.usable() && (found == nil || c.flows() < found.flows()) {
+		if found == nil && c.usable() {
 			found = c
 		}
 	}

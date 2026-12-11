@@ -131,34 +131,12 @@ type udpH2Conn struct {
 	maxStreams     uint32
 	queued         int
 	connectAllowed bool
-	// openFlows is how many CONNECT-UDP streams are open here: new flows go
-	// to the connection with the fewest, so one connection's death does not
-	// take every flow at once.
-	openFlows atomic.Int32
 }
 
 // udpH2Packet is a capsule waiting for writeLoop.
 type udpH2Packet struct {
 	stream  *udpH2Stream
 	capsule []byte
-}
-
-// udpFlows counts the CONNECT-UDP streams open on each proxy connection
-// host, so a lost session's line can say how many UDP flows went with it
-// (they live on the UDP connections, not on the session's own streams).
-var udpFlows sync.Map // proxyHost -> *atomic.Int64
-
-func noteUDPFlow(host string, delta int64) {
-	v, _ := udpFlows.LoadOrStore(host, new(atomic.Int64))
-	v.(*atomic.Int64).Add(delta)
-}
-
-// udpFlowsOn is how many UDP flows are open on proxy connections to host.
-func udpFlowsOn(host string) int {
-	if v, ok := udpFlows.Load(host); ok {
-		return int(v.(*atomic.Int64).Load())
-	}
-	return 0
 }
 
 // dialUDPH2 connects to the proxy and waits for its SETTINGS, which must
@@ -323,11 +301,17 @@ func (c *udpH2Conn) fail(err error) {
 		for _, s := range streams {
 			s.finish(err)
 		}
+		// One line per connection, not per flow: a reset or close (bare
+		// errUDPConnClosed) ends them on purpose, so only verbose says so.
+		if len(streams) > 0 {
+			if err == errUDPConnClosed {
+				logx.Debug("upstream UDP connection closed proxy=%s flows=%d", c.authority, len(streams))
+			} else {
+				logx.Info("upstream UDP connection lost proxy=%s flows=%d err=%s", c.authority, len(streams), logx.Err(err))
+			}
+		}
 	})
 }
-
-// flows is how many streams are open on the connection.
-func (c *udpH2Conn) flows() int { return int(c.openFlows.Load()) }
 
 // usable reports whether the connection is alive and takes new streams.
 func (c *udpH2Conn) usable() bool {
@@ -645,22 +629,12 @@ func (c *udpH2Conn) open(ctx context.Context, token, host, port string) (*udpH2S
 	c.pendingOpens++
 	c.mu.Unlock()
 	s := &udpH2Stream{
-		c:        c,
-		opened:   make(chan error, 1),
-		in:       make(chan []byte, udpH2ReadQueue),
-		done:     make(chan struct{}),
-		start:    time.Now(),
-		port:     port,
-		target:   net.JoinHostPort(host, port),
-		flowHost: c.authority,
+		c:      c,
+		opened: make(chan error, 1),
+		in:     make(chan []byte, udpH2ReadQueue),
+		done:   make(chan struct{}),
 	}
-	// Counted from the start and given back by finish, which runs once
-	// whatever ends the stream: a failed open leaves no count behind.
-	s.counted.Store(true)
-	noteUDPFlow(s.flowHost, 1)
-	c.openFlows.Add(1)
 	if !c.control(func() error { return c.writeHeaders(s, token, host, port) }) {
-		s.finish(errUDPConnClosed) // not in c.streams yet: counted here or nowhere
 		return nil, errUDPConnClosed
 	}
 	select {
@@ -671,7 +645,6 @@ func (c *udpH2Conn) open(ctx context.Context, token, host, port string) (*udpH2S
 		}
 		return s, nil
 	case <-c.done:
-		s.finish(errUDPConnClosed)
 		return nil, errUDPConnClosed
 	case <-ctx.Done():
 		// A connection that left an open unanswered takes no new ones; it
@@ -704,14 +677,6 @@ type udpH2Stream struct {
 	done   chan struct{}
 	once   sync.Once
 	err    error
-	// start, port and flowHost are what the flow's end line says: how long
-	// it lived and where it went (no host name unless verbose); counted is
-	// set once the flow is open and up in udpFlows.
-	start    time.Time
-	port     string
-	target   string
-	flowHost string
-	counted  atomic.Bool
 	// traffic, when set, counts the packets' bytes.
 	traffic func(int)
 }
@@ -733,14 +698,6 @@ func (s *udpH2Stream) finish(err error) {
 		select {
 		case s.opened <- err:
 		default:
-		}
-		if s.counted.CompareAndSwap(true, false) {
-			noteUDPFlow(s.flowHost, -1)
-			s.c.openFlows.Add(-1)
-			if errors.Is(err, errUDPConnClosed) {
-				logx.Info("upstream UDP flow ended with its connection lived=%s port=%s", time.Since(s.start).Round(time.Second), s.port)
-				logx.Debug("upstream UDP flow ended with its connection target=%s", logx.Target(s.target))
-			}
 		}
 	})
 }

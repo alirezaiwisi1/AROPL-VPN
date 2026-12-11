@@ -91,23 +91,28 @@ func TestDirectDataPastUpstream(t *testing.T) {
 	dead := closed.Addr().String()
 	_ = closed.Close()
 
+	// via is what a session on the connection says in its loss line.
+	SetSessionViaWarp(true)
+	t.Cleanup(func() { SetSessionViaWarp(false) })
+	var via string
 	dial := func(host string) {
 		t.Helper()
 		u, _ := url.Parse("https://" + host)
-		conn, _, err := dialUpstreamTLS(t.Context(), u, host)
+		conn, raw, err := dialUpstreamTLS(t.Context(), u, host)
 		if err != nil {
 			t.Fatalf("dial %s: %v", host, err)
 		}
+		via = sessionVia(raw.throughUpstream)
 		_ = conn.Close()
 	}
 	SetDirectData(true)
 	dial(server.Addr().String())
-	if n := throughProxy.Load(); n != 0 || !DirectData() {
-		t.Fatalf("direct way works: %d through WARP, direct=%t", n, DirectData())
+	if n := throughProxy.Load(); n != 0 || !DirectData() || via != "direct" {
+		t.Fatalf("direct way works: %d through WARP, direct=%t via=%s", n, DirectData(), via)
 	}
 	dial(dead)
-	if n := throughProxy.Load(); n != 1 || DirectData() {
-		t.Fatalf("direct way dead: %d through WARP, direct=%t", n, DirectData())
+	if n := throughProxy.Load(); n != 1 || DirectData() || via != "warp" {
+		t.Fatalf("direct way dead: %d through WARP, direct=%t via=%s", n, DirectData(), via)
 	}
 	// Until the retry time new dials go through WARP at once, then one
 	// tries directly again and the data goes directly from then on.

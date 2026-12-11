@@ -17,7 +17,6 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/controlplane"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
-	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
 )
 
 // The keepalive checks this often, PINGing only when no data has arrived since
@@ -94,9 +93,9 @@ type h2ProxySession struct {
 	// stopKeepAlive stops the keepalive goroutine on Close.
 	stopKeepAlive context.CancelFunc
 	// slot is the pool slot ("2/3") the session runs in, for the loss line;
-	// via is "direct" or "warp" (the connection went through WARP), and
-	// endReason is why it closed (keepalive, retired, closed), for the
-	// lifetime record.
+	// via is how its connection reached the server (sessionVia), and
+	// endReason is why it closed (keepalive or closed), for the verbose
+	// end line.
 	slot      atomic.Pointer[string]
 	via       string
 	endReason atomic.Pointer[string]
@@ -114,26 +113,27 @@ func (s *h2ProxySession) slotName() string {
 	return "-"
 }
 
-// closeReason notes why the session ended, for the lifetime record.
+// closeReason notes why the session ended, for its verbose end line.
 func (s *h2ProxySession) closeReason(reason string) { s.endReason.Store(&reason) }
 
-// viaWarp is set while WARP carries the connections to Mozilla, so a loss
-// line says which path the session was on (the user's own proxy is a third).
+// viaWarp is set while the upstream proxy is WARP rather than the user's
+// own, so a loss line can name it.
 var viaWarp atomic.Bool
 
-// SetSessionViaWarp says whether new sessions to Mozilla go through WARP.
+// SetSessionViaWarp says whether the upstream proxy is WARP.
 func SetSessionViaWarp(on bool) { viaWarp.Store(on) }
 
-// sessionVia names the path a session is on: direct, warp, or the user's
+// sessionVia names how a connection reached the server: direct (also
+// Mozilla's data sent past WARP, SetDirectData), warp, or the user's
 // upstream proxy.
-func sessionVia() string {
+func sessionVia(throughUpstream bool) string {
 	switch {
+	case !throughUpstream:
+		return "direct"
 	case viaWarp.Load():
 		return "warp"
-	case resolver.UpstreamProxy() != "":
-		return "upstream"
 	}
-	return "direct"
+	return "upstream"
 }
 
 func newH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (*h2ProxySession, error) {
@@ -185,7 +185,7 @@ func dialH2ProxySessionContext(ctx context.Context, proxyURL *url.URL, token str
 		proxyHost: proxyHost,
 		token:     token,
 		timeout:   timeout,
-		via:       sessionVia(),
+		via:       sessionVia(raw.throughUpstream),
 	}
 	// x/net calls this only for a GOAWAY whose code is not NO_ERROR.
 	transport.CountError = func(name string) {
@@ -298,7 +298,6 @@ func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
 				remote:    s.watched.RemoteAddr(),
 				lived:     time.Since(s.opened),
 				tcp:       s.cc.State().StreamsActive,
-				udp:       udpFlowsOn(s.proxyHost),
 				slot:      s.slotName(),
 				via:       s.via,
 				connErr:   s.watched.failure(),
@@ -441,7 +440,11 @@ func (s *h2ProxySession) UpdateToken(token string) error {
 func (s *h2ProxySession) Close() error {
 	s.closeOnce.Do(func() {
 		s.alive.Store(false)
-		noteSessionLife(time.Since(s.opened))
+		// Only the pool's sessions: a ping's (TunnelMeter, ~1 s each)
+		// would fill the record with lives no network cut.
+		if s.slot.Load() != nil {
+			noteSessionLife(time.Since(s.opened))
+		}
 		reason := "closed"
 		if r := s.endReason.Load(); r != nil {
 			reason = *r

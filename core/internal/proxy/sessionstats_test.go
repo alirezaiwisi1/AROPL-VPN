@@ -42,3 +42,22 @@ func TestSessionStatsBeforeAnyEnded(t *testing.T) {
 		t.Fatalf("stats %+v before any session ended", s)
 	}
 }
+
+// Only the pool's sessions are recorded: a ping's session (TunnelMeter,
+// about a second, one per country) has no slot and must not fill the
+// record with lives no network cut.
+func TestOnlyPoolSessionsAreRecorded(t *testing.T) {
+	sessionLives = livesRing{}
+	t.Cleanup(func() { sessionLives = livesRing{} })
+	ping := &h2ProxySession{opened: time.Now().Add(-time.Second)}
+	_ = ping.Close()
+	if s := SessionStatsNow(); s != nil {
+		t.Fatalf("a ping's session was recorded: %+v", s)
+	}
+	pooled := &h2ProxySession{opened: time.Now().Add(-time.Minute)}
+	pooled.setLabel("1/3")
+	_ = pooled.Close()
+	if s := SessionStatsNow(); s == nil || s.Count != 1 {
+		t.Fatalf("the pool's session was not recorded: %+v", s)
+	}
+}
