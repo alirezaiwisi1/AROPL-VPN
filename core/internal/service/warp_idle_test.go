@@ -591,3 +591,17 @@ func TestAutomaticFallsBackToWarpOnly(t *testing.T) {
 		t.Fatal("Automatic did not fall back to WARP alone")
 	}
 }
+
+// On mobile data the operator often cannot be told (""): WARP needed is
+// still kept for this network change, and not for the next one.
+func TestWarpNeededKeptOnUnknownNetwork(t *testing.T) {
+	d := warpOff(t)
+	d.noteWarpNeeded("")
+	if !d.warpNeededRecently("") {
+		t.Fatal("WARP needed on an unknown network was forgotten at once")
+	}
+	d.networkChange(true)
+	if d.warpNeededRecently("") {
+		t.Fatal("the next network inherited WARP needed")
+	}
+}

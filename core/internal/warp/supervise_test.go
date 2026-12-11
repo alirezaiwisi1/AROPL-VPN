@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,12 @@ func TestMain(m *testing.M) {
 		fmt.Println("args: " + strings.Join(os.Args[1:], " "))
 		time.Sleep(300 * time.Millisecond)
 		fmt.Println("[2026-12-02T12:00:00Z WARN  aether::masque] [-] no usable MASQUE gateway found: test")
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	case "child-holds-output": // its child keeps the output open after it ends
+		cmd := exec.Command("sleep", "60")
+		cmd.Stdout = os.Stdout
+		_ = cmd.Start()
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	case "ready-lost": // a tunnel at 300 ms, lost at 600 ms
@@ -258,5 +265,27 @@ func TestSuperviseLadderFromRemembered(t *testing.T) {
 	}
 	if got := strings.Join(names, " "); got != "plain fragment sni chatgpt chatgpt-fragment" {
 		t.Fatalf("gool ways %q", got)
+	}
+}
+
+// Ending the engine returns though a child of it keeps its output open.
+func TestRunEndsThoughAChildHoldsTheOutput(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeEngine, "child-holds-output")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_, _ = (&Engine{}).run(ctx, bin, t.TempDir(), "127.0.0.1:1", evasion.Tunnel{Name: "plain"})
+		close(done)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(engineExitWait + 3*time.Second):
+		t.Fatal("run still waits on the output a child keeps open")
 	}
 }

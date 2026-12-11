@@ -75,6 +75,37 @@ func TestPoolSpillsSaturatedClientToAnotherSlot(t *testing.T) {
 	}
 }
 
+// refusingProxySession refuses every stream (REFUSED_STREAM).
+type refusingProxySession struct{ fakeProxySession }
+
+func (s *refusingProxySession) OpenTunnel(string) (net.Conn, error) {
+	s.openCount.Add(1)
+	return nil, http2.StreamError{Code: http2.ErrCodeRefusedStream}
+}
+
+// A slot that refuses the stream sends the tunnel on to the next slot,
+// without retiring it.
+func TestPoolTriesTheNextSlotAfterRefusedStream(t *testing.T) {
+	refusing, good := &refusingProxySession{}, &fakeProxySession{}
+	pool, err := newProxySessionPool(2, func() (proxySession, error) { return good, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	pinned := pool.nextSlot("127.0.0.1")
+	pool.mu.Lock()
+	pool.sessions[pinned] = newPooledProxySession(refusing)
+	pool.mu.Unlock()
+	conn, err := pool.OpenTunnelForClient("example.com:443", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("the healthy slot was not tried: %v", err)
+	}
+	_ = conn.Close()
+	if refusing.openCount.Load() != 1 || refusing.closeCount.Load() != 0 {
+		t.Fatalf("refusing slot: opens=%d closes=%d", refusing.openCount.Load(), refusing.closeCount.Load())
+	}
+}
+
 // A tunnel that loses the race for the last free stream is saturation, not
 // an open timeout that counts against the session.
 func TestLastStreamRaceIsSaturation(t *testing.T) {

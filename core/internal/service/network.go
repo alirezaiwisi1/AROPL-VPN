@@ -123,9 +123,10 @@ func configureAPIRelay(n config.Network) error {
 	// and UDP: to the ports Mozilla does not carry (calls), or all of it
 	// when WARP alone is used.
 	if viaWarp {
-		// No readiness: Mozilla goes through WARP too, so a WARP site waits
-		// for WARP's tunnel (warpDialer) rather than going to Mozilla at once.
-		proxy.SetWarpDial(warpDialer(warp.Default, proxyAddress), nil)
+		// While Mozilla's data goes through WARP too, a WARP site waits for
+		// WARP's tunnel (warpDialer) rather than going to Mozilla at once;
+		// with the data directly, it goes to Mozilla while WARP has none.
+		proxy.SetWarpDial(warpDialer(warp.Default, proxyAddress), func() bool { return !proxy.DirectData() || warp.Default.Ready() })
 		proxy.SetWarpUDP(warpUDPOpener(warp.Default, proxyAddress), warpOnly(n))
 	} else if beside() {
 		// Mozilla directly; only those through the engine beside it: WARP

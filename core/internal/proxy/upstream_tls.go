@@ -177,29 +177,51 @@ func dialUpstreamTLS(ctx context.Context, proxyURL *url.URL, proxyHost string) (
 // proxy (WARP), which then carries only the control plane (SetDirectData).
 var directData atomic.Bool
 
+// directDataFailedAt is when a direct dial of Mozilla's data last failed
+// (Unix ns; 0: none). For directDataRetry after it new dials go through WARP
+// at once; then one dial tries directly again. Sessions that work stay.
+var directDataFailedAt atomic.Int64
+
 // directDataWait is how long a direct connection to Mozilla's server is
-// given, beside WARP, before it goes through WARP too.
-var directDataWait = 5 * time.Second
+// given, beside WARP, before it goes through WARP too; directDataRetry is
+// how long after a failed one the next is tried: one slow moment of Fastly
+// no longer keeps the data in WARP for the network's whole life.
+var (
+	directDataWait  = 5 * time.Second
+	directDataRetry = 3 * time.Minute
+)
 
 // SetDirectData sends Mozilla's data directly, not through the upstream proxy.
 func SetDirectData(on bool) { directData.Store(on) }
 
-// DirectData reports whether Mozilla's data goes directly; a dial that did
-// not connect so turns it off.
-func DirectData() bool { return directData.Load() }
+// DirectData reports whether Mozilla's new data connections go directly now:
+// set, and no direct dial failed since (or the retry after it succeeded).
+func DirectData() bool { return directData.Load() && directDataFailedAt.Load() == 0 }
 
 // dialUpstreamTLSFor is dialUpstreamTLS for proto (alpnH2 or alpnH1):
 // directly first, past the upstream proxy, while directData is set.
 func dialUpstreamTLSFor(ctx context.Context, proxyURL *url.URL, proxyHost, proto string) (net.Conn, *watchedConn, error) {
 	if directData.Load() && resolver.UpstreamProxy() != "" {
-		direct, cancel := context.WithTimeout(resolver.WithoutUpstream(ctx), directDataWait)
-		conn, raw, err := dialUpstreamTLSOnce(direct, proxyURL, proxyHost, proto)
-		cancel()
-		if err == nil || ctx.Err() != nil {
-			return conn, raw, err
-		}
-		if directData.CompareAndSwap(true, false) {
-			logx.Warn("Mozilla data did not connect directly; it goes through WARP too, as the control plane does proxy=%s err=%s", proxyHost, logx.Err(err))
+		at := directDataFailedAt.Load()
+		// After the retry time one dial (the CAS winner) tries directly again.
+		if at == 0 || time.Since(time.Unix(0, at)) >= directDataRetry && directDataFailedAt.CompareAndSwap(at, time.Now().UnixNano()) {
+			direct, cancel := context.WithTimeout(resolver.WithoutUpstream(ctx), directDataWait)
+			conn, raw, err := dialUpstreamTLSOnce(direct, proxyURL, proxyHost, proto)
+			cancel()
+			if err == nil {
+				if directDataFailedAt.Swap(0) != 0 {
+					logx.Info("Mozilla data connects directly again; new connections go directly proxy=%s", proxyHost)
+				}
+				return conn, raw, nil
+			}
+			if ctx.Err() != nil {
+				return conn, raw, err
+			}
+			if directDataFailedAt.Swap(time.Now().UnixNano()) == 0 {
+				logx.Warn("Mozilla data did not connect directly; it goes through WARP too, as the control plane does, and directly is tried again in %s proxy=%s err=%s", directDataRetry, proxyHost, logx.Err(err))
+			} else {
+				logx.Debug("Mozilla data still does not connect directly proxy=%s err=%s", proxyHost, logx.Err(err))
+			}
 		}
 	}
 	return dialUpstreamTLSOnce(ctx, proxyURL, proxyHost, proto)

@@ -520,3 +520,48 @@ func TestRoutedOpenerWarpRuleOnOtherPortIgnoresThePause(t *testing.T) {
 		t.Fatal("port 5222 went to Mozilla during the pause, which refuses it")
 	}
 }
+
+// When one WARP rule's connection fails through WARP, the others already
+// waiting on WARP go through Mozilla at once, not each after its own
+// timeout (the log's storm of 20+ i/o timeouts after the pause began).
+func TestRoutedOpenerPauseEndsTheWaitingWarpDials(t *testing.T) {
+	o := NewRoutedOpener(&fakeTunnelOpener{})
+	t.Cleanup(o.Close)
+	router, err := routing.New(routing.Config{Warp: []string{"149.154.160.0/20"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.SetRouter(router)
+	const n = 8
+	var tries atomic.Int32
+	all := make(chan struct{})
+	SetWarpDial(func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if tries.Add(1) == n {
+			close(all)
+			return nil, errors.New("i/o timeout")
+		}
+		<-ctx.Done() // a WARP that does not answer
+		return nil, ctx.Err()
+	}, nil)
+	t.Cleanup(func() { SetWarpDial(nil, nil) })
+	started := time.Now()
+	errs := make(chan error, n)
+	for range n {
+		go func() {
+			conn, err := o.OpenTunnelForClient("149.154.167.91:443", "127.0.0.1")
+			if err == nil {
+				conn.Close()
+			}
+			errs <- err
+		}()
+	}
+	for range n {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-all
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("the waiting WARP dials took %s to go through Mozilla", took)
+	}
+}

@@ -11,13 +11,15 @@ import (
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
 )
 
 // With directData Mozilla's server is reached directly though WARP (an
 // upstream proxy) is set, which then carries only the control plane; where
-// the direct way fails, the dial goes through WARP and directData ends.
+// the direct way fails, the dial goes through WARP, and so do the next
+// ones until directDataRetry has passed.
 func TestDirectDataPastUpstream(t *testing.T) {
 	fixture := httptest.NewUnstartedServer(nil)
 	fixture.StartTLS()
@@ -76,7 +78,11 @@ func TestDirectDataPastUpstream(t *testing.T) {
 	if err := resolver.SetUpstreamProxy("http", warp.Addr().String(), "", ""); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = resolver.SetUpstreamProxy("", "", "", ""); SetDirectData(false) })
+	t.Cleanup(func() {
+		_ = resolver.SetUpstreamProxy("", "", "", "")
+		SetDirectData(false)
+		directDataFailedAt.Store(0)
+	})
 	// A closed port: nothing answers there directly.
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -102,5 +108,16 @@ func TestDirectDataPastUpstream(t *testing.T) {
 	dial(dead)
 	if n := throughProxy.Load(); n != 1 || DirectData() {
 		t.Fatalf("direct way dead: %d through WARP, direct=%t", n, DirectData())
+	}
+	// Until the retry time new dials go through WARP at once, then one
+	// tries directly again and the data goes directly from then on.
+	dial(server.Addr().String())
+	if n := throughProxy.Load(); n != 2 || DirectData() {
+		t.Fatalf("before the retry: %d through WARP, direct=%t", n, DirectData())
+	}
+	directDataFailedAt.Store(time.Now().Add(-directDataRetry).UnixNano())
+	dial(server.Addr().String())
+	if n := throughProxy.Load(); n != 2 || !DirectData() {
+		t.Fatalf("after the retry: %d through WARP, direct=%t", n, DirectData())
 	}
 }

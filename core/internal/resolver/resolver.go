@@ -843,6 +843,9 @@ func upstreamFor(ctx context.Context) *upstreamProxy {
 	return upstream.Load()
 }
 
+// ThroughUpstream reports whether the dials under ctx go through the upstream proxy.
+func ThroughUpstream(ctx context.Context) bool { return upstreamFor(ctx) != nil }
+
 // proxyForward opens the connection to the upstream proxy itself: a name
 // through the installed resolver, and outside a running TUN.
 type proxyForward struct{}

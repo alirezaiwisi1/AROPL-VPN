@@ -239,7 +239,7 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 	}
 	memory := evasion.NetworkMemory()
 	network := d.operator(ctx).key
-	// An unknown network ("") inherits no other network's memory.
+	// An unknown network ("") keeps only this network change's memory, not the profile's.
 	if d.directBlockedHere() || d.warpNeededRecently(network) || network != "" && memory.Needed(warpDir(), network) {
 		logx.Info("WARP: WARP was needed lately; connecting through it network=%q", network)
 		if d.useWarp(ctx, n, warpReadyWait) {
@@ -313,13 +313,12 @@ func (d *Daemon) connectSplit(ctx context.Context, connect func(context.Context)
 		proxy.SetDirectData(true)
 		logx.Info("Mozilla data goes directly; only the control plane goes through WARP")
 		c, err := connect(ctx)
-		if ctx.Err() != nil || err == nil && proxy.DirectData() {
+		if ctx.Err() != nil || err == nil {
+			// A dial that went through WARP instead tries directly again
+			// later (proxy.directDataRetry).
 			return c, err
 		}
 		d.dataChainAt.Store(here)
-		if err == nil {
-			return c, nil // its dial went through WARP instead (said there)
-		}
 		logx.Warn("Mozilla did not connect with its data directly; sending it through WARP too err=%s", logx.Err(err))
 	}
 	proxy.SetDirectData(false)
@@ -328,11 +327,9 @@ func (d *Daemon) connectSplit(ctx context.Context, connect func(context.Context)
 }
 
 // warpNetKey names the network for warpNeededOn: this network change and
-// its operator, "" when the operator cannot be told.
+// its operator. On Android the operator and the local description are often
+// unknown (""); the network change alone then tells the network.
 func (d *Daemon) warpNetKey(network string) string {
-	if network == "" {
-		return ""
-	}
 	return strconv.FormatUint(d.networkChanges.Load(), 10) + "|" + network
 }
 
@@ -349,10 +346,10 @@ func (d *Daemon) noteWarpNeeded(network string) {
 const warpNeededFor = 30 * time.Minute
 
 // warpNeededRecently reports Mozilla came through WARP within warpNeededFor
-// on this network (the same network change and operator, which is known).
+// on this network (the same network change and operator).
 func (d *Daemon) warpNeededRecently(network string) bool {
 	at, on := d.warpNeededAt.Load(), d.warpNeededOn.Load()
-	return at != 0 && on != nil && *on != "" && *on == d.warpNetKey(network) &&
+	return at != 0 && on != nil && *on == d.warpNetKey(network) &&
 		time.Since(time.Unix(0, at)) < warpNeededFor
 }
 
@@ -966,6 +963,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	}
 	warpActive.Store(true)
 	if err := configureAPIRelay(d.config().Network); err != nil {
+		warpActive.Store(false) // as useWarp: no controller runs on it
 		return nil, err
 	}
 	server := proxy.Candidate{Addr: "warp", CountryName: "WARP"}

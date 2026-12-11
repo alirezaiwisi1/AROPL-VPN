@@ -399,3 +399,26 @@ func TestWakeReusesThePass(t *testing.T) {
 		t.Fatal("a pass whose session failed was kept")
 	}
 }
+
+// A connection behind a wake that does not end gives up after
+// wakeQueueWait instead of holding a TUN slot until the wake ends.
+func TestWakeQueueGivesUp(t *testing.T) {
+	d, e, _ := sleepyEngine(t, time.Minute)
+	e.idle.mu.Lock()
+	e.controller = nil
+	e.idle.mu.Unlock()
+	previous := wakeQueueWait
+	wakeQueueWait = 50 * time.Millisecond
+	t.Cleanup(func() { wakeQueueWait = previous })
+	e.idle.wakeMu.Lock() // a wake that takes minutes
+	_, _, err := d.useController(e, wakeForClient)
+	e.idle.wakeMu.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "still connecting") {
+		t.Fatalf("err=%v", err)
+	}
+	if _, release, err := d.useController(e, wakeForClient); err != nil {
+		t.Fatalf("after the wake: %v", err)
+	} else {
+		release()
+	}
+}

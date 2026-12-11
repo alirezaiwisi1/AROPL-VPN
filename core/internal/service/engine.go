@@ -484,7 +484,9 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	}
 	engine.controller = controller
 	engine.lastController.Store(controller)
-	engine.idle.sleeping = time.Time{}
+	// A fresh controller is not idle: sleepIfIdle must not close it before
+	// the waking connection's reserve.
+	engine.idle.sleeping, engine.idle.lastUsed = time.Time{}, time.Now()
 	engine.idle.wakeErr, engine.idle.wakeCode, engine.idle.wakeFailedAt = nil, "", time.Time{}
 	engine.idle.wakeRetryAt, engine.idle.wakeFailures, engine.idle.wakeLasting = time.Time{}, 0, false
 	engine.idle.mu.Unlock()

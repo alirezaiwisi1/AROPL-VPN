@@ -254,7 +254,7 @@ type Daemon struct {
 	// keep to WARP with no direct try (warpNeededRecently).
 	warpNeededAt atomic.Int64
 	// warpNeededOn is the network warpNeededAt was noted on (warpNetKey):
-	// another network, or one that cannot be told, does not inherit it.
+	// another network does not inherit it.
 	warpNeededOn atomic.Pointer[string]
 	// dataChainAt is 1 + the network change on which Mozilla's data did not
 	// connect directly beside WARP (connectSplit): it goes through WARP at
