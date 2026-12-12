@@ -49,9 +49,9 @@ const (
 	// what arrived here. Every tunnel shares one connection, so the answer to a
 	// new one comes behind all of it: the default 4 MiB makes a new connection
 	// wait seconds beside a download (SESSIONS.md). One tunnel's speed is at most
-	// this per round trip. Several tunnels add up: the connection's window stays
+	// this per round trip (2 MiB: ~80 Mbit/s at 200 ms). Several tunnels add up: the connection's window stays
 	// large, since a client that stopped reading holds on to its share of it.
-	upstreamStreamWindow = 1 << 20
+	upstreamStreamWindow = 2 << 20
 )
 
 // upstreamPathDown reports that the way every session takes is down for
