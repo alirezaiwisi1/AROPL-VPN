@@ -234,13 +234,14 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "../out/Arman-VPN-Android-$abi.apk"
           done
-          # The universal APK's versionCode is 9000 + the build number, above
-          # every split APK's (1000 x ABI + it): it installs over either kind,
-          # and its in-app update offers the universal APK again
-          # (UNIVERSAL_APK, app/lib/core/updates.dart), never a split one,
-          # which Android would refuse ("App not installed").
-          n="$(sed -n 's/^version:[[:space:]]*[0-9.]*+\([0-9]*\).*/\1/p' pubspec.yaml)"
-          flutter build apk --release --build-number=$((9000 + n)) --dart-define=APP_VERSION=$v --dart-define=UNIVERSAL_APK=true
+          # versionCodes (app/android/app/build.gradle.kts): 100000 + build
+          # number x 10 + the ABI's digit, 0 for this universal APK (1
+          # armeabi-v7a, 2 arm64-v8a, 4 x86_64): 1.0.38+285 is universal
+          # 102850, arm64-v8a 102852. All are above the old scheme's (universal
+          # 9000 + build, split 1000 x ABI + build), and the universal APK is
+          # below its own build's split APKs, so its in-app update installs the
+          # phone's own APK (app/lib/core/updates.dart).
+          flutter build apk --release --dart-define=APP_VERSION=$v
           cp build/app/outputs/flutter-apk/app-release.apk ../out/Arman-VPN-Android-universal.apk
       - name: Remove the key
         if: always()

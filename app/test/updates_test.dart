@@ -48,18 +48,19 @@ void main() {
     );
   });
 
-  test('the universal APK downloads the universal APK', () async {
-    expect(
-      await downloadUrl(
-        const Release('1.2.3', page),
-        abi: 'arm64-v8a',
-        universal: true,
-      ),
-      endsWith('/AROPL-VPN-1.2.3-Android-universal.apk'),
-    );
+  test('every copy downloads the APK for its processor', () async {
     expect(
       await downloadUrl(const Release('1.2.3', page), abi: 'arm64-v8a'),
       endsWith('/AROPL-VPN-1.2.3-Android-arm64-v8a.apk'),
+    );
+    expect(
+      await downloadUrl(const Release('1.2.3', page), abi: 'armeabi-v7a'),
+      endsWith('/AROPL-VPN-1.2.3-Android-armeabi-v7a.apk'),
+    );
+    // An unknown processor: the universal APK.
+    expect(
+      await downloadUrl(const Release('1.2.3', page), abi: ''),
+      endsWith('/AROPL-VPN-1.2.3-Android-universal.apk'),
     );
   });
 

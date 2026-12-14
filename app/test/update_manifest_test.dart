@@ -696,11 +696,7 @@ void main() {
         await downloadUrl(release, abi: 'unknown'),
         contains('/universal?'),
       );
-      // The universal APK's updates stay universal (versionCode 9000+).
-      expect(
-        await downloadUrl(release, abi: 'arm64-v8a', universal: true),
-        contains('/universal?'),
-      );
+      expect(await downloadUrl(release, abi: ''), contains('/universal?'));
     },
   );
 
