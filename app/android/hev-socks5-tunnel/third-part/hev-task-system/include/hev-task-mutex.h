@@ -1,8 +1,8 @@
 /*
  ============================================================================
  Name        : hev-task-mutex.h
- Author      : Heiher <r@hev.cc>
- Copyright   : Copyright (c) 2019 everyone.
+ Author      : hev <r@hev.cc>
+ Copyright   : Copyright (c) 2019 - 2026 hev
  Description : Mutex
  ============================================================================
  */

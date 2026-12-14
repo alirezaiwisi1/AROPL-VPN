@@ -2,7 +2,7 @@
  ============================================================================
  Name        : hev-object-atomic.h
  Author      : hev <r@hev.cc>
- Copyright   : Copyright (c) 2024 hev
+ Copyright   : Copyright (c) 2024 - 2026 hev
  Description : Object with atomic ref-count
  ============================================================================
  */

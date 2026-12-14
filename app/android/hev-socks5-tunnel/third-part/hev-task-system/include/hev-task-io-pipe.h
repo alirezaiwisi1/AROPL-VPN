@@ -1,8 +1,8 @@
 /*
  ============================================================================
  Name        : hev-task-io-pipe.h
- Author      : Heiher <r@hev.cc>
- Copyright   : Copyright (c) 2018 everyone.
+ Author      : hev <r@hev.cc>
+ Copyright   : Copyright (c) 2018 - 2026 hev
  Description : Task pipe I/O operations
  ============================================================================
  */

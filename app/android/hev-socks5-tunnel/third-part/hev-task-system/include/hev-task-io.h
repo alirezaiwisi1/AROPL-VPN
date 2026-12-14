@@ -1,8 +1,8 @@
 /*
  ============================================================================
  Name        : hev-task-io.h
- Author      : Heiher <r@hev.cc>
- Copyright   : Copyright (c) 2018 everyone.
+ Author      : hev <r@hev.cc>
+ Copyright   : Copyright (c) 2018 - 2026 hev
  Description : Task I/O operations
  ============================================================================
  */
@@ -10,8 +10,8 @@
 #ifndef __HEV_TASK_IO_H__
 #define __HEV_TASK_IO_H__
 
-#include <sys/uio.h>
 #include <sys/types.h>
+#include <hev-sys.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -91,6 +91,35 @@ int hev_task_io_dup (int oldfd);
  * Since: 4.6.1
  */
 int hev_task_io_dup2 (int oldfd, int newfd);
+
+/**
+ * hev_task_io_close:
+ * @fd: a file descriptor
+ *
+ * The close function closes the file descriptor @fd, which was returned by
+ * the hev_task_io_* functions. Always use it instead of the system close,
+ * so that platform specific resources behind @fd are released too.
+ *
+ * Returns: 0 on success, or -1 if an error occurred.
+ *
+ * Since: 5.12
+ */
+int hev_task_io_close (int fd);
+
+/**
+ * hev_task_io_fcntl:
+ * @fd: a file descriptor
+ * @cmd: the command, one of F_GETFD, F_SETFD, F_GETFL and F_SETFL
+ * @...: an optional int argument required by F_SETFD and F_SETFL
+ *
+ * The fcntl function shall perform the operations described below on the
+ * file descriptor @fd, which was returned by the hev_task_io_* functions.
+ *
+ * Returns: the value depends on @cmd, or -1 if an error occurred.
+ *
+ * Since: 5.12
+ */
+int hev_task_io_fcntl (int fd, int cmd, ...);
 
 /**
  * hev_task_io_read:

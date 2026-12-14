@@ -1,8 +1,8 @@
 /*
  ============================================================================
  Name        : hev-circular-buffer.h
- Author      : Heiher <r@hev.cc>
- Copyright   : Copyright (c) 2019 everyone.
+ Author      : hev <r@hev.cc>
+ Copyright   : Copyright (c) 2019 - 2026 hev
  Description : Circular buffer
  ============================================================================
  */
@@ -10,8 +10,8 @@
 #ifndef __HEV_CIRCULAR_BUFFER_H__
 #define __HEV_CIRCULAR_BUFFER_H__
 
-#include <sys/uio.h>
 #include <sys/types.h>
+#include <hev-sys.h>
 
 #ifdef __cplusplus
 extern "C" {

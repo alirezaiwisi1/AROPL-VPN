@@ -1,10 +1,12 @@
 # Puts the WARP engine (core/internal/warp) where the build scripts look for
 # it: third_party/aether/<dir>/aether (aether.exe on Windows). The engine is
-# Aether built without Tor, Psiphon or the pluggable transports by the
-# arman-build workflow of arman-org/Aether, from the release named below.
+# Aether built without Tor, Psiphon or the pluggable transports, from the
+# release named below: CluvexStudio/Aether v2.5.0, built by the workflow on
+# this repository's branch build/aether-v2.5.0 (the jobs of arman-org/Aether's
+# arman-build workflow, which built arman-v2.4.0-1, on the official source).
 # Every archive is checked against the SHA-256 pinned here, so a release
 # that changed fails the build instead of shipping something else. A new
-# engine: a new tag there, then RELEASE and the checksums here.
+# engine: a new build and release, then RELEASE and the checksums here.
 name: WARP engine
 description: Downloads the pinned WARP engine for the given platforms.
 
@@ -22,19 +24,19 @@ runs:
     - shell: bash
       env:
         PLATFORMS: ${{ inputs.platforms }}
-        RELEASE: https://github.com/arman-org/Aether/releases/download/arman-v2.4.0-1
+        RELEASE: https://github.com/alirezaiwisi1/AROPL-VPN/releases/download/aether-v2.5.0-1
       run: |
         set -euo pipefail
         pinned() {
           case "$1" in
-            aether-android-arm64-v8a.tar.gz) echo abf96a03b09835538d934de05ce3eda42535f2b0a7441b8f99bc0ad7c854d934 ;;
-            aether-android-armeabi-v7a.tar.gz) echo 6c74401549f53b0772833d55dfd05f8a079ceb72ccf5c951aede10d9ae6bcddc ;;
-            aether-android-x86_64.tar.gz) echo b8aa6a0ab206b9f3d6c06a37cd1b7bdf2c1e597e7c30305ec5dcf11dc52fd6b0 ;;
-            aether-linux-arm64.tar.gz) echo c1694ebb41d4aca473a3a3679ca8706447372f198cec3604c0aaf620954d7de8 ;;
-            aether-linux-x86_64.tar.gz) echo 51df66f794f33f46b5e48b4938957e5cafd2b773f1c446c7147f2d0a7dcfa12b ;;
-            aether-macos-arm64.tar.gz) echo 8a0468cc52abd15d39a5b5b2b23e813e9b751eeba61874412f74860ce1807740 ;;
-            aether-macos-x86_64.tar.gz) echo 959e471960416628d1502446cb728aa00b471b933d924d41bcd6624ce4a6d54d ;;
-            aether-windows-x86_64.zip) echo d42beba0c14684b469ddb55dd7d79ec4b4dd93de6ad07f8120b5fc2565c881db ;;
+            aether-android-arm64-v8a.tar.gz) echo b6b889400f2897cacb1e89e8723e34f97a574e7f5479e29e479cbdb56ebacdde ;;
+            aether-android-armeabi-v7a.tar.gz) echo f2f5a692b92702cce706e6648b37a634cbbc65e8c51df6239a89191c00869180 ;;
+            aether-android-x86_64.tar.gz) echo e7baa99359172ccf6e2379ff6741f49df96b4989397078ab0d7bb0a674776f1f ;;
+            aether-linux-arm64.tar.gz) echo 8a85c8c18e211cc1a59ee254a914a0fd3eb489eee208d41b1fd1316c71829047 ;;
+            aether-linux-x86_64.tar.gz) echo ba9681d6fe60dd684c064f944268da59109eefbdf31bd1b46d5992116f474b9c ;;
+            aether-macos-arm64.tar.gz) echo e38e7ab2f71d0a799f33f6d8b0174300b93e0ef06784fe46cd719cb8b5671dfa ;;
+            aether-macos-x86_64.tar.gz) echo 9e5d6484c832535be878a4c97b80336c80819905e16dca01e2386e56bb95c6a9 ;;
+            aether-windows-x86_64.zip) echo 5676efaeea9992f09e5b4e4ff95876b9b8bfb56b7c7a47bd1203d9c57b896851 ;;
             *) echo "no pinned checksum for $1" >&2; return 1 ;;
           esac
         }
