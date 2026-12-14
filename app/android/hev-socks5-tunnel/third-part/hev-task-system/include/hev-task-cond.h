@@ -1,8 +1,8 @@
 /*
  ============================================================================
  Name        : hev-task-cond.h
- Author      : Heiher <r@hev.cc>
- Copyright   : Copyright (c) 2019 everyone.
+ Author      : hev <r@hev.cc>
+ Copyright   : Copyright (c) 2019 - 2026 hev
  Description : Condition
  ============================================================================
  */
@@ -10,7 +10,7 @@
 #ifndef __HEV_TASK_COND_H__
 #define __HEV_TASK_COND_H__
 
-#include "hev-task-mutex.h"
+#include <hev-task-mutex.h>
 
 #ifdef __cplusplus
 extern "C" {

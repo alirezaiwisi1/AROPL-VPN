@@ -1,8 +1,8 @@
 /*
  ============================================================================
  Name        : hev-task-dns.h
- Author      : Heiher <r@hev.cc>
- Copyright   : Copyright (c) 2021 everyone.
+ Author      : hev <r@hev.cc>
+ Copyright   : Copyright (c) 2021 - 2026 hev
  Description : DNS
  ============================================================================
  */
@@ -10,9 +10,8 @@
 #ifndef __HEV_TASK_DNS_H__
 #define __HEV_TASK_DNS_H__
 
-#include <netdb.h>
 #include <sys/types.h>
-#include <sys/socket.h>
+#include <hev-sys.h>
 
 #ifdef __cplusplus
 extern "C" {

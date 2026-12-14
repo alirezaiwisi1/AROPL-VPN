@@ -1,8 +1,8 @@
 /*
  ============================================================================
  Name        : hev-task-channel-select.h
- Author      : Heiher <r@hev.cc>
- Copyright   : Copyright (c) 2019 everyone.
+ Author      : hev <r@hev.cc>
+ Copyright   : Copyright (c) 2019 - 2026 hev
  Description : Channel Selector
  ============================================================================
  */
@@ -12,7 +12,7 @@
 
 #include <sys/types.h>
 
-#include "hev-task-channel.h"
+#include <hev-task-channel.h>
 
 #ifdef __cplusplus
 extern "C" {

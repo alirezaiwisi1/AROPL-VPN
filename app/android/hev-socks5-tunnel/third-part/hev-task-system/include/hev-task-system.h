@@ -1,8 +1,8 @@
 /*
  ============================================================================
  Name        : hev-task-system.h
- Author      : Heiher <r@hev.cc>
- Copyright   : Copyright (c) 2021 - 2024 everyone.
+ Author      : hev <r@hev.cc>
+ Copyright   : Copyright (c) 2021 - 2026 hev
  Description :
  ============================================================================
  */
@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 #define HEV_TASK_SYSTEM_MAJOR_VERSION (5)
-#define HEV_TASK_SYSTEM_MINOR_VERSION (11)
+#define HEV_TASK_SYSTEM_MINOR_VERSION (13)
 #define HEV_TASK_SYSTEM_MICRO_VERSION (0)
 
 /**
