@@ -78,7 +78,7 @@ For **Android, Windows, macOS, and Linux**; completely free, with no ads.
 <tr><th>System</th><th>Download</th></tr>
 </thead>
 <tbody>
-<tr><td>Android</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-universal.apk"><img src="https://img.shields.io/badge/APK-Universal-1a7f37?logo=android&logoColor=white" alt="APK Universal"></a></td></tr>
+<tr><td>Android</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/APK-arm64--v8a-2da44e?logo=android&logoColor=white" alt="APK arm64-v8a"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-armeabi-v7a.apk"><img src="https://img.shields.io/badge/APK-armeabi--v7a-4ac26b?logo=android&logoColor=white" alt="APK armeabi-v7a"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-x86_64.apk"><img src="https://img.shields.io/badge/APK-x86__64-6fdd8b?logo=android&logoColor=white" alt="APK x86_64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-universal.apk"><img src="https://img.shields.io/badge/APK-Universal-1a7f37?logo=android&logoColor=white" alt="APK Universal"></a></td></tr>
 <tr><td>Android TV</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-universal.apk"><img src="https://img.shields.io/badge/APK-Universal-1a7f37?logo=android&logoColor=white" alt="APK Universal"></a></td></tr>
 <tr><td>Windows</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases"><img src="https://img.shields.io/badge/Setup-x64-0550ae?logo=windows&logoColor=white" alt="Setup x64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases"><img src="https://img.shields.io/badge/Portable-x64-0969da" alt="Portable x64"></a></td></tr>
 <tr><td>macOS</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases"><img src="https://img.shields.io/badge/DMG-Universal-24292f?logo=apple&logoColor=white" alt="DMG Universal"></a></td></tr>
@@ -89,7 +89,7 @@ For **Android, Windows, macOS, and Linux**; completely free, with no ads.
 
 **Which file should I download?**
 
-- **Android:** **Universal** installs on every phone, over any earlier AROPL VPN. From 1.0.38 the app's own update downloads the smaller APK for the phone's processor (arm64-v8a, armeabi-v7a, x86_64), which installs over Universal; Universal is used only for an unknown processor. (A Universal APK cannot replace the same or a newer version of a per-processor one.)
+- **Android:** **arm64-v8a** fits almost every modern phone (recommended); **armeabi-v7a** is for old 32-bit phones; **x86_64** is for emulators and Chromebooks. If unsure, **Universal** works on all of them. Once a processor-specific version is installed, update in the app or use the same processor's APK: Universal won't install over it.
 - **Windows:** **Setup** is a normal installer; **Portable** needs no install and runs from any folder.
 - **Linux:** **App** for a Linux desktop (with a graphical environment); **Core** for a server (without a graphical environment, with a web panel).
 - **A server, in Docker:** see the [Docker guide](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/blob/main/docs/DOCKER.md) in AROPL-VPN-Desktop.
