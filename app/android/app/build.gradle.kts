@@ -51,10 +51,9 @@ android {
         // The core's aar is built for API 24 (gomobile bind -androidapi 24).
         minSdk = maxOf(24, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
+        // The build number from pubspec.yaml; each APK's own versionCode is
+        // set from it below (androidComponents.onVariants), not Flutter's
+        // 1000 × ABI + build number.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         externalNativeBuild {
@@ -101,6 +100,31 @@ android {
 // installed (so `gradlew` and Android Studio get it); two native builds are refused.
 androidComponents {
     finalizeDsl { it.externalNativeBuild.cmake.path = null }
+    // Each APK's versionCode: 100000 + build number × 10 + its ABI's digit,
+    // 0 for the universal APK (no ABI filter), 1 armeabi-v7a, 2 arm64-v8a,
+    // 4 x86_64 (Flutter's own ABI numbers). For 1.0.38+285: universal
+    // 102850, armeabi-v7a 102851, arm64-v8a 102852, x86_64 102854.
+    // - Every one is above the codes shipped before (universal 9000 + build
+    //   up to 9284, split 1000 × ABI + build up to 4284), so a phone with the
+    //   universal APK installed updates to its own processor's APK.
+    // - A build's universal APK is below the same build's split APKs, and
+    //   above every earlier build's: the in-app update always takes the
+    //   phone's own APK (app/lib/core/updates.dart), and a newer universal
+    //   APK still installs over an older split one.
+    // This block runs after Flutter's plugin set 1000 × ABI + build number
+    // for --split-per-abi, so its value wins.
+    val abiDigits = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 4)
+    val build = flutter.versionCode
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.firstOrNull {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }?.identifier
+            val digit = if (abi == null) 0 else abiDigits[abi]
+                ?: throw GradleException("No versionCode digit for the ABI $abi")
+            output.versionCode.set(Math.addExact(100000, Math.multiplyExact(build, 10)) + digit)
+        }
+    }
 }
 
 kotlin {

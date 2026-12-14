@@ -89,7 +89,7 @@ For **Android, Windows, macOS, and Linux**; completely free, with no ads.
 
 **Which file should I download?**
 
-- **Android:** **Universal** installs on every phone, over any earlier AROPL VPN, and the app's own updates keep it universal. (The smaller per-processor APKs in the release are for the in-app update of older versions; once Universal is installed, Android refuses them.)
+- **Android:** **Universal** installs on every phone, over any earlier AROPL VPN. From 1.0.38 the app's own update downloads the smaller APK for the phone's processor (arm64-v8a, armeabi-v7a, x86_64), which installs over Universal; Universal is used only for an unknown processor. (A Universal APK cannot replace the same or a newer version of a per-processor one.)
 - **Windows:** **Setup** is a normal installer; **Portable** needs no install and runs from any folder.
 - **Linux:** **App** for a Linux desktop (with a graphical environment); **Core** for a server (without a graphical environment, with a web panel).
 - **A server, in Docker:** see the [Docker guide](https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/blob/main/docs/DOCKER.md) in AROPL-VPN-Desktop.

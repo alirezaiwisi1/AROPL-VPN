@@ -134,6 +134,9 @@ try {
     flutter pub get --offline
     if ($LASTEXITCODE -ne 0) { flutter pub get }
     if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed' }
+    # versionCodes: 100000 + build number x 10 + the ABI's digit (1
+    # armeabi-v7a, 2 arm64-v8a, 4 x86_64; 0 universal), set in
+    # app\android\app\build.gradle.kts, not Flutter's 1000 x ABI + build.
     flutter build apk --release --no-pub --split-per-abi --dart-define=APP_VERSION=$version
     if ($LASTEXITCODE -ne 0) { throw 'flutter build failed' }
 } finally { Pop-Location }

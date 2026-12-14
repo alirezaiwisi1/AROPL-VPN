@@ -15,23 +15,15 @@ import 'models.dart';
 /// .github/workflows/build.yml); others get the universal one.
 const _apkAbis = {'arm64-v8a', 'armeabi-v7a', 'x86_64'};
 
-/// Whether this is the universal APK. Its versionCode (9000 + the build
-/// number; .github/workflows/build.yml) is above every split APK's (1000 ×
-/// ABI + the build number), so it installs over either kind, while a split
-/// APK cannot replace it ("App not installed"): its updates stay universal.
-const universalApk = bool.fromEnvironment('UNIVERSAL_APK');
-
-/// Where the Download button goes: the release's APK for this copy of the
-/// app, which the browser downloads at once (no page to choose from): the
-/// one for the phone's processor, or the universal one ([universalApk]).
-Future<String> downloadUrl(
-  Release release, {
-  String? abi,
-  bool universal = universalApk,
-}) async {
-  final cpu = universal
-      ? ''
-      : abi ?? await AndroidCore.abi().catchError((Object _) => '');
+/// Where the Download button goes: the release's APK for the phone's
+/// processor, which the browser downloads at once (no page to choose from),
+/// even when the universal APK is installed; the universal one only when the
+/// processor is unknown or the release has no APK for it. Every APK's
+/// versionCode is 100000 + the build number × 10 + its ABI's digit, 0 for
+/// the universal one (app/android/app/build.gradle.kts), so the phone's own
+/// APK installs over the same or an older version of either kind.
+Future<String> downloadUrl(Release release, {String? abi}) async {
+  final cpu = abi ?? await AndroidCore.abi().catchError((Object _) => '');
   if (release.downloads.isNotEmpty) {
     final key = release.downloads.containsKey(cpu) ? cpu : 'universal';
     final asset = release.downloads[key];
