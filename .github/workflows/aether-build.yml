@@ -1,0 +1,273 @@
+name: aether-build
+
+# Builds the WARP engine of AROPL VPN (.github/actions/warp-engine on main):
+# the aether binary of CluvexStudio/Aether v2.5.0 alone, without Tor,
+# Psiphon or the pluggable transports (cargo's default features; the
+# official release adds --features tor and ships psiphon and lyrebird
+# beside it). The same jobs as the arman-build workflow of arman-org/Aether
+# (commit 9f7e69d), which built arman-v2.4.0-1, with the source checked out
+# from the official repository at the v2.5.0 tag's commit. One archive per
+# platform with the binary and its licenses, and SHA256SUMS.txt, published
+# as the pre-release aether-v2.5.0-1 of this repository.
+
+on:
+  push:
+    branches:
+      - build/aether-v2.5.0
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AETHER_REPOSITORY: CluvexStudio/Aether
+  # v2.5.0 (release: 2.5.0, 2026-12-12)
+  AETHER_COMMIT: 88393a60b4976f334446ce59f125fa7426fa4ec7
+
+jobs:
+  desktop:
+    name: Build ${{ matrix.archives }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Both Macs on one runner: macOS runners are scarce, and a job
+          # waiting for a second one was cancelled before it started.
+          - os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            archives: aether-macos-arm64.tar.gz,aether-macos-x86_64.tar.gz
+          - os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            archives: aether-windows-x86_64.zip
+    defaults:
+      run:
+        working-directory: aether
+        shell: bash
+    env:
+      TARGETS: ${{ matrix.targets }}
+      ARCHIVES: ${{ matrix.archives }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.AETHER_REPOSITORY }}
+          ref: ${{ env.AETHER_COMMIT }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: lukka/get-cmake@latest
+      - if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
+      - name: Build
+        run: |
+          for target in ${TARGETS//,/ }; do
+            cargo build --release --target "$target"
+          done
+      # Each archive: the binary and its licenses, those of the crates
+      # built for its target among them.
+      - name: Package
+        run: |
+          py=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then py=python; fi
+          IFS=, read -ra targets <<< "$TARGETS"
+          IFS=, read -ra archives <<< "$ARCHIVES"
+          for i in "${!targets[@]}"; do
+            target="${targets[$i]}" archive="${archives[$i]}"
+            release="target/$target/release"
+            mkdir -p "$release/LICENSES"
+            cp ../LICENSE "$release/LICENSES/aether-LICENSE.txt"
+            "$py" ../third-party-notices.py --target "$target" --output "$release/LICENSES/THIRD-PARTY-NOTICES.txt"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              pwsh -NoProfile -Command "Compress-Archive -Path $release/aether.exe,$release/LICENSES -DestinationPath $archive"
+            else
+              tar -czf "$archive" -C "$release" aether LICENSES
+            fi
+          done
+          ls -l aether-*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: |
+            aether/aether-*.tar.gz
+            aether/aether-*.zip
+          if-no-files-found: error
+
+  # Static (musl) builds, so they run on any distribution, whatever its
+  # glibc.
+  linux:
+    name: Build ${{ matrix.archive }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aether
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            cross_prefix: x86_64-unknown-linux-musl
+            archive: aether-linux-x86_64.tar.gz
+          - target: aarch64-unknown-linux-musl
+            cross_prefix: aarch64-unknown-linux-musl
+            archive: aether-linux-arm64.tar.gz
+    env:
+      RUST_LIBC_UNSTABLE_MUSL_V1_2_3: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.AETHER_REPOSITORY }}
+          ref: ${{ env.AETHER_COMMIT }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: lukka/get-cmake@latest
+      - name: Install musl cross toolchain
+        run: |
+          curl -fsSL https://github.com/AmanoTeam/musl-gcc-cross/releases/download/gcc-15/x86_64-unknown-linux-gnu.tar.xz -o /tmp/musl-cross.tar.xz
+          sudo mkdir -p /opt/musl-cross
+          sudo tar -C /opt/musl-cross --strip-components=1 -xJf /tmp/musl-cross.tar.xz
+      - name: Install kernel uapi headers into the musl sysroots
+        run: |
+          sudo apt-get update && sudo apt-get install -y rsync
+          curl -fsSL https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz -o /tmp/linux.tar.xz
+          mkdir -p /tmp/ksrc && tar -C /tmp/ksrc --strip-components=1 -xf /tmp/linux.tar.xz
+          for inc in /opt/musl-cross/*/include; do
+            [ -d "$inc" ] || continue
+            case "$inc" in
+              *aarch64*) karch=arm64 ;;
+              *x86_64*) karch=x86 ;;
+              *) karch= ;;
+            esac
+            [ -z "$karch" ] && continue
+            rm -rf /tmp/hdr-$karch
+            make -s -C /tmp/ksrc ARCH=$karch INSTALL_HDR_PATH=/tmp/hdr-$karch headers_install
+            sudo cp -rn /tmp/hdr-$karch/include/. "$inc/"
+          done
+      - name: Cross environment
+        run: |
+          triple=$(echo "${{ matrix.target }}" | tr '-' '_')
+          prefix=/opt/musl-cross/bin/${{ matrix.cross_prefix }}
+          echo "CARGO_TARGET_${triple^^}_LINKER=${prefix}-gcc" >> "$GITHUB_ENV"
+          echo "CC_${triple}=${prefix}-gcc" >> "$GITHUB_ENV"
+          echo "CXX_${triple}=${prefix}-g++" >> "$GITHUB_ENV"
+          echo "AR_${triple}=${prefix}-ar" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_${triple}=--target=${{ matrix.target }} --sysroot=/opt/musl-cross/${{ matrix.cross_prefix }}" >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Licenses
+        run: |
+          mkdir -p LICENSES
+          cp ../LICENSE LICENSES/aether-LICENSE.txt
+          python3 ../third-party-notices.py --target ${{ matrix.target }} --output LICENSES/THIRD-PARTY-NOTICES.txt
+      - name: Package
+        run: |
+          cp -R LICENSES target/${{ matrix.target }}/release/LICENSES
+          cd target/${{ matrix.target }}/release
+          tar -czf ../../../${{ matrix.archive }} aether LICENSES
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: aether/${{ matrix.archive }}
+          if-no-files-found: error
+
+  # Android, as a plain executable the app ships as libaether.so and runs
+  # from its native library folder. API 24 (Android 7), the app's own
+  # minimum; libc++ is linked in statically.
+  android:
+    name: Build ${{ matrix.archive }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+            archive: aether-android-arm64-v8a.tar.gz
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+            archive: aether-android-armeabi-v7a.tar.gz
+          - abi: x86_64
+            target: x86_64-linux-android
+            archive: aether-android-x86_64.tar.gz
+    defaults:
+      run:
+        working-directory: aether
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.AETHER_REPOSITORY }}
+          ref: ${{ env.AETHER_COMMIT }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: lukka/get-cmake@latest
+      - name: Install Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          under=$(echo "${{ matrix.target }}" | tr '-' '_')
+          export "BORING_BSSL_RUST_CPPLIB_${under}=static:-bundle=c++"
+          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release
+          bin="target/${{ matrix.target }}/release/aether"
+          needed=$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+          echo "[android ${{ matrix.abi }}] NEEDED: $needed"
+          if grep -qx 'libc++_shared.so' <<<"$needed"; then
+            echo "ERROR: aether still needs libc++_shared.so"; exit 1
+          fi
+      - name: Licenses
+        run: |
+          mkdir -p LICENSES
+          cp ../LICENSE LICENSES/aether-LICENSE.txt
+          python3 ../third-party-notices.py --target ${{ matrix.target }} --output LICENSES/THIRD-PARTY-NOTICES.txt
+      - name: Package
+        run: |
+          cp -R LICENSES target/${{ matrix.target }}/release/LICENSES
+          cd target/${{ matrix.target }}/release
+          tar -czf ../../../${{ matrix.archive }} aether LICENSES
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: aether/${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish
+    needs: [desktop, linux, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: aether-v2.5.0-1
+          target_commitish: ${{ github.sha }}
+          name: WARP engine (Aether 2.5.0, build 1)
+          prerelease: true
+          make_latest: "false"
+          files: dist/*
+          body: >-
+            Aether v2.5.0 (CluvexStudio/Aether, commit 88393a6) without Tor,
+            Psiphon or the pluggable transports, built for AROPL VPN's WARP
+            engine by the workflow on the branch build/aether-v2.5.0. Not an
+            app release.
