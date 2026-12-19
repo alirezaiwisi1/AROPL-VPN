@@ -356,6 +356,10 @@ type Network struct {
 	// one when the current one dies (internal/smartroute). Off by default in
 	// this build: off is today's behaviour, and the engine's own failover.
 	SmartRoute bool `json:"smart_route,omitempty"`
+	// SmartRoutePriors takes the optional signed ladder file from the
+	// project's GitHub (internal/smartroute, SPEC §7). It carries no
+	// identifier; off means no request at all. On by default.
+	SmartRoutePriors bool `json:"smart_route_priors"`
 	// Edge, when set, is the address Mozilla's servers are reached at in
 	// place of the ones their names resolve to: an IP, or a range (CIDR)
 	// from which each connection picks one. The server's name stays the TLS
@@ -495,6 +499,7 @@ func Default() Config {
 			SNISpoof:           "", // Auto
 			SNISpoofNames:      append([]string(nil), tlsdecoy.DefaultNames...),
 			SNISpoofMethod:     "hellostart",
+			SmartRoutePriors:   true,
 			WarpEnabled:        true,
 		},
 		DNS: DNS{

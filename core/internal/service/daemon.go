@@ -403,6 +403,10 @@ func (d *Daemon) Run() error {
 	}
 	d.applyRouting(d.config().Routing)
 	go d.runRoutingUpdates()
+	// The optional signed priors (priors.go): the cache now, the file when
+	// it is due and the setting is on.
+	d.loadPriors()
+	go d.runPriors()
 	// Read here, so a test that replaces them after Run returned races nothing.
 	go d.watchNetwork(networkNow, networkWatchInterval)
 	go d.recordUsage()
