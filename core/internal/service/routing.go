@@ -18,6 +18,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/controlplane"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/netfinger"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/routing"
 	"github.com/armanlife/arman-vpn-client/core/internal/tun"
@@ -206,6 +207,23 @@ func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 		// it (calls); QUIC keeps to tun.quic, as through Mozilla.
 		if proxy.WarpCarriesUDP() && (n != 443 || d.config().Tun.QUIC) {
 			return true
+		}
+		// A call: UDP to a port Mozilla does not carry needs a UDP-capable
+		// candidate (SPEC §6.2). With none, the packet is refused now and
+		// the reason is named, instead of waiting for a timeout.
+		if d.config().Network.SmartRoute {
+			if sup := d.supervisor(); sup != nil {
+				key := netfinger.Key(netfinger.Get())
+				if c, err := sup.ChooseFor(key, true); err != nil {
+					logx.Warn("smart route: refused_no_udp_path host=%s port=%s", logx.Target(host), port)
+					return false
+				} else if !c.UDP || !proxy.WarpCarriesUDP() {
+					// A UDP-capable candidate exists, but only WARP can carry
+					// it now: the TUN refuses until WARP has a tunnel.
+					logx.Debug("smart route: a call waits for WARP candidate=%s host=%s port=%s", c.ID, logx.Target(host), port)
+					return false
+				}
+			}
 		}
 	}
 	r := d.currentRouter()
