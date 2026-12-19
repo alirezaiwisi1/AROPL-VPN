@@ -351,6 +351,11 @@ type Network struct {
 	// SNISpoofTTL is the TTL the decoy is sent with: 0 = measure per server
 	// ("auto"); 1..255 = fixed.
 	SNISpoofTTL int `json:"sni_spoof_ttl,omitempty"`
+	// SmartRoute is network.smart_route: Smart Route chooses which candidate
+	// (transport plus technique) carries the traffic, and moves to the next
+	// one when the current one dies (internal/smartroute). Off by default in
+	// this build: off is today's behaviour, and the engine's own failover.
+	SmartRoute bool `json:"smart_route,omitempty"`
 	// Edge, when set, is the address Mozilla's servers are reached at in
 	// place of the ones their names resolve to: an IP, or a range (CIDR)
 	// from which each connection picks one. The server's name stays the TLS

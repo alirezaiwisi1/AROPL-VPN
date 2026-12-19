@@ -230,6 +230,10 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		ctx = attempt.ctx
 	}
 	started := time.Now()
+	// Smart Route names the candidate this wake uses, when it is on
+	// (smartroute.go). Its pick is reported after the wake, and the wake is
+	// the probe.
+	pick := d.smartRouteStart(e)
 	// A wake begun on a network that is gone ends with it: the wake that
 	// follows connects on the new one, instead of waiting behind it.
 	change := d.networkChanges.Load()
@@ -294,8 +298,10 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		return proxy.NotConnected(fmt.Errorf("connecting to Mozilla: %w", err))
 	}
 	if !d.runController(e, controller) {
+		d.smartRouteDone(pick, false, 0)
 		return errProxyNotRunning
 	}
+	d.smartRouteDone(pick, true, time.Since(started))
 	d.markConnected(e, attempt)
 	// A later wake after a failed test or a network change is tested too:
 	// until a test passes, the core does not count the connection as

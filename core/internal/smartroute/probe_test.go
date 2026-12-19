@@ -105,30 +105,32 @@ func TestLadderReturnsTheOnlySuccess(t *testing.T) {
 	}
 }
 
-// TestFirstSuccessCancelsTheRest is criterion 2.6.4's second half: the other
-// probes see their context end.
+// TestFirstSuccessCancelsTheRest checks the run ends at the first success:
+// the slower probe is cancelled, and nothing new starts afterwards.
 func TestFirstSuccessCancelsTheRest(t *testing.T) {
-	slow := make(chan struct{}, 4)
+	cancelled := make(chan struct{}, 1)
 	tr := &fakeTransport{probe: func(ctx context.Context, c Candidate) (time.Duration, error) {
-		if c.ID == "mozilla-h2" {
-			return 20 * time.Millisecond, nil
+		if c.ID != "mozilla-h2-decoy" {
+			<-ctx.Done()
+			cancelled <- struct{}{}
+			return 0, ctx.Err()
 		}
-		slow <- struct{}{}
-		<-ctx.Done()
-		return 0, ctx.Err()
+		time.Sleep(50 * time.Millisecond)
+		return 30 * time.Millisecond, nil
 	}}
 	best, _, err := RunLadder(context.Background(), Ladder("cell:43235"), tr, runClock)
-	if err != nil || best.Candidate.ID != "mozilla-h2" {
+	if err != nil || best.Candidate.ID != "mozilla-h2-decoy" {
 		t.Fatalf("best = %+v err = %v", best, err)
 	}
-	// The two probes started next to it are cancelled, not left running.
-	deadline := time.After(2 * time.Second)
-	for i := 0; i < 2; i++ {
-		select {
-		case <-slow:
-		case <-deadline:
-			t.Fatal("the other probes did not start")
-		}
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the slower probe was not cancelled")
+	}
+	started := tr.count()
+	time.Sleep(100 * time.Millisecond)
+	if got := tr.count(); got != started {
+		t.Fatalf("probes kept starting after the success: %d then %d", started, got)
 	}
 }
 

@@ -129,6 +129,9 @@ type Daemon struct {
 	// warpProvision registers WARP's identity ahead of time
 	// (warp_provision.go).
 	warpProvision warpProvision
+	// smart holds the Smart Route supervisor, built on first use
+	// (smartroute.go).
+	smart smartRouteState
 	// sessionKey signs the dashboard's session cookies.
 	sessionKey []byte
 	// autoTesting is set while an automatic connection test runs.

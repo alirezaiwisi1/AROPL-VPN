@@ -95,6 +95,42 @@ func HTTPTransports(cands []Candidate) []string {
 	return out
 }
 
+// TransportName is the transport as the UI line says it.
+func (c Candidate) TransportName() string {
+	switch c.Transport {
+	case TransportH2:
+		return "HTTP/2"
+	case TransportH1:
+		return "HTTP/1.1"
+	case TransportH3:
+		return "HTTP/3"
+	case TransportWarpMasque:
+		return "WARP MASQUE"
+	case TransportWarpGool:
+		return "WARP-in-WARP"
+	case TransportWarpMozilla:
+		return "WARP through Mozilla"
+	}
+	return c.Transport
+}
+
+// TechniqueName is the technique as the UI line says it.
+func (c Candidate) TechniqueName() string {
+	switch c.Technique {
+	case TechniqueDecoy:
+		return "SNI spoof"
+	case TechniqueSplit:
+		return "Hello split"
+	case TechniqueFragment:
+		return "fragment"
+	case TechniqueMasqueSNI:
+		return "MASQUE SNI"
+	case TechniqueGool:
+		return "gool"
+	}
+	return ""
+}
+
 // SameTechniques reports whether the candidates share technique and
 // transport: one is another's plain form.
 func SamePath(a, b Candidate) bool {
