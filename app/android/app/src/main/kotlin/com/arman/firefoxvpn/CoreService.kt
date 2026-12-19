@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.telephony.TelephonyManager
 import android.util.Log
 import android.widget.Toast
 import java.io.File
@@ -184,10 +185,11 @@ class CoreService : VpnService() {
                 current = network
                 underlying = network
                 lost = false
-                if (changed) {
-                    mobile.Mobile.networkChanged(available)
-                    reportedDown = !available
-                }
+                				if (changed) {
+					mobile.Mobile.networkChanged(available)
+					if (available) reportIdentity(caps) else mobile.Mobile.setNetworkIdentity("", "", "")
+					reportedDown = !available
+				}
                 reportedNetwork = network
                 if (offline != !available) {
                     offline = !available
@@ -212,6 +214,7 @@ class CoreService : VpnService() {
                 lost = true
                 setUnderlyingNetworks(null)
                 mobile.Mobile.networkChanged(false)
+                mobile.Mobile.setNetworkIdentity("", "", "")
                 reportedDown = true
                 offline = true
                 refreshNotification()
@@ -230,8 +233,9 @@ class CoreService : VpnService() {
             }
             networkCallback = callback
             // With no network at all the callback reports nothing: say so now.
-            if (!hasNetwork(connectivity)) {
+                        if (!hasNetwork(connectivity)) {
                 mobile.Mobile.networkChanged(false)
+                mobile.Mobile.setNetworkIdentity("", "", "")
                 reportedDown = true
                 offline = true
                 refreshNotification()
@@ -239,6 +243,31 @@ class CoreService : VpnService() {
         } catch (e: Exception) {
             Log.w(TAG, "watching the network failed", e)
         }
+    }
+
+    /**
+     * Tells the core which network this is: the kind, and on a mobile
+     * network the operator's MCC/MNC. Smart Route keeps what it learned per
+     * network under that name, and an operator's name is the same on every
+     * tower. No permission is needed for the operator code, and no phone
+     * number, IMEI or IMSI is read: the MCC/MNC is "" when a SIM is absent
+     * or the network is roaming under a name Android does not give.
+     */
+    private fun reportIdentity(caps: NetworkCapabilities) {
+        val kind = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> ""
+        }
+        var mccmnc = ""
+        var name = ""
+        if (kind == "cellular") {
+            val tm = getSystemService(TelephonyManager::class.java)
+            mccmnc = tm?.networkOperator.orEmpty()
+            name = tm?.networkOperatorName.orEmpty()
+        }
+        mobile.Mobile.setNetworkIdentity(kind, mccmnc, name)
     }
 
     /** Whether a network other than a VPN can reach the internet. */
