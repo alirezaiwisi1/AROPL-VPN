@@ -170,7 +170,7 @@ func TestRelayHealthEndpointDoesNotSaveUnsavedAddress(t *testing.T) {
 			}
 		}
 	}
-	if d.config().Network != before.Network {
+	if !networkSettingsEqual(d.config().Network, before.Network) {
 		t.Fatal("the health test changed relay settings")
 	}
 }

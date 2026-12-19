@@ -15,6 +15,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
+	"github.com/armanlife/arman-vpn-client/core/internal/tlsdecoy"
 )
 
 var (
@@ -148,6 +149,12 @@ func handshakeAt(ctx context.Context, proxyHost, at, name string, shake func(con
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	// The decoy sits closest to the socket: it must see the whole ClientHello
+	// before the Hello split above cuts it (tlsdecoy.Wrap). It returns nil when
+	// the layer is off, so nothing changes for a program that does not use it.
+	if w := tlsdecoy.Wrap(dialed, name); w != nil {
+		dialed = w
 	}
 	raw := newWatchedConn(hellosplit.Wrap(dialed))
 	raw.throughUpstream = resolver.ThroughUpstream(ctx)
