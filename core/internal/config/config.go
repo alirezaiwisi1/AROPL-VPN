@@ -353,8 +353,8 @@ type Network struct {
 	SNISpoofTTL int `json:"sni_spoof_ttl,omitempty"`
 	// SmartRoute is network.smart_route: Smart Route chooses which candidate
 	// (transport plus technique) carries the traffic, and moves to the next
-	// one when the current one dies (internal/smartroute). Off by default in
-	// this build: off is today's behaviour, and the engine's own failover.
+	// one when the current one dies (internal/smartroute). On by default;
+	// off is the engine's own failover, as before 1.0.40.
 	SmartRoute bool `json:"smart_route,omitempty"`
 	// SmartRoutePriors takes the optional signed ladder file from the
 	// project's GitHub (internal/smartroute, SPEC §7). It carries no
@@ -499,6 +499,7 @@ func Default() Config {
 			SNISpoof:           "", // Auto
 			SNISpoofNames:      append([]string(nil), tlsdecoy.DefaultNames...),
 			SNISpoofMethod:     "hellostart",
+			SmartRoute:         true,
 			SmartRoutePriors:   true,
 			WarpEnabled:        true,
 		},

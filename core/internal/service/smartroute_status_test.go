@@ -45,13 +45,17 @@ func TestStatusCarriesSmartRoute(t *testing.T) {
 	}
 }
 
-// TestSmartRouteIsOffByDefault is task 12's rule: this build keeps today's
-// behaviour until a device test proves the supervisor.
-func TestSmartRouteIsOffByDefault(t *testing.T) {
+// TestSmartRouteIsOnByDefault is task 17's flip: a fresh install chooses.
+// network.smart_route = false restores the engine's own path.
+func TestSmartRouteIsOnByDefault(t *testing.T) {
 	d := newTestDaemon(t)
-	if d.config().Network.SmartRoute {
-		t.Fatal("network.smart_route is on by default in this commit")
+	if !d.config().Network.SmartRoute {
+		t.Fatal("network.smart_route is off by default")
 	}
+	if _, err := d.supervisor().Choose("cell:43235"); err != nil {
+		t.Fatalf("choose with Smart Route on: %v", err)
+	}
+	d.cfg.Network.SmartRoute = false
 	if _, err := d.supervisor().Choose("cell:43235"); !errors.Is(err, smartroute.ErrDisabled) {
 		t.Fatalf("choose with Smart Route off = %v, want ErrDisabled", err)
 	}
