@@ -2701,9 +2701,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Proxy login'));
     await tester.pumpAndSettle();
-    // Its form's Save: after the MTU's in the connection section, before
-    // the Worker's at the end of the page.
-    final save = find.widgetWithText(FilledButton, 'Save').at(1);
+    // Its form's Save: after the MTU's and the fake names' in the
+    // connection section.
+    final save = find.widgetWithText(FilledButton, 'Save').at(2);
     await tester.enterText(
       find.widgetWithText(TextField, 'Proxy username'),
       'user',
