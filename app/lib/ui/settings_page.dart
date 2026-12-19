@@ -1241,16 +1241,14 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         RadioGroup<String>(
           groupValue: mode,
-          onChanged: _saving
-              ? null
-              : (v) {
-                  if (v == null) return;
-                  // Auto is the empty value: the core reads it as Smart
-                  // Route's decision.
-                  _save({
-                    ['network', 'sni_spoof']: v == 'auto' ? '' : v,
-                  });
-                },
+          onChanged: (v) {
+            if (v == null || _saving) return;
+            // Auto is the empty value: the core reads it as Smart Route's
+            // decision.
+            _save({
+              ['network', 'sni_spoof']: v == 'auto' ? '' : v,
+            });
+          },
           child: Column(
             children: [
               for (final (value, label, hint) in [
