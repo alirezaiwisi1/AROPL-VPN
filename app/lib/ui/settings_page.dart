@@ -15,6 +15,7 @@ import 'bypass_apps_page.dart';
 import 'connection_mode.dart';
 import 'data_usage.dart';
 import 'format.dart';
+import 'logs_page.dart';
 import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
 import 'reset_settings.dart';
@@ -185,6 +186,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.connection, l.proxyLogin),
   (SettingsSection.connection, l.proxyPort),
   (SettingsSection.connection, l.sectionConnection),
+  (SettingsSection.connection, l.smartRoute),
   (SettingsSection.connection, l.transport),
   (SettingsSection.connection, l.tunMtu),
   (SettingsSection.relay, l.apiRelay),
@@ -754,6 +756,28 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.cloud_outlined,
           child: Column(
             children: [
+              // network.smart_route: the supervisor chooses the way, and
+              // moves to another one when it dies (docs/smart-route).
+              _Row(
+                icon: Icons.alt_route_rounded,
+                label: l.smartRoute,
+                child: Switch(
+                  value: _bool(['network', 'smart_route']),
+                  onChanged: _saving
+                      ? null
+                      : (on) => _save({
+                          ['network', 'smart_route']: on,
+                        }),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  l.smartRouteHint,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              if (_bool(['network', 'smart_route'])) _routeLine(l, status),
               _Choice<String>(
                 icon: Icons.http_rounded,
                 title: l.transport,
@@ -1223,6 +1247,36 @@ class _SettingsPageState extends State<SettingsPage> {
   /// network.sni_spoof and network.sni_spoof_names: the fake server name
   /// that goes out before the real one (core/internal/tlsdecoy). Auto lets
   /// Smart Route decide; On sends it on every connection to Mozilla.
+  /// The read-only line under the Smart Route switch: what it chose, and
+  /// why; while it has none, "Finding…" or the retry wait. A tap opens the
+  /// logs, where the reasons are.
+  Widget _routeLine(AppLocalizations l, CoreStatus? status) {
+    final route = status?.smartRoute;
+    final text = switch (route) {
+      null || SmartRouteInfo(candidate: '') =>
+        route?.retryIn != null && route!.retryIn > 0
+            ? l.routeRetry('${route.retryIn} s')
+            : l.routeFinding,
+      final r when r.state == 'failed' && r.retryIn > 0 => l.routeRetry(
+        '${r.retryIn} s',
+      ),
+      final r => l.routeLine(r.path),
+    };
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => LogsPage(core: _core)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.bodySmall,
+          textDirection: TextDirection.ltr,
+        ),
+      ),
+    );
+  }
+
   Widget _sniSpoofChoice(AppLocalizations l) {
     final mode = switch (_str(['network', 'sni_spoof'])) {
       'on' => 'on',
