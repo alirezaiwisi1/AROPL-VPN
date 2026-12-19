@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,16 +16,27 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/controlplane"
+	"github.com/armanlife/arman-vpn-client/core/internal/egress"
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/guardian"
 	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
+	"github.com/armanlife/arman-vpn-client/core/internal/tlsdecoy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
 
 const apiRelayDialTimeout = 20 * time.Second
+
+// ttlOrAuto is network.sni_spoof_ttl as the decoy layer's drop: a fixed TTL,
+// or "auto" (measured per server) for 0.
+func ttlOrAuto(ttl int) string {
+	if ttl <= 0 {
+		return "auto"
+	}
+	return strconv.Itoa(ttl)
+}
 
 // resolverDialer dials through the configured DNS servers with a timeout.
 type resolverDialer struct{ timeout time.Duration }
@@ -79,6 +91,23 @@ func configureAPIRelay(n config.Network) error {
 	apiRelayMu.Lock()
 	defer apiRelayMu.Unlock()
 	hellosplit.Set(n.HelloSplit)
+	// SNI spoofing: a fake ClientHello before the real one, on every
+	// connection to Mozilla. It needs the whole ClientHello in one write, so
+	// a manual Hello split would hide it: the decoy wins, and the split is
+	// turned off for good (one line says so).
+	spoof := tlsdecoy.Mode(n.SNISpoof)
+	if spoof == tlsdecoy.ModeOn && hellosplit.Mode() != hellosplit.Auto && hellosplit.Mode() != hellosplit.Off {
+		logx.Warn("SNI spoofing is on and the ClientHello split was %q: only the spoof runs, the split is off", hellosplit.Mode())
+		hellosplit.Set(hellosplit.Off)
+	}
+	tlsdecoy.Set(tlsdecoy.Config{
+		Mode:     spoof,
+		Names:    n.SNISpoofNames,
+		Method:   n.SNISpoofMethod,
+		Drop:     ttlOrAuto(n.SNISpoofTTL),
+		MaxNames: config.MaxSNISpoofNames,
+		Control:  egress.Control,
+	})
 	if err := proxy.SetEdge(n.Edge); err != nil {
 		return fmt.Errorf("network.edge: %w", err)
 	}

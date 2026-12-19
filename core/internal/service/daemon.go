@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -337,6 +338,12 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 
 // loadSavedLocations shows the last server list fetched until the next one
 // arrives, so the locations are there at once, also with no network.
+// networkSettingsEqual compares two network settings: the fake SNI list is a
+// slice, so the struct cannot be compared as a whole.
+func networkSettingsEqual(a, b config.Network) bool {
+	return reflect.DeepEqual(a, b)
+}
+
 func (d *Daemon) loadSavedLocations() {
 	cached, _, err := serverlist.LoadCache(d.paths.ServerList)
 	if err != nil {
@@ -1325,7 +1332,7 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		return settingsChange{}, err
 	}
 	dnsChanged := !slices.Equal(next.DNS.Servers, prev.DNS.Servers) || next.DNS.FallbackToSystem != prev.DNS.FallbackToSystem
-	networkChanged := next.Network != prev.Network
+	networkChanged := !networkSettingsEqual(next.Network, prev.Network)
 	if dnsChanged {
 		if err := configureDNS(next.DNS); err != nil {
 			return settingsChange{}, fmt.Errorf("invalid dns.servers: %w", err)
@@ -1358,7 +1365,7 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	logx.Verbose.Store(next.Logging.Verbose || d.forceVerbose)
 	d.mgr.SetPolicy(accounts.Policy{ThresholdPercent: next.Accounts.SwitchThresholdPercent})
 	change := settingsChange{
-		restartEngine:    next.Proxy != prev.Proxy || next.Network != prev.Network,
+		restartEngine:    next.Proxy != prev.Proxy || !networkSettingsEqual(next.Network, prev.Network),
 		restartDashboard: !d.privateDashboard && next.Dashboard.Listen != prev.Dashboard.Listen,
 	}
 	logx.Info("settings saved restart_proxy=%v restart_dashboard=%v", change.restartEngine, change.restartDashboard)

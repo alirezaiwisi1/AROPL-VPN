@@ -26,6 +26,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
 	"github.com/armanlife/arman-vpn-client/core/internal/routing"
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
+	"github.com/armanlife/arman-vpn-client/core/internal/tlsdecoy"
 )
 
 // CurrentVersion is the config schema version written by this build.
@@ -334,6 +335,22 @@ type Network struct {
 	// "off" (or empty: whole), "first-byte", "sni" (cut inside the name), or
 	// "record" (two TLS records, cut inside the name).
 	HelloSplit string `json:"hello_split"`
+	// SNISpoof is network.sni_spoof: "off", "on", or "auto" (empty too:
+	// Auto, Smart Route decides; see internal/smartroute). "on" sends a fake
+	// ClientHello with one of SNISpoofNames before the real one on every
+	// connection to Mozilla, so a network that filters by server name lets
+	// the flow through (internal/tlsdecoy).
+	SNISpoof string `json:"sni_spoof,omitempty"`
+	// SNISpoofNames are the fake server names, tried in order and rotated, one
+	// per dial: a name the network lets through, such as chatgpt.com.
+	SNISpoofNames []string `json:"sni_spoof_names,omitempty"`
+	// SNISpoofMethod is "hellostart" (default; the ClientHello up to its name,
+	// renamed), "clienthello" (a small separate hello) or "hostname" (the name
+	// bytes only).
+	SNISpoofMethod string `json:"sni_spoof_method,omitempty"`
+	// SNISpoofTTL is the TTL the decoy is sent with: 0 = measure per server
+	// ("auto"); 1..255 = fixed.
+	SNISpoofTTL int `json:"sni_spoof_ttl,omitempty"`
 	// Edge, when set, is the address Mozilla's servers are reached at in
 	// place of the ones their names resolve to: an IP, or a range (CIDR)
 	// from which each connection picks one. The server's name stays the TLS
@@ -404,6 +421,36 @@ type Logging struct {
 	Verbose bool `json:"verbose"`
 }
 
+// MaxSNISpoofNames is how many fake server names network.sni_spoof_names
+// keeps.
+const MaxSNISpoofNames = tlsdecoy.MaxNames
+
+// validateSNISpoof checks the SNI spoof settings: a mode, at most
+// MaxSNISpoofNames host names, a method, and a TTL of 0 to 255.
+func validateSNISpoof(n Network) error {
+	switch tlsdecoy.Mode(n.SNISpoof) {
+	case "", tlsdecoy.ModeAuto, tlsdecoy.ModeOn, tlsdecoy.ModeOff:
+	default:
+		return fmt.Errorf("network.sni_spoof: %q is not auto, on, or off", n.SNISpoof)
+	}
+	if len(n.SNISpoofNames) > MaxSNISpoofNames {
+		return fmt.Errorf("network.sni_spoof_names: %d names, at most %d", len(n.SNISpoofNames), MaxSNISpoofNames)
+	}
+	for _, name := range n.SNISpoofNames {
+		// An IP address is no name: TLS sends no SNI for one.
+		if !evasion.ValidSNI(name) || net.ParseIP(name) != nil {
+			return fmt.Errorf("network.sni_spoof_names: %q is not a host name", name)
+		}
+	}
+	if !tlsdecoy.ValidMethod(n.SNISpoofMethod) {
+		return fmt.Errorf("network.sni_spoof_method: %q is not hellostart, clienthello, or hostname", n.SNISpoofMethod)
+	}
+	if n.SNISpoofTTL < 0 || n.SNISpoofTTL > 255 {
+		return fmt.Errorf("network.sni_spoof_ttl: %d is not 0 (measure) to 255", n.SNISpoofTTL)
+	}
+	return nil
+}
+
 // DefaultDNSServers is the "Automatic" choice for the program's own
 // lookups: DNS over HTTPS, so a filtering network cannot hijack the names
 // of Mozilla's and Firefox Accounts' servers (dns.fallback_to_system still
@@ -440,6 +487,9 @@ func Default() Config {
 			APIRelayECH:        RelayECHOn,
 			GuardianEndpoint:   guardian.DefaultEndpoint,
 			HelloSplit:         hellosplit.Auto,
+			SNISpoof:           "", // Auto
+			SNISpoofNames:      append([]string(nil), tlsdecoy.DefaultNames...),
+			SNISpoofMethod:     "hellostart",
 			WarpEnabled:        true,
 		},
 		DNS: DNS{
@@ -914,6 +964,9 @@ func (c Config) Validate() error {
 	}
 	if !hellosplit.Valid(c.Network.HelloSplit) {
 		return fmt.Errorf("network.hello_split: %q is not auto, off, sni, first-byte, or record", c.Network.HelloSplit)
+	}
+	if err := validateSNISpoof(c.Network); err != nil {
+		return err
 	}
 	if e := strings.TrimSpace(c.Network.Edge); e != "" {
 		if p, err := netip.ParsePrefix(e); err != nil {
