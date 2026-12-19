@@ -404,13 +404,22 @@ func (d *Daemon) Run() error {
 	d.applyRouting(d.config().Routing)
 	go d.runRoutingUpdates()
 	// The optional signed priors (priors.go): the cache now, the file when
-	// it is due and the setting is on.
+	// it is due and the setting is on. The wait below keeps a shutdown from
+	// leaving a request behind.
 	d.loadPriors()
-	go d.runPriors()
+	priorsCtx, priorsCancel := context.WithCancel(context.Background())
+	defer priorsCancel()
+	priorsDone := make(chan struct{})
+	go func() {
+		defer close(priorsDone)
+		d.runPriors(priorsCtx)
+	}()
 	// Read here, so a test that replaces them after Run returned races nothing.
 	go d.watchNetwork(networkNow, networkWatchInterval)
 	go d.recordUsage()
 	d.superviseEngine()
+	priorsCancel()
+	<-priorsDone
 	d.CloseTunListener()
 	d.signInProxy.close()
 	if d.dashboard != nil {

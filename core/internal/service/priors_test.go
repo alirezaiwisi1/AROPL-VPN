@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -58,7 +59,7 @@ func TestPriorsOffMakesNoRequest(t *testing.T) {
 	t.Cleanup(smartroute.ResetOverrides)
 	d := newTestDaemon(t)
 	d.cfg.Network.SmartRoutePriors = false
-	d.runPriors()
+	d.runPriors(context.Background())
 	if requests != 0 {
 		t.Fatalf("%d requests went out with the setting off", requests)
 	}
@@ -99,7 +100,7 @@ func TestFetchedPriorsAreSaved(t *testing.T) {
 	t.Cleanup(smartroute.ResetOverrides)
 	d := newTestDaemon(t)
 	d.cfg.Network.SmartRoutePriors = true
-	d.runPriors()
+	d.runPriors(context.Background())
 	if got := smartroute.Ladder("cell:43235")[0].ID; got != "mozilla-h2-decoy" {
 		t.Fatalf("the fetched order is not used: %q", got)
 	}

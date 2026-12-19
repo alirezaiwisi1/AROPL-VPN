@@ -50,15 +50,16 @@ func (d *Daemon) loadPriors() {
 
 // runPriors fetches the file when the setting is on and the cache is older
 // than a day. It never waits for the proxy: the control plane's own
-// transport decides how it goes.
-func (d *Daemon) runPriors() {
+// transport decides how it goes. ctx ends with the service, and the caller
+// waits for this to return, so a shutdown leaves no request behind.
+func (d *Daemon) runPriors(ctx context.Context) {
 	if !d.config().Network.SmartRoutePriors {
 		return
 	}
 	if fetched, ok := d.priorsFetched(); ok && time.Since(fetched) < priorsFetchEvery {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), priorsTimeout)
+	ctx, cancel := context.WithTimeout(ctx, priorsTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, smartroute.PriorsURL, nil)
 	if err != nil {
