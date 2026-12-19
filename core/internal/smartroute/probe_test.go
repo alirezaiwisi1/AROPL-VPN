@@ -127,6 +127,7 @@ func TestFirstSuccessCancelsTheRest(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the slower probe was not cancelled")
 	}
+	time.Sleep(50 * time.Millisecond) // let a queued job finish starting
 	started := tr.count()
 	time.Sleep(100 * time.Millisecond)
 	if got := tr.count(); got != started {

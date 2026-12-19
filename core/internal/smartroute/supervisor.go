@@ -53,6 +53,13 @@ type Supervisor struct {
 	why     string
 	since   time.Time
 	savedAt time.Time
+	// retryAt is when the ladder may be tried again after every candidate
+	// failed; backoff doubles from LadderRetry to LadderRetryMax.
+	retryAt time.Time
+	backoff time.Duration
+	// switches are the switch times inside the anti-flap window
+	// (failover.go).
+	switches []time.Time
 }
 
 // NewSupervisor makes a supervisor backed by the memory at path.
@@ -101,20 +108,33 @@ func (s *Supervisor) Choose(key string) (Candidate, error) {
 		return Candidate{}, ErrDisabled
 	}
 	now := s.clock.Now()
+	if !s.retryAt.IsZero() && now.Before(s.retryAt) {
+		return Candidate{}, ErrNoRoute
+	}
 	cands := s.mem.Ordered(key, now)
 	if len(cands) == 0 {
 		s.state = StateFailed
 		return Candidate{}, ErrNoRoute
 	}
 	s.key = key
-	if c, ok := s.mem.Winner(key, now); ok {
-		s.state = StateConnected
-		s.current, s.why, s.since = c, "remembered winner", now
+	// A candidate that just failed is skipped: the engine's next wake tries
+	// the one after it.
+	for _, c := range cands {
+		if recentlyFailed(s.mem.Entry(key, c.ID), now) {
+			continue
+		}
+		if c.ID == s.mem.WinnerID(key) && s.mem.WinnerTrusted(key, now) {
+			s.why = "remembered winner"
+		} else {
+			s.why = Why(key)
+		}
+		s.state = StateProbing
+		s.current, s.since = c, now
 		return c, nil
 	}
-	s.state = StateProbing
-	s.current, s.why, s.since = cands[0], Why(key), now
-	return cands[0], nil
+	s.state = StateFailed
+	s.retryAt = now.Add(s.retryDelayLocked())
+	return Candidate{}, ErrNoRoute
 }
 
 // Report records what a wake did with a candidate: a success makes it the
@@ -127,6 +147,7 @@ func (s *Supervisor) Report(key string, c Candidate, ok bool, latency time.Durat
 	if ok {
 		s.state = StateConnected
 		s.current, s.why, s.since = c, Why(key), now
+		s.retryAt, s.backoff = time.Time{}, 0
 	} else {
 		s.state = StateSwitching
 		logx.Info("smart route: %s failed on %s", c.ID, key)
@@ -162,10 +183,6 @@ func (s *Supervisor) Status() Status {
 	}
 	return st
 }
-
-// retryInLocked is zero until the failover state machine waits
-// (failover.go sets it).
-func (s *Supervisor) retryInLocked() int { return 0 }
 
 // saveLocked writes the memory at most once a minute.
 func (s *Supervisor) saveLocked(now time.Time) {

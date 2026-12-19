@@ -290,6 +290,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		e.idle.wakeRetryAt, e.idle.wakeLasting = now.Add(wait), lasting
 		e.idle.mu.Unlock()
 		logx.Warn("connecting to Mozilla failed; the proxy stays idle and connections wait before trying again retry_in=%s err=%s", wait, logx.Err(err))
+		d.smartRouteFailed(pick)
 		d.noteConnectFailure(e, attempt, code, lasting)
 		if errors.Is(err, accounts.ErrNoUsableAccount) {
 			// The restarted engine reports the wait for an account.

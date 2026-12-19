@@ -21,6 +21,9 @@ const smartRouteFileName = "smart-route.json"
 type smartRouteState struct {
 	mu  sync.Mutex
 	sup *smartroute.Supervisor
+	// rebuilds are the times an upstream session was rebuilt in a row,
+	// inside smartDeadWindow.
+	rebuilds []time.Time
 }
 
 // supervisor returns the daemon's Smart Route supervisor, with the setting
@@ -65,6 +68,64 @@ func (d *Daemon) smartRouteStart(e *proxyEngine) smartRoutePick {
 	logx.Info("smart route: chosen candidate=%s key=%s why=%q", c.ID, key, smartroute.Why(key))
 	return smartRoutePick{key: key, cand: c}
 }
+
+// smartRouteFailed records a failed candidate and asks the supervisor for
+// the next one. The next wake's Choose takes it: the failover's dwell time
+// and switch budget decide whether the move is allowed (failover.go).
+func (d *Daemon) smartRouteFailed(p smartRoutePick) {
+	if p.cand.ID == "" {
+		return
+	}
+	sup := d.supervisor()
+	if sup == nil {
+		return
+	}
+	sup.Report(p.key, p.cand, false, 0)
+	if next, ok := sup.Next(p.key, p.cand); ok {
+		logx.Warn("smart route: moving from %s to %s on %s", p.cand.ID, next.ID, p.key)
+		return
+	}
+	// Nothing left to switch to: wait the backoff before the ladder again.
+	sup.Failed()
+	logx.Warn("smart route: no candidate left on %s; waiting %ds", p.key, sup.RetryIn())
+}
+
+// smartRouteDead is one upstream session ending and being rebuilt. Two in
+// ten minutes means the path itself is gone: the current candidate is
+// marked failed, and the next wake takes another one (SPEC §5.1, §5.2).
+func (d *Daemon) smartRouteDead(e *proxyEngine) {
+	sup := d.supervisor()
+	if sup == nil || !sup.Enabled() {
+		return
+	}
+	now := time.Now()
+	d.smart.mu.Lock()
+	keep := d.smart.rebuilds[:0]
+	for _, t := range d.smart.rebuilds {
+		if now.Sub(t) < smartDeadWindow {
+			keep = append(keep, t)
+		}
+	}
+	d.smart.rebuilds = append(keep, now)
+	dead := len(d.smart.rebuilds) >= smartDeadRebuilds
+	d.smart.mu.Unlock()
+	if !dead {
+		return
+	}
+	key := netfinger.Key(netfinger.Get())
+	c, err := sup.Choose(key)
+	if err != nil {
+		return
+	}
+	d.smartRouteFailed(smartRoutePick{key: key, cand: c})
+}
+
+// smartDeadRebuilds is how many session rebuilds inside smartDeadWindow mean
+// the path is dead.
+const (
+	smartDeadRebuilds = 2
+	smartDeadWindow   = 10 * time.Minute
+)
 
 // smartRouteDone records what the wake did with the candidate. The wake is
 // the probe: one real request through the selected path, which is what

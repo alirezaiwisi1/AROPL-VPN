@@ -125,6 +125,34 @@ func (m *Memory) find(key string) *Network {
 	return nil
 }
 
+// Entry returns the entry for a candidate on a key, or nil.
+func (m *Memory) Entry(key, id string) *Entry {
+	n := m.find(key)
+	if n == nil {
+		return nil
+	}
+	for i := range n.Entries {
+		if n.Entries[i].ID == id {
+			return &n.Entries[i]
+		}
+	}
+	return nil
+}
+
+// WinnerID is the remembered candidate ID for a key, "" when none.
+func (m *Memory) WinnerID(key string) string {
+	if n := m.find(key); n != nil {
+		return n.Winner
+	}
+	return ""
+}
+
+// WinnerTrusted reports whether the remembered winner may be tried first.
+func (m *Memory) WinnerTrusted(key string, now time.Time) bool {
+	n := m.find(key)
+	return n != nil && n.trusted(now)
+}
+
 // Ordered returns the ladder for a key with the memory's order applied.
 func (m *Memory) Ordered(key string, now time.Time) []Candidate {
 	return order(Ladder(key), m.find(key), now)
