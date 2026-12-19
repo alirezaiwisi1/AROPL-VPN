@@ -930,6 +930,51 @@ class AppLocalizationsFa extends AppLocalizations {
   String get tunMtuInvalid => 'عددی از ۱۲۸۰ تا ۹۰۰۰، یا خالی';
 
   @override
+  String get smartRoute => 'مسیریابی هوشمند';
+
+  @override
+  String get smartRouteHint => 'راهی را که کار می‌کند خودکار پیدا کن، و با تغییر شبکه عوض کن';
+
+  @override
+  String routeLine(String route) => 'مسیر: $route';
+
+  @override
+  String get routeFinding => 'در حال یافتن…';
+
+  @override
+  String routeRetry(String seconds) => 'تلاش دوباره در $seconds';
+
+  @override
+  String get sniSpoof => 'جعل SNI';
+
+  @override
+  String get sniSpoofAuto => 'خودکار (مسیریابی هوشمند تصمیم می‌گیرد)';
+
+  @override
+  String get sniSpoofAutoHint => 'وقتی یک مسیر لازم دارد، از نام جعلی استفاده کن';
+
+  @override
+  String get sniSpoofOn => 'روشن';
+
+  @override
+  String get sniSpoofOnHint => 'پیش از نام واقعی، در هر اتصال نام جعلی بفرست';
+
+  @override
+  String get sniSpoofOff => 'خاموش';
+
+  @override
+  String get sniSpoofOffHint => 'فقط نام واقعی فرستاده شود';
+
+  @override
+  String get sniSpoofNames => 'نام‌های جعلی';
+
+  @override
+  String get sniSpoofNamesHint => 'نام‌هایی که شبکه اجازه می‌دهد، با کاما جدا کنید: chatgpt.com، www.chess.com';
+
+  @override
+  String get sniSpoofNamesInvalid => 'نام میزبان‌ها را با کاما جدا کنید، مثل chatgpt.com';
+
+  @override
   String get transportH2 => 'HTTP/2 (TCP)';
 
   @override

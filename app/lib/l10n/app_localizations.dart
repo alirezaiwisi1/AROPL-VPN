@@ -1725,6 +1725,66 @@ abstract class AppLocalizations {
   /// **'A number from 1280 to 9000, or empty'**
   String get tunMtuInvalid;
 
+  /// In en, this message translates to:
+  /// **'Smart Route'**
+  String get smartRoute;
+
+  /// In en, this message translates to:
+  /// **'Find a working way automatically, and change it when the network changes'**
+  String get smartRouteHint;
+
+  /// In en, this message translates to:
+  /// **'Route: {route}'**
+  String routeLine(String route);
+
+  /// In en, this message translates to:
+  /// **'Finding…'**
+  String get routeFinding;
+
+  /// In en, this message translates to:
+  /// **'Retrying in {seconds}'**
+  String routeRetry(String seconds);
+
+  /// In en, this message translates to:
+  /// **'SNI Spoofing'**
+  String get sniSpoof;
+
+  /// In en, this message translates to:
+  /// **'Auto (Smart Route decides)'**
+  String get sniSpoofAuto;
+
+  /// In en, this message translates to:
+  /// **'Use a fake server name when a way needs it'**
+  String get sniSpoofAutoHint;
+
+  /// In en, this message translates to:
+  /// **'On'**
+  String get sniSpoofOn;
+
+  /// In en, this message translates to:
+  /// **'Send a fake server name before the real one on every connection'**
+  String get sniSpoofOnHint;
+
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get sniSpoofOff;
+
+  /// In en, this message translates to:
+  /// **'Send the real server name only'**
+  String get sniSpoofOffHint;
+
+  /// In en, this message translates to:
+  /// **'Fake server names'**
+  String get sniSpoofNames;
+
+  /// In en, this message translates to:
+  /// **'Names the network lets through, separated by commas: chatgpt.com, www.chess.com'**
+  String get sniSpoofNamesHint;
+
+  /// In en, this message translates to:
+  /// **'Host names separated by commas, such as chatgpt.com'**
+  String get sniSpoofNamesInvalid;
+
   /// No description provided for @transportH2.
   ///
   /// In en, this message translates to:

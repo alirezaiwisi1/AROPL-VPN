@@ -829,6 +829,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   }),
                 ),
               ),
+              // network.sni_spoof: a fake ClientHello before the real one, so
+              // a network that filters by server name lets the flow through.
+              _sniSpoofChoice(l),
               // The phone never sleeps (the core turns it off there).
               if (!Platform.isAndroid) _sleepChoice(l),
             ],
@@ -1189,6 +1192,13 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
+          // The spoof sits next to the split in meaning, but its controls are
+          // in Connection, where the rest of the connection's settings are.
+          _Row(
+            icon: Icons.vpn_key_outlined,
+            label: l.sniSpoof,
+            value: l.sectionConnection,
+          ),
           // network.warp_sni: tried first by the WARP engine when set.
           if (group == 'custom') ...[
             const SizedBox(height: 12),
@@ -1206,6 +1216,85 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ],
       ),
+    );
+  }
+
+  /// network.sni_spoof and network.sni_spoof_names: the fake server name
+  /// that goes out before the real one (core/internal/tlsdecoy). Auto lets
+  /// Smart Route decide; On sends it on every connection to Mozilla.
+  Widget _sniSpoofChoice(AppLocalizations l) {
+    final mode = switch (_str(['network', 'sni_spoof'])) {
+      'on' => 'on',
+      'off' => 'off',
+      _ => 'auto',
+    };
+    final names = _list(['network', 'sni_spoof_names']);
+    final shown = names.isEmpty
+        ? 'chatgpt.com, www.chess.com'
+        : names.join(', ');
+    return Column(
+      children: [
+        _Row(
+          icon: Icons.vpn_key_outlined,
+          label: l.sniSpoof,
+          child: const SizedBox.shrink(),
+        ),
+        RadioGroup<String>(
+          groupValue: mode,
+          onChanged: _saving
+              ? null
+              : (v) {
+                  if (v == null) return;
+                  // Auto is the empty value: the core reads it as Smart
+                  // Route's decision.
+                  _save({
+                    ['network', 'sni_spoof']: v == 'auto' ? '' : v,
+                  });
+                },
+          child: Column(
+            children: [
+              for (final (value, label, hint) in [
+                ('auto', l.sniSpoofAuto, l.sniSpoofAutoHint),
+                ('on', l.sniSpoofOn, l.sniSpoofOnHint),
+                ('off', l.sniSpoofOff, l.sniSpoofOffHint),
+              ])
+                RadioListTile<String>(
+                  value: value,
+                  title: Text(label),
+                  subtitle: Text(hint),
+                  contentPadding: EdgeInsets.zero,
+                ),
+            ],
+          ),
+        ),
+        // The fake names, in the order they are tried: one per connection.
+        if (mode != 'off')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+            child: _TextSetting(
+              label: l.sniSpoofNames,
+              hint: l.sniSpoofNamesHint,
+              value: shown,
+              validator: (v) {
+                final parts = [
+                  for (final part in v.split(','))
+                    if (part.trim().isNotEmpty) part.trim(),
+                ];
+                if (parts.length > 3) return l.sniSpoofNamesInvalid;
+                for (final part in parts) {
+                  if (!validSni(part)) return l.sniSpoofNamesInvalid;
+                }
+                return null;
+              },
+              onSave: (v) => _save({
+                ['network', 'sni_spoof_names']: [
+                  for (final part in v.split(','))
+                    if (part.trim().isNotEmpty) part.trim(),
+                ],
+              }),
+            ),
+          ),
+      ],
     );
   }
 

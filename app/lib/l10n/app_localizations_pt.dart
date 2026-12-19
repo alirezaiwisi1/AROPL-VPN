@@ -936,6 +936,51 @@ class AppLocalizationsPt extends AppLocalizations {
   String get tunMtuInvalid => 'Um número de 1280 a 9000, ou vazio';
 
   @override
+  String get smartRoute => 'Smart Route';
+
+  @override
+  String get smartRouteHint => 'Find a working way automatically, and change it when the network changes';
+
+  @override
+  String routeLine(String route) => 'Route: $route';
+
+  @override
+  String get routeFinding => 'Finding…';
+
+  @override
+  String routeRetry(String seconds) => 'Retrying in $seconds';
+
+  @override
+  String get sniSpoof => 'SNI Spoofing';
+
+  @override
+  String get sniSpoofAuto => 'Auto (Smart Route decides)';
+
+  @override
+  String get sniSpoofAutoHint => 'Use a fake server name when a way needs it';
+
+  @override
+  String get sniSpoofOn => 'On';
+
+  @override
+  String get sniSpoofOnHint => 'Send a fake server name before the real one on every connection';
+
+  @override
+  String get sniSpoofOff => 'Off';
+
+  @override
+  String get sniSpoofOffHint => 'Send the real server name only';
+
+  @override
+  String get sniSpoofNames => 'Fake server names';
+
+  @override
+  String get sniSpoofNamesHint => 'Names the network lets through, separated by commas: chatgpt.com, www.chess.com';
+
+  @override
+  String get sniSpoofNamesInvalid => 'Host names separated by commas, such as chatgpt.com';
+
+  @override
   String get transportH2 => 'HTTP/2 (TCP)';
 
   @override
