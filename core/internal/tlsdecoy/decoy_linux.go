@@ -56,6 +56,9 @@ var hopCoarse = []int{4, 6, 12, 20, 24}
 
 var ipOptionNops = []byte{1, 1, 1, 1}
 
+// available: the swap needs Linux sockets (Android is Linux here).
+const available = true
+
 // decoyConn is a TCP connection whose first write goes out with a decoy
 // ClientHello in front, which dies before the server; the kernel's
 // retransmission then carries the real bytes.

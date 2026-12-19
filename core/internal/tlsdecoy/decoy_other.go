@@ -15,6 +15,9 @@ import (
 	"net"
 )
 
+// available is false: this platform has no swap.
+const available = false
+
 // newDecoyConn returns no connection on a platform without the socket
 // calls the swap needs (sendfile, splice, TCP_INFO on the raw socket).
 func newDecoyConn(net.Conn, *decoyOption) (net.Conn, error) {
