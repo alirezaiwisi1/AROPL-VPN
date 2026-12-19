@@ -191,6 +191,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.relay, l.apiRelayUse),
   (SettingsSection.relay, l.personalRelay),
   (SettingsSection.relay, l.sharedRelay),
+  (SettingsSection.fragment, l.sniSpoof),
   (SettingsSection.fragment, l.tlsFragment),
   (SettingsSection.fragment, l.warpSni),
   (SettingsSection.warp, l.warp),
