@@ -392,10 +392,15 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 }
 
 // Ways are the ways the engine tries at its next start: evasion.Tunnels,
-// without IPv6 for gool.
+// without IPv6 for gool, and with only the engine's own way and IPv6 for
+// WireGuard.
 func Ways() []evasion.Tunnel {
 	ways := evasion.Tunnels()
-	if Protocol() == ProtocolGool {
+	switch Protocol() {
+	case ProtocolWG:
+		// shortcut: WireGuard has no MASQUE transport, so fragment, sni, chatgpt and custom (--masque-sni) do not apply.
+		ways = slices.DeleteFunc(ways, func(w evasion.Tunnel) bool { return w.Name != "plain" && w.Name != evasion.IPv6 })
+	case ProtocolGool:
 		// shortcut: gool with -6 is untried, so gool goes without the IPv6 way; add it back once seen working.
 		ways = slices.DeleteFunc(ways, func(w evasion.Tunnel) bool { return w.Name == evasion.IPv6 })
 	}

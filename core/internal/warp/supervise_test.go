@@ -286,6 +286,17 @@ func TestEngineArgsPerProtocol(t *testing.T) {
 	if Path := Protocol(); Path != ProtocolWG {
 		t.Fatalf("protocol %q", Path)
 	}
+	// WireGuard carries no MASQUE arguments: only the engine's own way and
+	// IPv6 stay.
+	t.Cleanup(func() { evasion.SetCustomSNI("") })
+	evasion.SetCustomSNI("custom.example")
+	var names []string
+	for _, w := range Ways() {
+		names = append(names, w.Name)
+	}
+	if got := strings.Join(names, " "); got != "plain "+evasion.IPv6 {
+		t.Fatalf("wg ways %q", got)
+	}
 	SetProtocol(ProtocolGool)
 	if args := strings.Join(engineArgs("127.0.0.1:1", evasion.Tunnel{}), " "); args != "--gool --h2 --bind 127.0.0.1:1" {
 		t.Fatalf("gool args %q", args)
