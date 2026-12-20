@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"path/filepath"
 	"sync"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/smartroute"
 	"github.com/armanlife/arman-vpn-client/core/internal/tlsdecoy"
+	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
 
 // smartRouteFileName is the memory the supervisor keeps in the data folder
@@ -65,8 +67,42 @@ func (d *Daemon) smartRouteStart(e *proxyEngine) smartRoutePick {
 		return smartRoutePick{}
 	}
 	applySmartRoute(e, c)
+	// A WireGuard candidate starts the engine with --wg now, and one real
+	// request through its tunnel says whether it works (SPEC §2.4).
+	if ok, _ := d.smartRouteWarpProbe(c); !ok {
+		d.smartRouteFailed(smartRoutePick{key: key, cand: c})
+		return smartRoutePick{}
+	}
 	logx.Info("smart route: chosen candidate=%s key=%s why=%q", c.ID, key, smartroute.Why(key))
 	return smartRoutePick{key: key, cand: c}
+}
+
+// smartRouteWarpProbe runs the WARP engine with WireGuard for a candidate
+// that needs it, waits for its tunnel, and sends one real request through
+// it (SPEC §2.4). Other candidates need no probe: the wake is theirs. It
+// returns whether the path works, and how long the probe took.
+func (d *Daemon) smartRouteWarpProbe(c smartroute.Candidate) (bool, time.Duration) {
+	if !c.WarpWG() || !warp.Available() {
+		return true, 0
+	}
+	warp.SetProtocol(warp.ProtocolWG)
+	ctx, cancel := context.WithTimeout(context.Background(), warpReadyWait)
+	defer cancel()
+	started := time.Now()
+	if _, err := d.startWarp(ctx); err != nil {
+		logx.Warn("smart route: the WireGuard engine did not start candidate=%s err=%s", c.ID, logx.Err(err))
+		return false, 0
+	}
+	if err := warp.Default.WaitReady(ctx); err != nil {
+		logx.Warn("smart route: the WireGuard engine got no tunnel candidate=%s err=%s", c.ID, logx.Err(err))
+		return false, 0
+	}
+	if res := testWarp(ctx, warp.Default.Address()); !res.OK {
+		logx.Warn("smart route: a request through WireGuard failed candidate=%s err=%s", c.ID, res.Error)
+		return false, 0
+	}
+	logx.Info("smart route: WireGuard carries a request candidate=%s took=%s", c.ID, time.Since(started).Round(time.Millisecond))
+	return true, time.Since(started)
 }
 
 // smartRouteFailed records a failed candidate and asks the supervisor for
