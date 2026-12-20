@@ -268,6 +268,36 @@ func TestSuperviseLadderFromRemembered(t *testing.T) {
 	}
 }
 
+// TestEngineArgsPerProtocol checks network.warp_protocol: WireGuard runs
+// --wg with no --h2 (it has no HTTP/2 transport), gool keeps its MASQUE
+// outer hop, and an unknown name is MASQUE.
+func TestEngineArgsPerProtocol(t *testing.T) {
+	defer SetProtocol(ProtocolMasque)
+	if SetProtocol(ProtocolWG) == false {
+		t.Fatal("wg was the default")
+	}
+	args := strings.Join(engineArgs("127.0.0.1:1", evasion.Tunnel{}), " ")
+	if args != "--wg --bind 127.0.0.1:1" {
+		t.Fatalf("wg args %q", args)
+	}
+	if strings.Contains(args, "--h2") || strings.Contains(args, "--masque") {
+		t.Fatalf("wg args carry a MASQUE transport: %q", args)
+	}
+	if Path := Protocol(); Path != ProtocolWG {
+		t.Fatalf("protocol %q", Path)
+	}
+	SetProtocol(ProtocolGool)
+	if args := strings.Join(engineArgs("127.0.0.1:1", evasion.Tunnel{}), " "); args != "--gool --h2 --bind 127.0.0.1:1" {
+		t.Fatalf("gool args %q", args)
+	}
+	if SetProtocol("quic") == false || Protocol() != ProtocolMasque {
+		t.Fatalf("an unknown protocol must fall back to masque, got %q", Protocol())
+	}
+	if SetProtocol(ProtocolMasque) {
+		t.Fatal("masque was already the protocol")
+	}
+}
+
 // Ending the engine returns though a child of it keeps its output open.
 func TestRunEndsThoughAChildHoldsTheOutput(t *testing.T) {
 	bin, err := os.Executable()

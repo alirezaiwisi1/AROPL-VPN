@@ -695,6 +695,35 @@ func TestValidateWarpSNI(t *testing.T) {
 
 // network.warp_path is read from the settings file and takes auto (or
 // nothing), direct, or mozilla; anything else is refused.
+// network.warp_protocol is masque (also when empty), wg, or gool; anything
+// else is refused, and wg cannot sit beside the older gool switch.
+func TestWarpProtocol(t *testing.T) {
+	cfg := Default()
+	if got := cfg.Network.WarpProtocolInUse(); got != WarpProtocolMasque {
+		t.Fatalf("default protocol %q", got)
+	}
+	for _, p := range []string{"", WarpProtocolMasque, WarpProtocolWG, WarpProtocolGool} {
+		cfg.Network.WarpProtocol = p
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("protocol %q: %v", p, err)
+		}
+	}
+	cfg.Network.WarpGool = true
+	cfg.Network.WarpProtocol = ""
+	if got := cfg.Network.WarpProtocolInUse(); got != WarpProtocolGool {
+		t.Fatalf("the gool switch must still mean gool, got %q", got)
+	}
+	cfg.Network.WarpProtocol = WarpProtocolWG
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "warp_protocol") {
+		t.Errorf("wg with the gool switch: %v", err)
+	}
+	cfg.Network.WarpGool = false
+	cfg.Network.WarpProtocol = "quic"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "network.warp_protocol") {
+		t.Errorf("an unknown protocol must name the field: %v", err)
+	}
+}
+
 func TestWarpPath(t *testing.T) {
 	var cfg Config
 	if err := json.Unmarshal([]byte(`{"network":{"warp_always":true,"warp_path":"mozilla"}}`), &cfg); err != nil || cfg.Network.WarpPath != WarpPathMozilla {

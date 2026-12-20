@@ -391,6 +391,11 @@ type Network struct {
 	// the MASQUE tunnel (the engine's gool), so Cloudflare gives it an exit
 	// outside the user's country. Slower; off by default.
 	WarpGool bool `json:"warp_gool,omitempty"`
+	// WarpProtocol is how the WARP engine reaches WARP: WarpProtocolMasque
+	// ("" too), WarpProtocolWG (classic WireGuard, `--wg`: UDP, no HTTP/2
+	// transport), or WarpProtocolGool (`--gool`). Irancell is reported to
+	// pass WireGuard.
+	WarpProtocol string `json:"warp_protocol,omitempty"`
 	// WarpSNI, when set, is a server name the WARP engine's MASQUE
 	// handshake puts in its ClientHello, tried before its own ways
 	// (evasion.SetCustomSNI): one the network lets through, such as
@@ -751,6 +756,20 @@ func (n Network) UpstreamProxyInUse() string {
 	return n.UpstreamProxy
 }
 
+// WarpProtocolInUse is how the WARP engine reaches WARP: masque when
+// network.warp_protocol is empty, gool when the older network.warp_gool is
+// set, and the named protocol otherwise.
+func (n Network) WarpProtocolInUse() string {
+	switch n.WarpProtocol {
+	case WarpProtocolWG, WarpProtocolGool:
+		return n.WarpProtocol
+	}
+	if n.WarpGool {
+		return WarpProtocolGool
+	}
+	return WarpProtocolMasque
+}
+
 // APIRelayInUse is the relay the control-plane requests may use: empty
 // while network.api_relay_enabled is off.
 func (n Network) APIRelayInUse() string {
@@ -845,6 +864,11 @@ const (
 	WarpPathAuto    = "auto"
 	WarpPathDirect  = "direct"
 	WarpPathMozilla = "mozilla"
+
+	// The WARP engine's protocols (network.warp_protocol).
+	WarpProtocolMasque = "masque"
+	WarpProtocolWG     = "wg"
+	WarpProtocolGool   = "gool"
 )
 
 // The network.api_relay_ech choices.
@@ -964,6 +988,14 @@ func (c Config) Validate() error {
 	case "", WarpPathAuto, WarpPathDirect, WarpPathMozilla:
 	default:
 		return fmt.Errorf("network.warp_path: %q is not auto, direct, or mozilla", c.Network.WarpPath)
+	}
+	switch c.Network.WarpProtocol {
+	case "", WarpProtocolMasque, WarpProtocolWG, WarpProtocolGool:
+	default:
+		return fmt.Errorf("network.warp_protocol: %q is not masque, wg, or gool", c.Network.WarpProtocol)
+	}
+	if c.Network.WarpProtocol == WarpProtocolWG && c.Network.WarpGool {
+		return errors.New("network.warp_gool and network.warp_protocol: wg cannot both be set")
 	}
 	switch c.Network.APIRelayECH {
 	case "", RelayECHOff, RelayECHOn, RelayECHRequire:

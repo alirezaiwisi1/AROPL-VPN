@@ -75,24 +75,93 @@ var restartSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.S
 // on a connected network): longer at the end, as each round scans for minutes.
 var roundSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
 
-// gool is network.warp_gool: WARP's exit through a second, WireGuard, hop
-// inside the MASQUE tunnel ("--gool"), so it is not in the user's country.
-var gool atomic.Bool
+// The protocols the engine runs, network.warp_protocol: how it reaches
+// WARP.
+const (
+	// ProtocolMasque is WARP over MASQUE (the engine's default).
+	ProtocolMasque = "masque"
+	// ProtocolWG is classic WireGuard ("--wg"), on UDP.
+	ProtocolWG = "wg"
+	// ProtocolGool is WARP's exit through a second, WireGuard, hop inside
+	// the MASQUE tunnel ("--gool"), so it is not in the user's country.
+	ProtocolGool = "gool"
+)
+
+// protocol is network.warp_protocol: how the engine reaches WARP from its
+// next start (masque until set).
+var protocol atomic.Pointer[string]
+
+var (
+	protoMasque = ProtocolMasque
+	protoWG     = ProtocolWG
+	protoGool   = ProtocolGool
+)
+
+// Protocol is how the engine reaches WARP from its next start.
+func Protocol() string {
+	if p := protocol.Load(); p != nil {
+		return *p
+	}
+	return ProtocolMasque
+}
+
+// SetProtocol sets how the engine reaches WARP from its next start, and
+// reports whether that changed. A name it does not know is MASQUE.
+func SetProtocol(name string) bool {
+	old := Protocol()
+	var p *string
+	switch name {
+	case ProtocolWG:
+		p = &protoWG
+	case ProtocolGool:
+		p = &protoGool
+	default:
+		p = &protoMasque
+	}
+	if *p == old {
+		return false
+	}
+	protocol.Store(p)
+	return true
+}
 
 // SetGool sets whether the engine runs gool from its next start, and
-// reports whether that changed.
-func SetGool(on bool) bool { return gool.Swap(on) != on }
+// reports whether that changed. network.warp_gool predates
+// network.warp_protocol and still means the gool protocol.
+func SetGool(on bool) bool {
+	if on {
+		return SetProtocol(ProtocolGool)
+	}
+	if Protocol() == ProtocolGool {
+		return SetProtocol(ProtocolMasque)
+	}
+	return false
+}
+
+// transportName is how the core's log names the protocol an engine runs.
+func transportName() string {
+	switch Protocol() {
+	case ProtocolWG:
+		return "WireGuard"
+	case ProtocolGool:
+		return "MASQUE over HTTP/2 (gool)"
+	}
+	return "MASQUE over HTTP/2 (TCP)"
+}
 
 // engineArgs are the engine's arguments for a run the way w on addr.
 func engineArgs(addr string, w evasion.Tunnel) []string {
 	// HTTP/2 over TCP: networks that block Mozilla's servers tend to block
 	// QUIC too. Gool's outer hop is MASQUE, so --h2 and the way's own
-	// arguments still apply to it.
-	proto := "--masque"
-	if gool.Load() {
-		proto = "--gool"
+	// arguments still apply to it. WireGuard runs on UDP: it has no HTTP/2
+	// transport, so --h2 does not go with --wg.
+	switch Protocol() {
+	case ProtocolWG:
+		return append([]string{"--wg", "--bind", addr}, w.Args...)
+	case ProtocolGool:
+		return append([]string{"--gool", "--h2", "--bind", addr}, w.Args...)
 	}
-	return append([]string{proto, "--h2", "--bind", addr}, w.Args...)
+	return append([]string{"--masque", "--h2", "--bind", addr}, w.Args...)
 }
 
 // DefaultPort is the engine's SOCKS5 port when it is free; another free
@@ -313,7 +382,7 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 	e.way.Store(int32(start))
 	go e.supervise(ctx, bin, dir, addr, ways, start, e.done)
 	if upstream != "" {
-		logx.Info("WARP through Mozilla: starting the engine socks=%s transport=MASQUE over HTTP/2 (TCP) upstream=socks5://%s", addr, upstream)
+		logx.Info("WARP through Mozilla: starting the engine socks=%s transport=%s upstream=socks5://%s", addr, transportName(), upstream)
 	} else if start > 0 {
 		logx.Info("WARP: starting the engine socks=%s way=%s", addr, ways[start].Name)
 	} else {
@@ -326,7 +395,7 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 // without IPv6 for gool.
 func Ways() []evasion.Tunnel {
 	ways := evasion.Tunnels()
-	if gool.Load() {
+	if Protocol() == ProtocolGool {
 		// shortcut: gool with -6 is untried, so gool goes without the IPv6 way; add it back once seen working.
 		ways = slices.DeleteFunc(ways, func(w evasion.Tunnel) bool { return w.Name == evasion.IPv6 })
 	}
