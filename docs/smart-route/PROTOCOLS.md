@@ -206,7 +206,7 @@ What the UI shows: one transport setting (h2/h1/h3), an IPv4/IPv6 choice, an MTU
 | 3 | Mozilla H3 | QUIC/UDP | 443 | same hello profile | QUIC | yes, its own | QUIC is throttled or dropped in Iran ( [doc] project comment, `core/internal/proxy/transport.go:5-22`; [doc] XTLS #5969 ). **[assumed]** |
 | 4 | WARP MASQUE H2 | TLS/TCP | 443 | `--masque-sni` (default from Aether, AROPL overrides only when set); Aether's own hello | TLS to a Cloudflare anycast address | yes inside MASQUE **[unknown]** for the h2 leg | WARP's gateway addresses are blocked on some operators ( [code] `core/internal/service/warp_beside.go:1-10` comment: "where WARP's gateways are blocked but Mozilla gets through (Hamrah-e Aval)" ) |
 | 5 | WARP gool | TLS/TCP outer, WireGuard inner | 443 outer, 2408 inner | as 4 | as 4 + WG inside | yes | **[unknown]** |
-| 6 | WARP WireGuard (`--wg`) | UDP 2408 + fallbacks | 2408 etc. | none (WG handshake) | WireGuard handshake | yes | WireGuard on classic ports is blocked or throttled on Iranian mobile operators ( [doc] common reports; not measured here ). **[assumed]**, and AROPL has no code for it |
+| 6 | WARP WireGuard (`--wg`) | UDP 2408 + fallbacks | 2408 etc. | none (WG handshake) | WireGuard handshake | yes | Common reports say WireGuard is blocked or throttled on Iranian mobile operators; the user reports it connects on Irancell. **Not measured by us.** Wired as `warp-wg` and `warp-wg-mozilla` in the Irancell ladder |
 | 7 | WARP through Mozilla | TLS/TCP (Mozilla) + WARP inside | 443 | real Fastly SNI | one TLS to Fastly | client UDP yes; gateway leg **[unknown]** | as 4 |
 | 8 | User's upstream proxy | whatever the user runs | as set | as set | depends | no (TCP only for HTTP CONNECT) | out of scope |
 | 9 | TCP fragmentation (`hello_split`) | TLS/TCP | 443 | real SNI, split across segments or records | a ClientHello in pieces | no | documented technique ( [doc] XTLS #5969 item 3 ); no split at record layer over the network **[assumed]** |
@@ -214,14 +214,14 @@ What the UI shows: one transport setting (h2/h1/h3), an IPv4/IPv6 choice, an MTU
 Notes that matter for the spec:
 
 - Unknown UDP flows are dropped after roughly a dozen packets on Iranian mobile networks: **[assumed]**, widely reported, not measured here. It is the reason `tun.quic` is off and QUIC falls back to TCP.
-- WireGuard blocked on Irancell: **[assumed]** from operator reports. The project itself never tries WireGuard ( `--wg` is unused, see §3.3 ).
+- WireGuard on Irancell: the user reports it connects ( **not measured by us** ). AROPL now passes `--wg` ( `network.warp_protocol: wg`, no `--h2` ), and the Irancell ladder tries `warp-wg` and `warp-wg-mozilla` after the plain and spoof paths.
 - SNI filtering is the technique PattNG's spoof defeats ( §7 ). The project already has a weaker cousin: `hello_split` (split, not spoof).
 
 ## 7. Code that exists but is unused, or half-wired
 
 | Item | State | Evidence |
 | --- | --- | --- |
-| Aether `--wg` / `--protocol wg` | available in the engine, **never passed** | [code] `core/internal/warp/warp.go:87` `engineArgs`; [doc] `aether/src/cli.rs:89,115` |
+| Aether `--wg` / `--protocol wg` | passed for `network.warp_protocol: wg` ( `warp-wg`, `warp-wg-mozilla` ) | [code] `core/internal/warp/warp.go` `engineArgs`, `Protocol`; [doc] `aether/src/cli.rs:89,115` |
 | Aether `--handshake-via` | available, **never passed** | [doc] `aether/src/cli.rs:163` |
 | Aether `--opener stun` | available, **never passed**; no STUN-first opener in AROPL | [doc] `aether/src/opener.rs:96-99` |
 | Aether `--mim` | available, **never passed** | [doc] `aether/src/cli.rs:109` |

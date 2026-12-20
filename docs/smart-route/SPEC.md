@@ -32,9 +32,10 @@ Smart Route is a supervisor. It owns one decision: **which candidate carries the
 | `warp-masque-h2-sni` | WARP MASQUE H2 | `--masque-sni` | exists |
 | `warp-gool` | WARP-in-WARP | gool | exists (`warp_gool`) |
 | `warp-through-mozilla` | Mozilla H2 + WARP inside | none | exists (`warp_path mozilla`) |
-| `warp-wg` | WireGuard UDP 2408 | none | **not available** (see §1.8) |
+| `warp-wg` | WARP WireGuard (`--wg`) | none | exists (`network.warp_protocol: wg`) |
+| `warp-wg-mozilla` | Mozilla HTTP/2 inside WARP WireGuard | none | exists (WireGuard engine as Mozilla's upstream) |
 
-`warp-wg` is listed because the user asked for it, but it stays **out of the ladder** until the pinned Aether is verified to accept `--wg` on a device (PROTOCOLS.md §3.3).
+`warp-wg` and `warp-wg-mozilla` sit in the `cell:43235` ladder only, right after `mozilla-h2` and `mozilla-h2-decoy`. The pinned Aether v2.5.0 binary's `--help` lists `--wg` (checked), and the user reports WireGuard connects on Irancell; no device test by us yet (PROTOCOLS.md §3.3).
 
 ---
 
@@ -927,7 +928,9 @@ For each manual test, one line in `docs/smart-route/results-<date>.md`: operator
 
 - **No Xray core, no v2ray config support.** The decoy layer is ported, not the client.
 - **No root path, no `iptables`, no raw sockets.** The decoy uses the app's own sockets and `protect()`.
-- **No WireGuard in the ladder.** AROPL does not speak WireGuard; Aether's `--wg` stays unwired until a device test proves the pinned binary takes it.
+- **No WireGuard outside the Irancell row.** `network.warp_protocol: wg` passes `--wg` (no `--h2`), and the `cell:43235` ladder tries `warp-wg` and `warp-wg-mozilla`; other operators keep the MASQUE ways.
+
+WireGuard is no longer excluded: the pinned Aether v2.5.0 `--help` lists `--wg, --wireguard, --warp`, with `--bind`, `--upstream` and `--peer` (checked). The user reports WireGuard connects on Irancell; we have not measured it, on a device or a call.
 - **No new permission** (no location, no phone state, no `QUERY_ALL_PACKAGES`).
 - **No analytics, no telemetry, no crash upload.**
 - **No `h3` in any default ladder.**
