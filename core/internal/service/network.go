@@ -87,6 +87,21 @@ var lastWarpOnly, lastWarpAlways atomic.Bool
 // come from one call.
 var apiRelayMu sync.Mutex
 
+// smartRouteWG is set while a Smart Route WireGuard candidate holds the
+// engine on --wg (smartRouteUseWG): configureAPIRelay keeps WireGuard then,
+// instead of putting network.warp_protocol back and stopping the engine
+// the candidate runs on.
+var smartRouteWG atomic.Bool
+
+// warpProtocolFor is the protocol the engine runs with: WireGuard while a
+// Smart Route candidate holds it, network.warp_protocol otherwise.
+func warpProtocolFor(n config.Network) string {
+	if n.SmartRoute && smartRouteWG.Load() {
+		return warp.ProtocolWG
+	}
+	return n.WarpProtocolInUse()
+}
+
 func configureAPIRelay(n config.Network) error {
 	apiRelayMu.Lock()
 	defer apiRelayMu.Unlock()
@@ -122,7 +137,7 @@ func configureAPIRelay(n config.Network) error {
 		// at once when the direct connection does not get through.
 		warpActive.Store(false)
 	}
-	if proto, sni := warp.SetProtocol(n.WarpProtocolInUse()), evasion.SetCustomSNI(n.WarpSNI); proto || sni {
+	if proto, sni := warp.SetProtocol(warpProtocolFor(n)), evasion.SetCustomSNI(n.WarpSNI); proto || sni {
 		// A running engine keeps its arguments and ways: the next
 		// connection starts it again with another protocol, and with the
 		// user's server name or without.

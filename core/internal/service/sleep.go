@@ -231,15 +231,15 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		ctx = attempt.ctx
 	}
 	started := time.Now()
-	// Smart Route names the candidate this wake uses, when it is on
-	// (smartroute.go). Its pick is reported after the wake, and the wake is
-	// the probe.
-	pick := d.smartRouteStart(e)
 	// A wake begun on a network that is gone ends with it: the wake that
 	// follows connects on the new one, instead of waiting behind it.
 	change := d.networkChanges.Load()
 	ctx, cancel := d.whileNetwork(ctx, change)
 	defer cancel()
+	// Smart Route names the candidate this wake uses, when it is on
+	// (smartroute.go). Its pick is reported after the wake, and the wake is
+	// the probe.
+	pick := d.smartRouteStart(ctx, e)
 	first := !e.connected
 	server, _ := e.selection()
 	var controller *proxy.Controller

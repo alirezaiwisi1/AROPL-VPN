@@ -55,22 +55,28 @@ type smartRoutePick struct {
 // smartRouteStart asks Smart Route which candidate this wake should use and
 // applies it to the engine (SPEC §2.2, §3.5). A zero pick means Smart Route
 // is off: the engine's own path decides.
-func (d *Daemon) smartRouteStart(e *proxyEngine) smartRoutePick {
+func (d *Daemon) smartRouteStart(ctx context.Context, e *proxyEngine) smartRoutePick {
 	sup := d.supervisor()
 	if sup == nil || !sup.Enabled() {
+		smartRouteWG.Store(false) // off: network.warp_protocol again
 		return smartRoutePick{}
 	}
 	key := netfinger.Key(netfinger.Get())
 	c, err := sup.Choose(key)
 	if err != nil {
 		logx.Debug("smart route: no candidate key=%s err=%s", key, logx.Err(err))
+		d.smartRouteUseWG(false)
 		return smartRoutePick{}
 	}
 	applySmartRoute(e, c)
 	// A WireGuard candidate starts the engine with --wg now, and one real
-	// request through its tunnel says whether it works (SPEC §2.4).
-	if ok, _ := d.smartRouteWarpProbe(c); !ok {
-		d.smartRouteFailed(smartRoutePick{key: key, cand: c})
+	// request through its tunnel says whether it works (SPEC §2.4). A wake
+	// that ended (the network changed, the user disconnected) says nothing
+	// of the candidate.
+	if ok, _ := d.smartRouteWarpProbe(ctx, c); !ok {
+		if ctx.Err() == nil {
+			d.smartRouteFailed(smartRoutePick{key: key, cand: c})
+		}
 		return smartRoutePick{}
 	}
 	logx.Info("smart route: chosen candidate=%s key=%s why=%q", c.ID, key, smartroute.Why(key))
@@ -83,33 +89,55 @@ func (d *Daemon) smartRouteStart(e *proxyEngine) smartRoutePick {
 // returns whether the path works, and how long the probe took. A winner
 // that is not WireGuard, or a probe that fails, gives the user's WARP
 // protocol back: --wg is the probe's, not a setting.
-func (d *Daemon) smartRouteWarpProbe(c smartroute.Candidate) (bool, time.Duration) {
-	restore := func() { warp.SetProtocol(d.config().Network.WarpProtocolInUse()) }
+func (d *Daemon) smartRouteWarpProbe(ctx context.Context, c smartroute.Candidate) (bool, time.Duration) {
 	if !c.WarpWG() || !warp.Available() {
-		restore()
+		d.smartRouteUseWG(false)
 		return true, 0
 	}
-	warp.SetProtocol(warp.ProtocolWG)
-	ctx, cancel := context.WithTimeout(context.Background(), warpReadyWait)
+	ctx, cancel := context.WithTimeout(ctx, warpReadyWait)
 	defer cancel()
 	started := time.Now()
+	if err := d.smartRouteUseWG(true); err != nil {
+		d.smartRouteUseWG(false)
+		logx.Warn("smart route: the WireGuard engine did not start candidate=%s err=%s", c.ID, logx.Err(err))
+		return false, 0
+	}
 	if _, err := d.startWarp(ctx); err != nil {
-		restore()
+		d.smartRouteUseWG(false)
 		logx.Warn("smart route: the WireGuard engine did not start candidate=%s err=%s", c.ID, logx.Err(err))
 		return false, 0
 	}
 	if err := warp.Default.WaitReady(ctx); err != nil {
-		restore()
+		d.smartRouteUseWG(false)
 		logx.Warn("smart route: the WireGuard engine got no tunnel candidate=%s err=%s", c.ID, logx.Err(err))
 		return false, 0
 	}
 	if res := testWarp(ctx, warp.Default.Address()); !res.OK {
-		restore()
+		d.smartRouteUseWG(false)
 		logx.Warn("smart route: a request through WireGuard failed candidate=%s err=%s", c.ID, res.Error)
 		return false, 0
 	}
 	logx.Info("smart route: WireGuard carries a request candidate=%s took=%s", c.ID, time.Since(started).Round(time.Millisecond))
 	return true, time.Since(started)
+}
+
+// smartRouteUseWG holds the WARP engine on --wg for a WireGuard candidate,
+// or gives the user's network.warp_protocol back. warp.SetProtocol alone
+// only changes the next start: a protocol that changes goes through
+// configureAPIRelay, which stops the running engine (and routes directly
+// until WARP is used again), so startWarp never reuses an engine on the
+// other protocol.
+func (d *Daemon) smartRouteUseWG(on bool) error {
+	smartRouteWG.Store(on)
+	n := d.config().Network
+	if warp.Protocol() == warpProtocolFor(n) {
+		return nil
+	}
+	err := configureAPIRelay(n)
+	if err != nil && !on {
+		logx.Warn("smart route: giving the WARP protocol back failed err=%s", logx.Err(err))
+	}
+	return err
 }
 
 // smartRouteCarriesWarpAlone reports whether this wake goes on WARP alone:
