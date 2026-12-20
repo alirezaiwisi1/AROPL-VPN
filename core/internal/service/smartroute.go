@@ -105,6 +105,13 @@ func (d *Daemon) smartRouteWarpProbe(c smartroute.Candidate) (bool, time.Duratio
 	return true, time.Since(started)
 }
 
+// smartRouteCarriesWarpAlone reports whether this wake goes on WARP alone:
+// network.warp_only, or a warp-wg winner (all traffic through WARP, UDP and
+// calls too). The wake then uses connectWarpOnly (SPEC §2.2).
+func (d *Daemon) smartRouteCarriesWarpAlone(p smartRoutePick) bool {
+	return warpOnly(d.config().Network) || p.cand.Transport == smartroute.TransportWarpWG
+}
+
 // smartRouteFailed records a failed candidate and asks the supervisor for
 // the next one. The next wake's Choose takes it: the failover's dwell time
 // and switch budget decide whether the move is allowed (failover.go).

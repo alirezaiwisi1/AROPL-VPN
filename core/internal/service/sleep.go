@@ -12,6 +12,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
+	"github.com/armanlife/arman-vpn-client/core/internal/smartroute"
 )
 
 // Sleep: an engine without a controller listens on proxy.listen but holds
@@ -246,8 +247,12 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	expireWarpFallback(d.config().Network)
 	if netstate.ReportedDown() {
 		err = proxy.ErrNoNetwork
-	} else if warpOnly(d.config().Network) {
+	} else if d.smartRouteCarriesWarpAlone(pick) {
 		controller, err = d.connectWarpOnly(ctx, e)
+	} else if pick.cand.Transport == smartroute.TransportWarpWGMoz && !d.useWarp(ctx, d.config().Network, warpReadyWait) {
+		// Mozilla inside WARP WireGuard: useWarp sets warpActive, so the
+		// session below runs through it (SPEC §2.2).
+		err = &proxy.WarpError{Err: errors.New("WARP did not carry Mozilla")}
 	} else {
 		controller, err = d.connectWithWarp(ctx, func(ctx context.Context) (*proxy.Controller, error) {
 			if first {
