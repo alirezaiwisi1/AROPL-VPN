@@ -933,16 +933,21 @@ class AppLocalizationsFa extends AppLocalizations {
   String get smartRoute => 'مسیریابی هوشمند';
 
   @override
-  String get smartRouteHint => 'راهی را که کار می‌کند خودکار پیدا کن، و با تغییر شبکه عوض کن';
+  String get smartRouteHint =>
+      'راهی را که کار می‌کند خودکار پیدا کن، و با تغییر شبکه عوض کن';
 
   @override
-  String routeLine(String route) => 'مسیر: $route';
+  String routeLine(String route) {
+    return 'مسیر: $route';
+  }
 
   @override
   String get routeFinding => 'در حال یافتن…';
 
   @override
-  String routeRetry(String seconds) => 'تلاش دوباره در $seconds';
+  String routeRetry(String seconds) {
+    return 'تلاش دوباره در $seconds';
+  }
 
   @override
   String get sniSpoof => 'جعل SNI';
@@ -951,7 +956,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get sniSpoofAuto => 'خودکار (مسیریابی هوشمند تصمیم می‌گیرد)';
 
   @override
-  String get sniSpoofAutoHint => 'وقتی یک مسیر لازم دارد، از نام جعلی استفاده کن';
+  String get sniSpoofAutoHint =>
+      'وقتی یک مسیر لازم دارد، از نام جعلی استفاده کن';
 
   @override
   String get sniSpoofOn => 'روشن';
@@ -969,10 +975,12 @@ class AppLocalizationsFa extends AppLocalizations {
   String get sniSpoofNames => 'نام‌های جعلی';
 
   @override
-  String get sniSpoofNamesHint => 'نام‌هایی که شبکه اجازه می‌دهد، با کاما جدا کنید: chatgpt.com، www.chess.com';
+  String get sniSpoofNamesHint =>
+      'نام‌هایی که شبکه اجازه می‌دهد، با کاما جدا کنید: chatgpt.com، www.chess.com';
 
   @override
-  String get sniSpoofNamesInvalid => 'نام میزبان‌ها را با کاما جدا کنید، مثل chatgpt.com';
+  String get sniSpoofNamesInvalid =>
+      'نام میزبان‌ها را با کاما جدا کنید، مثل chatgpt.com';
 
   @override
   String get transportH2 => 'HTTP/2 (TCP)';
@@ -2021,6 +2029,23 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get warpPathMozillaHint =>
       'Mozilla مستقیم، و WARP داخل تونل Mozilla (HTTP/2 روی پورت 443). برای شبکه‌ای که WARP را بسته ولی Mozilla باز است (اینترنت سیم‌کارت).';
+
+  @override
+  String get warpProtocol => 'پروتکل WARP';
+
+  @override
+  String get warpProtocolMasque => 'MASQUE (پیش‌فرض)';
+
+  @override
+  String get warpProtocolMasqueHint =>
+      'WARP روی QUIC یا HTTP/2. در بیشتر شبکه‌ها کار می‌کند.';
+
+  @override
+  String get warpProtocolWireGuard => 'WireGuard';
+
+  @override
+  String get warpProtocolWireGuardHint =>
+      'WireGuard کلاسیک روی UDP 2408. کاربران می‌گویند روی ایرانسل وصل می‌شود؛ ما اندازه‌گیری نکرده‌ایم.';
 
   @override
   String get warpGool => 'خروجی خارجی WARP (gool)';

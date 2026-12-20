@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 import 'package:intl/intl.dart' as intl;
 
 import 'app_localizations_ar.dart';
@@ -90,8 +90,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -99,9 +98,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -1725,62 +1722,92 @@ abstract class AppLocalizations {
   /// **'A number from 1280 to 9000, or empty'**
   String get tunMtuInvalid;
 
+  /// No description provided for @smartRoute.
+  ///
   /// In en, this message translates to:
   /// **'Smart Route'**
   String get smartRoute;
 
+  /// No description provided for @smartRouteHint.
+  ///
   /// In en, this message translates to:
   /// **'Find a working way automatically, and change it when the network changes'**
   String get smartRouteHint;
 
+  /// No description provided for @routeLine.
+  ///
   /// In en, this message translates to:
   /// **'Route: {route}'**
   String routeLine(String route);
 
+  /// No description provided for @routeFinding.
+  ///
   /// In en, this message translates to:
   /// **'Finding…'**
   String get routeFinding;
 
+  /// No description provided for @routeRetry.
+  ///
   /// In en, this message translates to:
   /// **'Retrying in {seconds}'**
   String routeRetry(String seconds);
 
+  /// No description provided for @sniSpoof.
+  ///
   /// In en, this message translates to:
   /// **'SNI Spoofing'**
   String get sniSpoof;
 
+  /// No description provided for @sniSpoofAuto.
+  ///
   /// In en, this message translates to:
   /// **'Auto (Smart Route decides)'**
   String get sniSpoofAuto;
 
+  /// No description provided for @sniSpoofAutoHint.
+  ///
   /// In en, this message translates to:
   /// **'Use a fake server name when a way needs it'**
   String get sniSpoofAutoHint;
 
+  /// No description provided for @sniSpoofOn.
+  ///
   /// In en, this message translates to:
   /// **'On'**
   String get sniSpoofOn;
 
+  /// No description provided for @sniSpoofOnHint.
+  ///
   /// In en, this message translates to:
   /// **'Send a fake server name before the real one on every connection'**
   String get sniSpoofOnHint;
 
+  /// No description provided for @sniSpoofOff.
+  ///
   /// In en, this message translates to:
   /// **'Off'**
   String get sniSpoofOff;
 
+  /// No description provided for @sniSpoofOffHint.
+  ///
   /// In en, this message translates to:
   /// **'Send the real server name only'**
   String get sniSpoofOffHint;
 
+  /// No description provided for @sniSpoofNames.
+  ///
   /// In en, this message translates to:
   /// **'Fake server names'**
   String get sniSpoofNames;
 
+  /// No description provided for @sniSpoofNamesHint.
+  ///
   /// In en, this message translates to:
   /// **'Names the network lets through, separated by commas: chatgpt.com, www.chess.com'**
   String get sniSpoofNamesHint;
 
+  /// No description provided for @sniSpoofNamesInvalid.
+  ///
   /// In en, this message translates to:
   /// **'Host names separated by commas, such as chatgpt.com'**
   String get sniSpoofNamesInvalid;
@@ -3590,6 +3617,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Mozilla directly, and WARP inside Mozilla\'s tunnel (HTTP/2 on port 443). For a network that blocks WARP but not Mozilla (mobile data).'**
   String get warpPathMozillaHint;
+
+  /// No description provided for @warpProtocol.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP protocol'**
+  String get warpProtocol;
+
+  /// No description provided for @warpProtocolMasque.
+  ///
+  /// In en, this message translates to:
+  /// **'MASQUE (default)'**
+  String get warpProtocolMasque;
+
+  /// No description provided for @warpProtocolMasqueHint.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP over QUIC or HTTP/2. Works on most networks.'**
+  String get warpProtocolMasqueHint;
+
+  /// No description provided for @warpProtocolWireGuard.
+  ///
+  /// In en, this message translates to:
+  /// **'WireGuard'**
+  String get warpProtocolWireGuard;
+
+  /// No description provided for @warpProtocolWireGuardHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Classic WireGuard on UDP 2408. Users report it connects on Irancell; not measured by us.'**
+  String get warpProtocolWireGuardHint;
 
   /// WARP settings: a switch for network.warp_gool, WARP's exit through a second hop (the engine's gool) so it is outside the user's country.
   ///

@@ -199,6 +199,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.warp, l.warp),
   (SettingsSection.warp, l.warpMode),
   (SettingsSection.warp, l.warpPath),
+  (SettingsSection.warp, l.warpProtocol),
   (SettingsSection.warp, l.warpGool),
   (SettingsSection.routing, l.blockAds),
   (SettingsSection.routing, l.blockRules),
@@ -1109,6 +1110,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 l.warpPathMozillaHint,
               ],
             ),
+          // network.warp_protocol: MASQUE, or classic WireGuard (--wg),
+          // which Irancell is reported to pass.
+          _Choice<String>(
+            icon: Icons.shield_outlined,
+            title: l.warpProtocol,
+            value: _str(['network', 'warp_protocol']) == 'wg' ? 'wg' : 'masque',
+            onChanged: _saving || !available || mode == 'off'
+                ? null
+                : (protocol) => _save({
+                      ['network', 'warp_protocol']: protocol,
+                      if (protocol == 'wg') ['network', 'warp_gool']: false,
+                    }),
+            options: [
+              ('masque', l.warpProtocolMasque, null),
+              ('wg', l.warpProtocolWireGuard, null),
+            ],
+            hints: [l.warpProtocolMasqueHint, l.warpProtocolWireGuardHint],
+          ),
           // network.warp_gool: WARP's exit outside the user's country.
           _Row(
             icon: Icons.public_rounded,
@@ -1119,6 +1138,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ? null
                   : (on) => _save({
                       ['network', 'warp_gool']: on,
+                      // Gool and WireGuard are two protocols, not a pair.
+                      if (on) ['network', 'warp_protocol']: 'masque',
                     }),
             ),
           ),
