@@ -47,15 +47,25 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      title: ${{ steps.version.outputs.title }}
     steps:
       - uses: actions/checkout@v7
       - id: version
         name: Version
         run: |
           v="$(sed -n 's/^version:[[:space:]]*\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' app/pubspec.yaml)"
+          # The build number: 1.0.38+288 is build 288.
+          b="$(sed -n 's/^version:[[:space:]]*[0-9]*\.[0-9]*\.[0-9]*+\([0-9]*\).*/\1/p' app/pubspec.yaml)"
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$v" ]]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match app/pubspec.yaml ($v)"
+          if [ -n "$b" ]; then
+            echo "title=AROPL VPN $v+$b" >> "$GITHUB_OUTPUT"
+          else
+            echo "title=AROPL VPN $v" >> "$GITHUB_OUTPUT"
+          fi
+          # A tag is v<version>, or v<version>-b<build> for a test build,
+          # with the build number matching app/pubspec.yaml.
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$v" && "$GITHUB_REF_NAME" != "v$v-b$b" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME is not v$v or v$v-b<build> (build $b in app/pubspec.yaml)"
             exit 1
           fi
       # The apps read .github/updates.json from the default branch as soon
@@ -329,5 +339,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
-            --title "AROPL VPN ${{ needs.test.outputs.version }}" \
+            --title "${{ needs.test.outputs.title }}" \
             --notes-file notes.md

@@ -933,6 +933,59 @@ class AppLocalizationsBn extends AppLocalizations {
   String get tunMtuInvalid => '1280 থেকে 9000-এর মধ্যে একটি সংখ্যা, বা খালি';
 
   @override
+  String get smartRoute => 'Smart Route';
+
+  @override
+  String get smartRouteHint =>
+      'Find a working way automatically, and change it when the network changes';
+
+  @override
+  String routeLine(String route) {
+    return 'Route: $route';
+  }
+
+  @override
+  String get routeFinding => 'Finding…';
+
+  @override
+  String routeRetry(String seconds) {
+    return 'Retrying in $seconds';
+  }
+
+  @override
+  String get sniSpoof => 'SNI Spoofing';
+
+  @override
+  String get sniSpoofAuto => 'Auto (Smart Route decides)';
+
+  @override
+  String get sniSpoofAutoHint => 'Use a fake server name when a way needs it';
+
+  @override
+  String get sniSpoofOn => 'On';
+
+  @override
+  String get sniSpoofOnHint =>
+      'Send a fake server name before the real one on every connection';
+
+  @override
+  String get sniSpoofOff => 'Off';
+
+  @override
+  String get sniSpoofOffHint => 'Send the real server name only';
+
+  @override
+  String get sniSpoofNames => 'Fake server names';
+
+  @override
+  String get sniSpoofNamesHint =>
+      'Names the network lets through, separated by commas: chatgpt.com, www.chess.com';
+
+  @override
+  String get sniSpoofNamesInvalid =>
+      'Host names separated by commas, such as chatgpt.com';
+
+  @override
   String get transportH2 => 'HTTP/2 (TCP)';
 
   @override
@@ -1986,6 +2039,23 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get warpPathMozillaHint =>
       'Mozilla directly, and WARP inside Mozilla\'s tunnel (HTTP/2 on port 443). For a network that blocks WARP but not Mozilla (mobile data).';
+
+  @override
+  String get warpProtocol => 'WARP protocol';
+
+  @override
+  String get warpProtocolMasque => 'MASQUE (default)';
+
+  @override
+  String get warpProtocolMasqueHint =>
+      'WARP over QUIC or HTTP/2. Works on most networks.';
+
+  @override
+  String get warpProtocolWireGuard => 'WireGuard';
+
+  @override
+  String get warpProtocolWireGuardHint =>
+      'Classic WireGuard on UDP 2408. Users report it connects on Irancell; not measured by us.';
 
   @override
   String get warpGool => 'Foreign WARP exit (gool)';

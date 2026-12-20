@@ -472,6 +472,7 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	// Set before the loops start, which may rebuild the session.
 	controller.OnSessionRebuilt = func() {
 		if engine.currentController() == controller && d.currentEngine() == engine {
+			d.smartRouteDead(engine)
 			d.autoTest(engine, "session rebuilt")
 		}
 	}

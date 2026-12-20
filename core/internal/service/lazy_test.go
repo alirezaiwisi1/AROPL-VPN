@@ -136,6 +136,10 @@ func newLazyFixture(t *testing.T) *lazyFixture {
 			}
 			body, _ := json.Marshal(map[string]string{"token": pass})
 			return coreResponse(r, http.StatusOK, string(body), quotaHeader(1)), nil
+		case r.Method == http.MethodGet && r.URL.Host == "raw.githubusercontent.com":
+			// The optional Smart Route priors (priors.go): the fixture has
+			// none.
+			return coreResponse(r, http.StatusNotFound, "{}", nil), nil
 		}
 		t.Errorf("unexpected control-plane request %s %s", r.Method, r.URL)
 		return nil, fmt.Errorf("unexpected request %s %s", r.Method, r.URL)

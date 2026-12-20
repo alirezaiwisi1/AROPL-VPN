@@ -22,6 +22,7 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/netfinger"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
 	"github.com/armanlife/arman-vpn-client/core/internal/service"
@@ -259,6 +260,24 @@ func NetworkChanged(connected bool) {
 		return
 	}
 	netstate.Report(connected)
+}
+
+// SetNetworkIdentity tells the core about the phone's network: "cellular",
+// "wifi", "ethernet" or "" (unknown), the 5-digit MCC+MNC ("43235" for
+// Irancell, "" when unknown), and the display name of the operator ("" when
+// unknown). The Kotlin side calls it before Start and on every network
+// change (CoreService.reportIdentity). It is kept for the dashboard and for
+// Smart Route's memory key, and never leaves the process.
+func SetNetworkIdentity(kind, mccmnc, operator string) {
+	netfinger.Set(netfinger.Identity{Kind: kind, MCCMNC: mccmnc, Operator: operator})
+}
+
+// NetworkIdentity is the identity SetNetworkIdentity last set, as
+// "kind|mccmnc|operator" ("||" when unknown): gomobile binds one return
+// value, not three.
+func NetworkIdentity() string {
+	id := netfinger.Get()
+	return id.Kind + "|" + id.MCCMNC + "|" + id.Operator
 }
 
 // LastError is why the core last stopped by itself, or "".

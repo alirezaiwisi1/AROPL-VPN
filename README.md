@@ -182,6 +182,8 @@ AROPL VPN is built on the work of these open-source projects:
 
 Thanks also to everyone who has contributed to this project, by reporting a problem, testing a build, sharing an idea, or helping other users.
 
+SNI spoofing (`core/internal/tlsdecoy`) is ported from [patterniha/xray-core](https://github.com/patterniha/xray-core) (MPL-2.0), by parsa222: the licence text and the pinned commit are in `core/internal/tlsdecoy/LICENSE-MPL-2.0`.
+
 ## Disclaimer
 
 This app is an independent, unofficial client, made and maintained by its own developer. It is not a Mozilla product: Mozilla did not make it, does not own, sponsor, or endorse it, and has no part in its development or support. Questions and problems about the app belong in this repository, not with Mozilla.

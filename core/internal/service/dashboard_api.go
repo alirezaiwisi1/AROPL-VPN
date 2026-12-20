@@ -19,6 +19,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/serverlist"
+	"github.com/armanlife/arman-vpn-client/core/internal/smartroute"
 	"github.com/armanlife/arman-vpn-client/core/internal/version"
 )
 
@@ -133,7 +134,10 @@ type StatusView struct {
 	UpstreamProxy string `json:"upstream_proxy,omitempty"`
 	// Warp is the WARP engine: whether this build has it, and, while
 	// network.warp_enabled is on, whether its tunnel works now.
-	Warp          WarpStatus           `json:"warp"`
+	Warp WarpStatus `json:"warp"`
+	// SmartRoute is the supervisor's state (internal/smartroute): the
+	// candidate that carries the traffic, and why (SPEC §8.4).
+	SmartRoute    *smartroute.Status   `json:"smart_route,omitempty"`
 	SelectionName string               `json:"selection_name,omitempty"`
 	Pass          *proxy.RuntimeStatus `json:"pass,omitempty"`
 	ActiveAccount *AccountView         `json:"active_account,omitempty"`
@@ -239,6 +243,10 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	}
 	d.mu.Unlock()
 
+	if sup := d.supervisor(); sup != nil {
+		st := sup.Status()
+		view.SmartRoute = &st
+	}
 	if engine != nil {
 		if controller := engine.currentController(); controller != nil {
 			status := controller.CurrentStatus("")

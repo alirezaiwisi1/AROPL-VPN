@@ -466,6 +466,40 @@ class ConnectionTest {
   final String exitError;
 }
 
+/// `GET /api/status` -> `smart_route`: what Smart Route chose and why
+/// (docs/smart-route/SPEC.md §8.4).
+class SmartRouteInfo {
+  SmartRouteInfo.fromJson(Map<String, Object?> j)
+    : enabled = _bool(j['enabled']),
+      state = _str(j['state']),
+      candidate = _str(j['candidate']),
+      transport = _str(j['transport']),
+      technique = _str(j['technique']),
+      why = _str(j['why']),
+      since = _time(j['since']),
+      retryIn = _int(j['retry_in']),
+      fakeSni = _str(j['fake_sni']);
+
+  final bool enabled;
+
+  /// "probing", "connected", "switching", "failed", or "off".
+  final String state;
+  final String candidate;
+
+  /// The transport and the technique as the route line names them.
+  final String transport, technique;
+  final String why;
+  final DateTime? since;
+
+  /// Seconds until the ladder is tried again, 0 when it is not waiting.
+  final int retryIn;
+  final String fakeSni;
+
+  /// The line's text: the path, or the state while it has none.
+  String get path =>
+      [transport, if (technique.isNotEmpty) technique].join(' + ');
+}
+
 /// `GET /api/status`.
 class CoreStatus {
   CoreStatus.fromJson(Map<String, Object?> j)
@@ -476,6 +510,10 @@ class CoreStatus {
       },
       activeAccount = switch (_mapOrNull(j['active_account'])) {
         final m? => Account.fromJson(m),
+        null => null,
+      },
+      smartRoute = switch (_mapOrNull(j['smart_route'])) {
+        final m? => SmartRouteInfo.fromJson(m),
         null => null,
       },
       exit = switch (_mapOrNull(j['exit'])) {
@@ -555,6 +593,9 @@ class CoreStatus {
 
   final EngineState state;
   final ProxyInfo? proxy;
+
+  /// Smart Route's state: the candidate that carries the traffic, and why.
+  final SmartRouteInfo? smartRoute;
   final Account? activeAccount;
   final ExitInfo? exit;
 

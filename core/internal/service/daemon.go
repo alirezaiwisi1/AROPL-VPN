@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -128,6 +129,9 @@ type Daemon struct {
 	// warpProvision registers WARP's identity ahead of time
 	// (warp_provision.go).
 	warpProvision warpProvision
+	// smart holds the Smart Route supervisor, built on first use
+	// (smartroute.go).
+	smart smartRouteState
 	// sessionKey signs the dashboard's session cookies.
 	sessionKey []byte
 	// autoTesting is set while an automatic connection test runs.
@@ -337,6 +341,12 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 
 // loadSavedLocations shows the last server list fetched until the next one
 // arrives, so the locations are there at once, also with no network.
+// networkSettingsEqual compares two network settings: the fake SNI list is a
+// slice, so the struct cannot be compared as a whole.
+func networkSettingsEqual(a, b config.Network) bool {
+	return reflect.DeepEqual(a, b)
+}
+
 func (d *Daemon) loadSavedLocations() {
 	cached, _, err := serverlist.LoadCache(d.paths.ServerList)
 	if err != nil {
@@ -393,10 +403,23 @@ func (d *Daemon) Run() error {
 	}
 	d.applyRouting(d.config().Routing)
 	go d.runRoutingUpdates()
+	// The optional signed priors (priors.go): the cache now, the file when
+	// it is due and the setting is on. The wait below keeps a shutdown from
+	// leaving a request behind.
+	d.loadPriors()
+	priorsCtx, priorsCancel := context.WithCancel(context.Background())
+	defer priorsCancel()
+	priorsDone := make(chan struct{})
+	go func() {
+		defer close(priorsDone)
+		d.runPriors(priorsCtx)
+	}()
 	// Read here, so a test that replaces them after Run returned races nothing.
 	go d.watchNetwork(networkNow, networkWatchInterval)
 	go d.recordUsage()
 	d.superviseEngine()
+	priorsCancel()
+	<-priorsDone
 	d.CloseTunListener()
 	d.signInProxy.close()
 	if d.dashboard != nil {
@@ -1325,7 +1348,7 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		return settingsChange{}, err
 	}
 	dnsChanged := !slices.Equal(next.DNS.Servers, prev.DNS.Servers) || next.DNS.FallbackToSystem != prev.DNS.FallbackToSystem
-	networkChanged := next.Network != prev.Network
+	networkChanged := !networkSettingsEqual(next.Network, prev.Network)
 	if dnsChanged {
 		if err := configureDNS(next.DNS); err != nil {
 			return settingsChange{}, fmt.Errorf("invalid dns.servers: %w", err)
@@ -1358,7 +1381,7 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	logx.Verbose.Store(next.Logging.Verbose || d.forceVerbose)
 	d.mgr.SetPolicy(accounts.Policy{ThresholdPercent: next.Accounts.SwitchThresholdPercent})
 	change := settingsChange{
-		restartEngine:    next.Proxy != prev.Proxy || next.Network != prev.Network,
+		restartEngine:    next.Proxy != prev.Proxy || !networkSettingsEqual(next.Network, prev.Network),
 		restartDashboard: !d.privateDashboard && next.Dashboard.Listen != prev.Dashboard.Listen,
 	}
 	logx.Info("settings saved restart_proxy=%v restart_dashboard=%v", change.restartEngine, change.restartDashboard)

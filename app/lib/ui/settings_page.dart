@@ -15,6 +15,7 @@ import 'bypass_apps_page.dart';
 import 'connection_mode.dart';
 import 'data_usage.dart';
 import 'format.dart';
+import 'logs_page.dart';
 import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
 import 'reset_settings.dart';
@@ -185,17 +186,20 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.connection, l.proxyLogin),
   (SettingsSection.connection, l.proxyPort),
   (SettingsSection.connection, l.sectionConnection),
+  (SettingsSection.connection, l.smartRoute),
   (SettingsSection.connection, l.transport),
   (SettingsSection.connection, l.tunMtu),
   (SettingsSection.relay, l.apiRelay),
   (SettingsSection.relay, l.apiRelayUse),
   (SettingsSection.relay, l.personalRelay),
   (SettingsSection.relay, l.sharedRelay),
+  (SettingsSection.fragment, l.sniSpoof),
   (SettingsSection.fragment, l.tlsFragment),
   (SettingsSection.fragment, l.warpSni),
   (SettingsSection.warp, l.warp),
   (SettingsSection.warp, l.warpMode),
   (SettingsSection.warp, l.warpPath),
+  (SettingsSection.warp, l.warpProtocol),
   (SettingsSection.warp, l.warpGool),
   (SettingsSection.routing, l.blockAds),
   (SettingsSection.routing, l.blockRules),
@@ -753,6 +757,28 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.cloud_outlined,
           child: Column(
             children: [
+              // network.smart_route: the supervisor chooses the way, and
+              // moves to another one when it dies (docs/smart-route).
+              _Row(
+                icon: Icons.alt_route_rounded,
+                label: l.smartRoute,
+                child: Switch(
+                  value: _bool(['network', 'smart_route']),
+                  onChanged: _saving
+                      ? null
+                      : (on) => _save({
+                          ['network', 'smart_route']: on,
+                        }),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  l.smartRouteHint,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              if (_bool(['network', 'smart_route'])) _routeLine(l, status),
               _Choice<String>(
                 icon: Icons.http_rounded,
                 title: l.transport,
@@ -829,6 +855,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   }),
                 ),
               ),
+              // network.sni_spoof: a fake ClientHello before the real one, so
+              // a network that filters by server name lets the flow through.
+              _sniSpoofChoice(l),
               // The phone never sleeps (the core turns it off there).
               if (!Platform.isAndroid) _sleepChoice(l),
             ],
@@ -1081,6 +1110,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 l.warpPathMozillaHint,
               ],
             ),
+          // network.warp_protocol: MASQUE, or classic WireGuard (--wg),
+          // which Irancell is reported to pass.
+          _Choice<String>(
+            icon: Icons.shield_outlined,
+            title: l.warpProtocol,
+            value: _str(['network', 'warp_protocol']) == 'wg' ? 'wg' : 'masque',
+            onChanged: _saving || !available || mode == 'off'
+                ? null
+                : (protocol) => _save({
+                      ['network', 'warp_protocol']: protocol,
+                      if (protocol == 'wg') ['network', 'warp_gool']: false,
+                    }),
+            options: [
+              ('masque', l.warpProtocolMasque, null),
+              ('wg', l.warpProtocolWireGuard, null),
+            ],
+            hints: [l.warpProtocolMasqueHint, l.warpProtocolWireGuardHint],
+          ),
           // network.warp_gool: WARP's exit outside the user's country.
           _Row(
             icon: Icons.public_rounded,
@@ -1091,6 +1138,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ? null
                   : (on) => _save({
                       ['network', 'warp_gool']: on,
+                      // Gool and WireGuard are two protocols, not a pair.
+                      if (on) ['network', 'warp_protocol']: 'masque',
                     }),
             ),
           ),
@@ -1189,6 +1238,13 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
+          // The spoof sits next to the split in meaning, but its controls are
+          // in Connection, where the rest of the connection's settings are.
+          _Row(
+            icon: Icons.vpn_key_outlined,
+            label: l.sniSpoof,
+            value: l.sectionConnection,
+          ),
           // network.warp_sni: tried first by the WARP engine when set.
           if (group == 'custom') ...[
             const SizedBox(height: 12),
@@ -1206,6 +1262,113 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ],
       ),
+    );
+  }
+
+  /// network.sni_spoof and network.sni_spoof_names: the fake server name
+  /// that goes out before the real one (core/internal/tlsdecoy). Auto lets
+  /// Smart Route decide; On sends it on every connection to Mozilla.
+  /// The read-only line under the Smart Route switch: what it chose, and
+  /// why; while it has none, "Finding…" or the retry wait. A tap opens the
+  /// logs, where the reasons are.
+  Widget _routeLine(AppLocalizations l, CoreStatus? status) {
+    final route = status?.smartRoute;
+    final text = switch (route) {
+      null || SmartRouteInfo(candidate: '') =>
+        route?.retryIn != null && route!.retryIn > 0
+            ? l.routeRetry('${route.retryIn} s')
+            : l.routeFinding,
+      final r when r.state == 'failed' && r.retryIn > 0 => l.routeRetry(
+        '${r.retryIn} s',
+      ),
+      final r => l.routeLine(r.path),
+    };
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => LogsPage(core: _core)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.bodySmall,
+          textDirection: TextDirection.ltr,
+        ),
+      ),
+    );
+  }
+
+  Widget _sniSpoofChoice(AppLocalizations l) {
+    final mode = switch (_str(['network', 'sni_spoof'])) {
+      'on' => 'on',
+      'off' => 'off',
+      _ => 'auto',
+    };
+    final names = _list(['network', 'sni_spoof_names']);
+    final shown = names.isEmpty
+        ? 'chatgpt.com, www.chess.com'
+        : names.join(', ');
+    return Column(
+      children: [
+        _Row(
+          icon: Icons.vpn_key_outlined,
+          label: l.sniSpoof,
+          child: const SizedBox.shrink(),
+        ),
+        RadioGroup<String>(
+          groupValue: mode,
+          onChanged: (v) {
+            if (v == null || _saving) return;
+            // Auto is the empty value: the core reads it as Smart Route's
+            // decision.
+            _save({
+              ['network', 'sni_spoof']: v == 'auto' ? '' : v,
+            });
+          },
+          child: Column(
+            children: [
+              for (final (value, label, hint) in [
+                ('auto', l.sniSpoofAuto, l.sniSpoofAutoHint),
+                ('on', l.sniSpoofOn, l.sniSpoofOnHint),
+                ('off', l.sniSpoofOff, l.sniSpoofOffHint),
+              ])
+                RadioListTile<String>(
+                  value: value,
+                  title: Text(label),
+                  subtitle: Text(hint),
+                  contentPadding: EdgeInsets.zero,
+                ),
+            ],
+          ),
+        ),
+        // The fake names, in the order they are tried: one per connection.
+        if (mode != 'off')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 4),
+            child: _TextSetting(
+              label: l.sniSpoofNames,
+              hint: l.sniSpoofNamesHint,
+              value: shown,
+              validator: (v) {
+                final parts = [
+                  for (final part in v.split(','))
+                    if (part.trim().isNotEmpty) part.trim(),
+                ];
+                if (parts.length > 3) return l.sniSpoofNamesInvalid;
+                for (final part in parts) {
+                  if (!validSni(part)) return l.sniSpoofNamesInvalid;
+                }
+                return null;
+              },
+              onSave: (v) => _save({
+                ['network', 'sni_spoof_names']: [
+                  for (final part in v.split(','))
+                    if (part.trim().isNotEmpty) part.trim(),
+                ],
+              }),
+            ),
+          ),
+      ],
     );
   }
 

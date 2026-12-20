@@ -12,6 +12,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
+	"github.com/armanlife/arman-vpn-client/core/internal/smartroute"
 )
 
 // Sleep: an engine without a controller listens on proxy.listen but holds
@@ -235,6 +236,10 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	change := d.networkChanges.Load()
 	ctx, cancel := d.whileNetwork(ctx, change)
 	defer cancel()
+	// Smart Route names the candidate this wake uses, when it is on
+	// (smartroute.go). Its pick is reported after the wake, and the wake is
+	// the probe.
+	pick := d.smartRouteStart(ctx, e)
 	first := !e.connected
 	server, _ := e.selection()
 	var controller *proxy.Controller
@@ -242,8 +247,12 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	expireWarpFallback(d.config().Network)
 	if netstate.ReportedDown() {
 		err = proxy.ErrNoNetwork
-	} else if warpOnly(d.config().Network) {
+	} else if d.smartRouteCarriesWarpAlone(pick) {
 		controller, err = d.connectWarpOnly(ctx, e)
+	} else if pick.cand.Transport == smartroute.TransportWarpWGMoz && !d.useWarp(ctx, d.config().Network, warpReadyWait) {
+		// Mozilla inside WARP WireGuard: useWarp sets warpActive, so the
+		// session below runs through it (SPEC §2.2).
+		err = &proxy.WarpError{Err: errors.New("WARP did not carry Mozilla")}
 	} else {
 		controller, err = d.connectWithWarp(ctx, func(ctx context.Context) (*proxy.Controller, error) {
 			if first {
@@ -286,6 +295,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		e.idle.wakeRetryAt, e.idle.wakeLasting = now.Add(wait), lasting
 		e.idle.mu.Unlock()
 		logx.Warn("connecting to Mozilla failed; the proxy stays idle and connections wait before trying again retry_in=%s err=%s", wait, logx.Err(err))
+		d.smartRouteFailed(pick)
 		d.noteConnectFailure(e, attempt, code, lasting)
 		if errors.Is(err, accounts.ErrNoUsableAccount) {
 			// The restarted engine reports the wait for an account.
@@ -294,8 +304,10 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		return proxy.NotConnected(fmt.Errorf("connecting to Mozilla: %w", err))
 	}
 	if !d.runController(e, controller) {
+		d.smartRouteDone(pick, false, 0)
 		return errProxyNotRunning
 	}
+	d.smartRouteDone(pick, true, time.Since(started))
 	d.markConnected(e, attempt)
 	// A later wake after a failed test or a network change is tested too:
 	// until a test passes, the core does not count the connection as
