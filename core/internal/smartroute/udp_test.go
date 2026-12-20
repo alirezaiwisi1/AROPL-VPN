@@ -19,8 +19,8 @@ func TestCallNeverTakesATCPOnlyCandidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("choose call: %v", err)
 	}
-	if !call.UDP || call.ID != "warp-through-mozilla" {
-		t.Fatalf("call candidate = %q (UDP=%v), want warp-through-mozilla", call.ID, call.UDP)
+	if !call.UDP || call.ID != "warp-wg" {
+		t.Fatalf("call candidate = %q (UDP=%v), want warp-wg", call.ID, call.UDP)
 	}
 	clock.Advance(time.Second)
 	again, err := s.ChooseFor("cell:43235", true)

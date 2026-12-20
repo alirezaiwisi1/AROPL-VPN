@@ -3,8 +3,8 @@ package smartroute
 import "testing"
 
 // TestLadderIsWellFormed checks the table: every ID exists, no row repeats
-// one, and neither HTTP/3 nor WireGuard is in a default ladder
-// (docs/smart-route/SPEC.md §2.2).
+// one, HTTP/3 is in no default ladder, and WireGuard is in the Irancell row
+// only (docs/smart-route/SPEC.md §2.2, §12).
 func TestLadderIsWellFormed(t *testing.T) {
 	for _, r := range ladders {
 		seen := map[string]bool{}
@@ -20,12 +20,32 @@ func TestLadderIsWellFormed(t *testing.T) {
 			if c.Transport == TransportH3 {
 				t.Fatalf("%q: HTTP/3 must not be in a ladder", r.Key)
 			}
-			if c.Transport == "warp-wg" {
-				t.Fatalf("%q: WireGuard must not be in a ladder", r.Key)
+			if c.WarpWG() && r.Key != "cell:43235" {
+				t.Fatalf("%q: WireGuard must be in the Irancell ladder only", r.Key)
 			}
 		}
 		if len(r.Order) == 0 || r.Why == "" {
 			t.Fatalf("%q: empty row or no reason", r.Key)
+		}
+	}
+}
+
+// TestWireGuardFollowsTheSpoof checks §12's place: Irancell tries WireGuard
+// right after the plain paths and their spoof, before the split and WARP.
+func TestWireGuardFollowsTheSpoof(t *testing.T) {
+	ids := []string{}
+	for _, c := range Ladder("cell:43235") {
+		ids = append(ids, c.ID)
+	}
+	want := []string{"mozilla-h2", "mozilla-h2-decoy", "warp-wg", "warp-wg-mozilla"}
+	for i, id := range want {
+		if i >= len(ids) || ids[i] != id {
+			t.Fatalf("ladder = %v, want %v first", ids, want)
+		}
+	}
+	for _, c := range Ladder("cell:43235") {
+		if c.WarpWG() && !c.UDP {
+			t.Fatalf("%q must carry UDP for calls", c.ID)
 		}
 	}
 }

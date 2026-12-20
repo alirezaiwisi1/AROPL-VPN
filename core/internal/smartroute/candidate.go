@@ -26,6 +26,8 @@ const (
 	TransportWarpMasque  = "warp-masque"
 	TransportWarpGool    = "warp-gool"
 	TransportWarpMozilla = "warp-mozilla"
+	TransportWarpWG      = "warp-wg"
+	TransportWarpWGMoz   = "warp-wg-mozilla"
 )
 
 // Candidate is one transport plus one technique.
@@ -58,6 +60,10 @@ var all = []Candidate{
 	{ID: "warp-masque-h2-sni", Transport: TransportWarpMasque, Technique: TechniqueMasqueSNI, UDP: true, Cost: 2},
 	{ID: "warp-gool", Transport: TransportWarpGool, Technique: TechniqueGool, UDP: true, Cost: 2},
 	{ID: "warp-through-mozilla", Transport: TransportWarpMozilla, Technique: TechniqueNone, UDP: true, Cost: 2},
+	// Classic WireGuard straight to WARP, and Mozilla's HTTP/2 inside a
+	// WireGuard-carried WARP; both carry UDP (SPEC §12).
+	{ID: "warp-wg", Transport: TransportWarpWG, Technique: TechniqueNone, UDP: true, Cost: 2},
+	{ID: "warp-wg-mozilla", Transport: TransportWarpWGMoz, Technique: TechniqueNone, UDP: true, Cost: 2},
 }
 
 // byID is all, indexed.
@@ -110,8 +116,19 @@ func (c Candidate) TransportName() string {
 		return "WARP-in-WARP"
 	case TransportWarpMozilla:
 		return "WARP through Mozilla"
+	case TransportWarpWG:
+		return "WARP WireGuard"
+	case TransportWarpWGMoz:
+		return "Mozilla over WARP WireGuard"
 	}
 	return c.Transport
+}
+
+// WarpWG reports whether the candidate needs the WARP engine with
+// WireGuard (--wg): a direct WARP WireGuard tunnel, or Mozilla carried
+// inside one.
+func (c Candidate) WarpWG() bool {
+	return c.Transport == TransportWarpWG || c.Transport == TransportWarpWGMoz
 }
 
 // TechniqueName is the technique as the UI line says it.

@@ -18,11 +18,14 @@ type rung struct {
 // (docs/smart-route/SPEC.md §2.2).
 var ladders = []rung{
 	{"cell:43235", []string{
-		"mozilla-h2", "mozilla-h2-decoy", "mozilla-h2-split",
+		"mozilla-h2", "mozilla-h2-decoy",
+		// Irancell is reported to pass WireGuard (SPEC §12).
+		"warp-wg", "warp-wg-mozilla",
+		"mozilla-h2-split",
 		"mozilla-h1", "mozilla-h1-decoy",
 		"warp-masque-h2", "warp-masque-h2-frag", "warp-masque-h2-sni",
 		"warp-through-mozilla", "warp-gool",
-	}, "plain HTTPS first; the spoof fixes an SNI filter; WARP last because its gateways are often blocked"},
+	}, "plain HTTPS first; the spoof fixes an SNI filter; WireGuard next where the operator passes it; WARP last because its gateways are often blocked"},
 	{"cell:43211", []string{
 		"mozilla-h2", "mozilla-h2-decoy", "mozilla-h2-split", "mozilla-h1",
 		"warp-through-mozilla", "warp-masque-h2-frag", "warp-masque-h2",

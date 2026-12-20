@@ -7,8 +7,11 @@ import "errors"
 var ErrNoUDPPath = errors.New("refused_no_udp_path")
 
 // udpOrder is the order a call's candidate is picked in when the memory has
-// none: WARP through Mozilla first, then WARP MASQUE, then gool.
+// none: WARP WireGuard first (a direct UDP tunnel), then WARP through
+// Mozilla, WARP MASQUE, and gool.
 var udpOrder = []string{
+	"warp-wg",
+	"warp-wg-mozilla",
 	"warp-through-mozilla",
 	"warp-masque-h2",
 	"warp-masque-h2-frag",
@@ -17,8 +20,10 @@ var udpOrder = []string{
 }
 
 // ChooseFor selects the candidate for one client flow: the TCP winner for a
-// TCP flow, a UDP-capable candidate for a call. The choice is remembered
-// separately, so calls do not re-probe and do not move the TCP winner.
+// TCP flow, a UDP-capable candidate for a call (warp-wg included, so a call
+// never reaches refused_no_udp_path while Irancell's WireGuard is in the
+// ladder). The choice is remembered separately, so calls do not re-probe
+// and do not move the TCP winner.
 func (s *Supervisor) ChooseFor(key string, call bool) (Candidate, error) {
 	if !call {
 		return s.Choose(key)
