@@ -80,9 +80,13 @@ func (d *Daemon) smartRouteStart(e *proxyEngine) smartRoutePick {
 // smartRouteWarpProbe runs the WARP engine with WireGuard for a candidate
 // that needs it, waits for its tunnel, and sends one real request through
 // it (SPEC §2.4). Other candidates need no probe: the wake is theirs. It
-// returns whether the path works, and how long the probe took.
+// returns whether the path works, and how long the probe took. A winner
+// that is not WireGuard, or a probe that fails, gives the user's WARP
+// protocol back: --wg is the probe's, not a setting.
 func (d *Daemon) smartRouteWarpProbe(c smartroute.Candidate) (bool, time.Duration) {
+	restore := func() { warp.SetProtocol(d.config().Network.WarpProtocolInUse()) }
 	if !c.WarpWG() || !warp.Available() {
+		restore()
 		return true, 0
 	}
 	warp.SetProtocol(warp.ProtocolWG)
@@ -90,14 +94,17 @@ func (d *Daemon) smartRouteWarpProbe(c smartroute.Candidate) (bool, time.Duratio
 	defer cancel()
 	started := time.Now()
 	if _, err := d.startWarp(ctx); err != nil {
+		restore()
 		logx.Warn("smart route: the WireGuard engine did not start candidate=%s err=%s", c.ID, logx.Err(err))
 		return false, 0
 	}
 	if err := warp.Default.WaitReady(ctx); err != nil {
+		restore()
 		logx.Warn("smart route: the WireGuard engine got no tunnel candidate=%s err=%s", c.ID, logx.Err(err))
 		return false, 0
 	}
 	if res := testWarp(ctx, warp.Default.Address()); !res.OK {
+		restore()
 		logx.Warn("smart route: a request through WireGuard failed candidate=%s err=%s", c.ID, res.Error)
 		return false, 0
 	}
