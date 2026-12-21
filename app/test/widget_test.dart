@@ -1149,6 +1149,14 @@ void main() {
     expectBox('auto');
     expect(api.methodCalls, ['mozilla', 'warp-only', 'wg-only', 'auto']);
 
+    // A narrow phone: the four cells still fit in one row (a long name
+    // wraps; an overflow fails the test).
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpAndSettle();
+    expect({
+      for (final w in ways) tester.getCenter(find.text(w)).dy,
+    }, hasLength(1));
+
     await tester.pumpWidget(const SizedBox());
     core.dispose();
   });
