@@ -165,14 +165,22 @@ class FakeApi implements CoreApi {
       'route': route,
       'network_method': networkMethod,
       'methods': [
-        for (final w in ['mozilla', 'warp-only', 'wg-only'])
-          {'id': w, 'on': w == route.split('+').first, 'alone': w != 'mozilla'},
+        for (final w in ['auto', 'mozilla', 'warp-only', 'wg-only'])
+          {
+            'id': w,
+            'on': w == route.split('+').first,
+            'alone': w.endsWith('-only'),
+          },
       ],
+      // The core's box for each way (method.go, routeOptions).
       'method_options': [
-        if (route.startsWith('mozilla')) ...[
-          {'id': 'warp-chain', 'on': route.contains('+warp-chain')},
-          {'id': 'warp-fallback', 'on': route.contains('+warp-fallback')},
-        ],
+        for (final o in switch (route.split('+').first) {
+          'auto' => ['h1', 'h2', 'h3', 'sni'],
+          'mozilla' => ['warp-chain', 'warp-chain-wg'],
+          'warp-only' => ['warp-via-mozilla', 'gool'],
+          _ => const <String>[],
+        })
+          {'id': o, 'on': route.split('+').contains(o)},
       ],
     },
     'proxy': recommended
@@ -1074,8 +1082,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final api = FakeApi()
-      ..route = 'mozilla+warp-chain'
-      ..networkMethod = 'mozilla+warp-chain';
+      ..route = 'auto+h2'
+      ..networkMethod = 'auto+h2';
     final core = CoreController(
       () async => api,
       pollInterval: const Duration(hours: 1),
@@ -1086,33 +1094,60 @@ void main() {
     core.start();
     await tester.pumpAndSettle();
 
-    // The ways and the box's switches, as the status lists them, and no
-    // caption over them.
-    expect(find.text('Mozilla direct'), findsOneWidget);
-    expect(find.text('WARP only (MASQUE)'), findsOneWidget);
-    expect(find.text('WireGuard direct'), findsOneWidget);
-    expect(find.text('Mozilla through WARP'), findsOneWidget);
-    expect(find.text('WARP if Mozilla is blocked'), findsOneWidget);
+    // The four ways in one row, in the core's order, and Auto's box.
+    final ways = ['Auto', 'Mozilla direct', 'WARP direct', 'WireGuard direct'];
+    final xs = [for (final w in ways) tester.getCenter(find.text(w)).dx];
+    final ys = {for (final w in ways) tester.getCenter(find.text(w)).dy};
+    expect(xs, [...xs]..sort());
+    expect(ys, hasLength(1));
+    const boxes = {
+      'auto': [
+        'HTTP/1.1 (TLS)',
+        'HTTP/2 (TCP)',
+        'HTTP/3 (QUIC)',
+        'Sni spoofing',
+      ],
+      'mozilla': ['Mozilla through WARP', 'Mozilla through WireGuard'],
+      'warp-only': ['WARP through Mozilla', 'Foreign WARP exit (gool)'],
+      'wg-only': <String>[],
+    };
+    void expectBox(String way) {
+      for (final MapEntry(:key, :value) in boxes.entries) {
+        for (final name in value) {
+          expect(find.text(name), key == way ? findsOneWidget : findsNothing);
+        }
+      }
+    }
+
+    expectBox('auto');
     expect(find.text('Connection method'), findsNothing);
 
-    // WARP alone after its question, then once.
-    await tester.tap(find.text('WireGuard direct'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Turn on'));
-    await tester.pumpAndSettle();
-    await core.refresh();
-    await tester.pumpAndSettle();
-    expect(api.methodCalls, ['wg-only']);
-    expect(api.route, 'wg-only');
-    // WARP alone has none of Mozilla's switches.
-    expect(find.text('Mozilla through WARP'), findsNothing);
+    // Each way in one tap, nothing put back; WARP alone after its
+    // question, asked once.
+    Future<void> pick(String name, {bool ask = false}) async {
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+      if (ask) {
+        await tester.tap(find.text('Turn on'));
+        await tester.pumpAndSettle();
+      }
+      await core.refresh();
+      await tester.pumpAndSettle();
+    }
 
-    // Back on Mozilla, then a switch: each once, nothing put back.
-    await tester.tap(find.text('Mozilla direct'));
-    await tester.pumpAndSettle();
-    await core.refresh();
-    await tester.pumpAndSettle();
-    expect(api.methodCalls, ['wg-only', 'mozilla']);
+    await pick('Mozilla direct');
+    expect(api.route, 'mozilla');
+    expectBox('mozilla');
+    await pick('WARP direct', ask: true);
+    expect(api.route, 'warp-only');
+    expectBox('warp-only');
+    await pick('WireGuard direct');
+    expect(api.route, 'wg-only');
+    expectBox('wg-only');
+    await pick('Auto');
+    expect(api.route, 'auto');
+    expectBox('auto');
+    expect(api.methodCalls, ['mozilla', 'warp-only', 'wg-only', 'auto']);
 
     await tester.pumpWidget(const SizedBox());
     core.dispose();

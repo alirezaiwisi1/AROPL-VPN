@@ -26,13 +26,13 @@ func withWarp(t *testing.T) {
 	t.Cleanup(func() { warp.SetBinary("") })
 }
 
-// The defaults read as Mozilla with WARP when it does not answer. Every
-// way, and every switch the box shows for it turned on, makes valid
-// settings that read back as that route, from the defaults and from every
-// other way, and withRoute puts the same route back.
+// The defaults read as Auto on HTTP/2. Every way, and every switch the
+// box shows for it turned on and off, makes valid settings that read back
+// as that way, from the defaults and from every other way, and withRoute
+// puts the same route back. HTTP/2, the default transport, stays on.
 func TestRoutesReadBack(t *testing.T) {
 	withWarp(t)
-	if got := routeOf(config.Default()); got != methodMozilla+"+"+optionWarpFallback {
+	if got := routeOf(config.Default()); got != "auto+h2" {
 		t.Fatalf("defaults read as %q", got)
 	}
 	for _, from := range methods {
@@ -51,7 +51,8 @@ func TestRoutesReadBack(t *testing.T) {
 					if err := next.Validate(); err != nil {
 						t.Fatalf("%s %s=%t from %s: %v", m.id, o.id, on, from.id, err)
 					}
-					if o.on(next) != on || methodOf(next) != m.id {
+					want := on || o.id == optionH2
+					if o.on(next) != want || methodOf(next) != m.id {
 						t.Fatalf("%s %s=%t reads %t on %q", m.id, o.id, on, o.on(next), methodOf(next))
 					}
 					route := routeOf(next)
@@ -75,56 +76,107 @@ func TestRoutesReadBack(t *testing.T) {
 	}
 }
 
-// A switch turns off the ones it does not go with: WARP from the start
-// leaves no fallback, HTTP/3 or decoy; WireGuard and gool exclude each
-// other; HTTP/3 off leaves HTTP/1.1 as it is.
+// The panel's ways in their order, each one's box, and the settings each
+// switch stands for (Settings: Protocol, Sni spoofing, WARP path, Use
+// WireGuard for WARP, Foreign WARP exit).
+func TestPanelLayout(t *testing.T) {
+	withWarp(t)
+	want := map[string]string{
+		methodAuto:     "h1 h2 h3",
+		methodMozilla:  "warp-chain warp-chain-wg",
+		methodWarpOnly: "warp-via-mozilla gool",
+		methodWGOnly:   "",
+	}
+	ways, _ := methodChoices(config.Default())
+	var ids []string
+	for _, w := range ways {
+		ids = append(ids, w.ID)
+		cfg, _ := withMethod(config.Default(), w.ID)
+		var shown []string
+		for _, o := range shownOptions(cfg) {
+			if o.id != optionSNI { // only where the decoy is available
+				shown = append(shown, o.id)
+			}
+		}
+		if got := strings.Join(shown, " "); got != want[w.ID] {
+			t.Errorf("%s box %q, want %q", w.ID, got, want[w.ID])
+		}
+	}
+	if got := strings.Join(ids, " "); got != "auto mozilla warp-only wg-only" {
+		t.Fatalf("ways %q", got)
+	}
+	cfg, _ := withRoute(config.Default(), "mozilla+warp-chain")
+	if n := cfg.Network; !n.WarpEnabled || !n.WarpAlways || n.WarpOnly || n.WarpPath != config.WarpPathDirect || n.WarpProtocol != "" {
+		t.Fatalf("Mozilla through WARP: %+v", n)
+	}
+	cfg, _ = withRoute(cfg, "mozilla+warp-chain-wg")
+	if n := cfg.Network; !n.WarpAlways || n.WarpPath != config.WarpPathDirect || n.WarpProtocol != config.WarpProtocolWG {
+		t.Fatalf("Mozilla through WireGuard: %+v", n)
+	}
+	cfg, _ = withRoute(cfg, "warp-only+warp-via-mozilla")
+	if n := cfg.Network; n.WarpOnly || !n.WarpEnabled || !n.WarpAlways || n.WarpPath != config.WarpPathMozilla || n.WarpProtocol != "" {
+		t.Fatalf("WARP through Mozilla: %+v", n)
+	}
+	cfg, _ = withRoute(config.Default(), "auto+h1")
+	if cfg.Proxy.Transport != "h1" || methodOf(cfg) != methodAuto {
+		t.Fatalf("HTTP/1.1: %s %s", cfg.Proxy.Transport, methodOf(cfg))
+	}
+}
+
+// A switch turns off the ones it does not go with, and leaving a way
+// leaves it whole: Mozilla after WARP through Mozilla is Mozilla alone.
 func TestRouteOptionsExcludeEachOther(t *testing.T) {
 	withWarp(t)
 	cfg := config.Default()
 	cfg, _ = withOption(cfg, optionH3, true)
-	cfg, _ = withOption(cfg, optionWarpChain, true)
-	if n := cfg.Network; !n.WarpAlways || !n.WarpEnabled || n.WarpPath != config.WarpPathDirect || cfg.Proxy.Transport != "h2" {
-		t.Fatalf("chain: %+v transport=%s", n, cfg.Proxy.Transport)
+	cfg, _ = withOption(cfg, optionH1, true)
+	if cfg.Proxy.Transport != "h1" || routeOf(cfg) != "auto+h1" {
+		t.Fatalf("h1 after h3: %s %q", cfg.Proxy.Transport, routeOf(cfg))
 	}
-	if got := routeOf(cfg); got != "mozilla+warp-chain" {
-		t.Fatalf("route %q", got)
+	cfg, _ = withOption(cfg, optionH1, false)
+	if cfg.Proxy.Transport != "h2" {
+		t.Fatalf("HTTP/1.1 off: %s", cfg.Proxy.Transport)
 	}
-	cfg, _ = withOption(cfg, optionGool, true)
-	cfg, _ = withOption(cfg, optionWG, true)
-	if n := cfg.Network; n.WarpGool || n.WarpProtocol != config.WarpProtocolWG {
-		t.Fatalf("wg after gool: gool=%t protocol=%q", n.WarpGool, n.WarpProtocol)
-	}
-	cfg, _ = withOption(cfg, optionWarpFallback, true)
-	if n := cfg.Network; n.WarpAlways || !n.WarpEnabled || routeOf(cfg) != "mozilla+warp-fallback+wg" {
-		t.Fatalf("fallback: always=%t route=%q", n.WarpAlways, routeOf(cfg))
-	}
-	cfg, _ = withOption(cfg, optionWarpFallback, false)
-	if cfg.Network.WarpEnabled || routeOf(cfg) != "mozilla" {
-		t.Fatalf("WARP off: route %q", routeOf(cfg))
-	}
-	cfg.Proxy.Transport = "h1"
-	if cfg, _ = withOption(cfg, optionH3, false); cfg.Proxy.Transport != "h1" {
-		t.Fatalf("HTTP/3 off changed HTTP/1.1 to %s", cfg.Proxy.Transport)
-	}
-	// The ways alone: WireGuard turns gool off, and Mozilla keeps what
-	// its switches were.
-	cfg, _ = withRoute(config.Default(), "mozilla+warp-chain+gool")
-	cfg, _ = withMethod(cfg, methodWGOnly)
-	if n := cfg.Network; !n.WarpOnly || n.WarpGool || n.WarpProtocol != config.WarpProtocolWG || routeOf(cfg) != methodWGOnly {
-		t.Fatalf("wg-only: %+v route %q", n, routeOf(cfg))
+	cfg.Network.SNISpoof = true
+	cfg, _ = withOption(cfg, optionH3, true)
+	if cfg.Network.SNISpoof || cfg.Proxy.Transport != "h3" {
+		t.Fatalf("h3 left the decoy on")
 	}
 	cfg, _ = withMethod(cfg, methodMozilla)
-	if got := routeOf(cfg); got != "mozilla+warp-chain+wg" {
-		t.Fatalf("back on Mozilla: %q", got)
+	if cfg.Network.WarpEnabled || routeOf(cfg) != methodMozilla {
+		t.Fatalf("Mozilla direct: %q", routeOf(cfg))
+	}
+	cfg, _ = withOption(cfg, optionWarpChain, true)
+	cfg, _ = withOption(cfg, optionWarpChainWG, true)
+	if routeOf(cfg) != "mozilla+warp-chain-wg" {
+		t.Fatalf("WireGuard chain after MASQUE chain: %q", routeOf(cfg))
+	}
+	cfg, _ = withMethod(cfg, methodWarpOnly)
+	cfg, _ = withOption(cfg, optionGool, true)
+	cfg, _ = withOption(cfg, optionWarpViaMozilla, true)
+	if routeOf(cfg) != "warp-only+warp-via-mozilla+gool" || cfg.Validate() != nil {
+		t.Fatalf("WARP through Mozilla with gool: %q %v", routeOf(cfg), cfg.Validate())
+	}
+	cfg, _ = withMethod(cfg, methodMozilla)
+	if n := cfg.Network; n.WarpEnabled || n.WarpAlways || routeOf(cfg) != methodMozilla {
+		t.Fatalf("Mozilla after WARP through Mozilla: %q", routeOf(cfg))
+	}
+	cfg, _ = withMethod(cfg, methodWGOnly)
+	if n := cfg.Network; !n.WarpOnly || n.WarpGool || n.WarpProtocol != config.WarpProtocolWG {
+		t.Fatalf("wg-only: %+v", n)
+	}
+	cfg, _ = withMethod(cfg, methodAuto) // its transport kept from before
+	if routeOf(cfg) != "auto+h3" {
+		t.Fatalf("back on Auto: %q", routeOf(cfg))
 	}
 }
 
 // What withRoute does not take: a name that is none, an older build's
-// method, a switch for another way, one whose condition is not met, and,
-// without the engine, any WARP switch.
+// switch, a switch for another way, and, without the engine, any WARP
+// switch.
 func TestWithRouteRefuses(t *testing.T) {
 	withWarp(t)
-	for _, route := range []string{"", "tor", "auto", "warp-wg", "warp-only+h3", "mozilla+wg", "mozilla+warp-chain+h3", "mozilla+warp-fallback+warp-fallback"} {
+	for _, route := range []string{"", "tor", "h2", "warp-wg", "warp-only+h3", "mozilla+wg", "mozilla+warp-fallback", "auto+warp-chain", "mozilla+h3", "wg-only+gool", "auto+h2+h2"} {
 		if _, ok := withRoute(config.Default(), route); ok {
 			t.Errorf("%q taken", route)
 		}
@@ -134,11 +186,11 @@ func TestWithRouteRefuses(t *testing.T) {
 		t.Fatal("WARP taken without the engine")
 	}
 	ways, options := methodChoices(config.Default())
-	if len(ways) != 1 || ways[0].ID != methodMozilla || !ways[0].On || ways[0].Alone {
+	if len(ways) != 2 || ways[0].ID != methodAuto || !ways[0].On || ways[1].ID != methodMozilla || ways[0].Alone {
 		t.Fatalf("ways without the engine: %+v", ways)
 	}
 	for _, o := range options {
-		if o.ID == optionWarpChain || o.ID == optionWarpFallback {
+		if o, _ := findOption(o.ID); o.warp {
 			t.Fatalf("a WARP switch without the engine: %+v", options)
 		}
 	}
@@ -147,20 +199,15 @@ func TestWithRouteRefuses(t *testing.T) {
 // While an upstream proxy is in use, the WARP switches show as idle.
 func TestMethodChoicesIdleBehindUpstreamProxy(t *testing.T) {
 	withWarp(t)
-	cfg := config.Default()
+	cfg, _ := withRoute(config.Default(), "mozilla+warp-chain")
 	cfg.Network.UpstreamProxyEnabled, cfg.Network.UpstreamProxy = true, "127.0.0.1:1080"
 	_, options := methodChoices(cfg)
-	seen := false
-	for _, o := range options {
-		if o.ID == optionWarpFallback {
-			seen = o.On && o.Idle
-		}
-		if o.ID == optionH3 && o.Idle {
-			t.Fatal("HTTP/3 idle behind the proxy")
-		}
+	if len(options) != 2 || !options[0].On || !options[0].Idle {
+		t.Fatalf("chain not idle: %+v", options)
 	}
-	if !seen {
-		t.Fatalf("fallback not idle: %+v", options)
+	cfg, _ = withMethod(cfg, methodAuto)
+	if _, options = methodChoices(cfg); options[0].Idle {
+		t.Fatal("HTTP/1.1 idle behind the proxy")
 	}
 }
 
@@ -219,20 +266,23 @@ func TestHandleMethod(t *testing.T) {
 	if code := post(`{"option":"h3","on":true}`); code != http.StatusOK {
 		t.Fatalf("h3 answered %d", code)
 	}
-	if cfg := d.config(); cfg.Proxy.Transport != "h3" || routeOf(cfg) != "mozilla+h3" {
+	if cfg := d.config(); cfg.Proxy.Transport != "h3" || routeOf(cfg) != "auto+h3" {
 		t.Fatalf("saved transport=%s route=%q", cfg.Proxy.Transport, routeOf(cfg))
 	}
 	view, err := d.StatusView()
-	if err != nil || view.Method != methodMozilla || view.Route != "mozilla+h3" || len(view.Methods) == 0 {
+	if err != nil || view.Method != methodAuto || view.Route != "auto+h3" || len(view.Methods) == 0 {
 		t.Fatalf("status method %q route %q ways %+v err=%v", view.Method, view.Route, view.Methods, err)
 	}
-	if code := post(`{"method":"mozilla"}`); code != http.StatusOK || d.config().Proxy.Transport != "h3" {
+	if code := post(`{"method":"mozilla"}`); code != http.StatusOK || d.config().Proxy.Transport != "h3" || routeOf(d.config()) != methodMozilla {
 		t.Fatalf("the way alone answered %d and changed its switches", code)
+	}
+	if code := post(`{"method":"auto"}`); code != http.StatusOK || routeOf(d.config()) != "auto+h3" {
+		t.Fatalf("Auto in one call: %d %q", code, routeOf(d.config()))
 	}
 	for body, want := range map[string]int{
 		`{"method":"tor"}`:                   http.StatusBadRequest,
 		`{"method":"h3"}`:                    http.StatusBadRequest,
-		`{"option":"wg","on":true}`:          http.StatusBadRequest, // not shown: no WARP here
+		`{"option":"warp-chain","on":true}`:  http.StatusBadRequest, // not shown: no WARP here
 		`{"method":"mozilla","option":"h3"}`: http.StatusBadRequest,
 		`{"method":"warp-only"}`:             http.StatusConflict, // no engine in this build
 	} {
@@ -240,7 +290,7 @@ func TestHandleMethod(t *testing.T) {
 			t.Errorf("%s answered %d, want %d", body, code, want)
 		}
 	}
-	if code := post(`{"method":"mozilla"}`); code != http.StatusOK || routeOf(d.config()) != "mozilla+h3" {
+	if routeOf(d.config()) != "auto+h3" {
 		t.Fatalf("refusals changed the route to %q", routeOf(d.config()))
 	}
 }

@@ -1831,10 +1831,10 @@ class _PhoneHome extends StatelessWidget {
 
 /// The quick control panel (Settings, General): the connection's ways in one
 /// row of cells, the one the settings are on in the pill _ModeSwitch has,
-/// and right under it a box of switches for that way (what goes through
-/// WARP, on which protocol, how Mozilla is reached). Both show what the
-/// status lists (CoreStatus.methods, methodOptions), in the core's order,
-/// so a way or a switch the core adds appears here by itself. A tap sets it
+/// and right under it a box of switches for that way (its transport, what
+/// goes through WARP). Both show what the status lists (CoreStatus.methods,
+/// methodOptions), in the core's order, so a way or a switch the core adds
+/// appears here by itself. A tap sets it
 /// at once (POST /api/method). On a network where another route connected
 /// last and the connection does not work now, that one is put on by itself,
 /// once and never over a pick by hand (MethodPreselection).
@@ -1920,18 +1920,22 @@ class _MethodPanelState extends State<_MethodPanel> {
     // Names by the core's ids; one it adds later shows its id until it
     // has a name here.
     (String, String) wayName(String id) => switch (id) {
+      'auto' => (l.methodAuto, l.warpModeAutoHint),
       'mozilla' => (l.methodMozillaDirect, l.methodMozillaDirectHint),
       'warp-only' => (l.methodWarpOnly, l.warpModeOnlyHint),
       'wg-only' => (l.methodWgOnly, l.methodWgOnlyHint),
       _ => (id, id),
     };
+    // The names Settings gives the same settings.
     (String, String?) optionName(String id) => switch (id) {
-      'warp-chain' => (l.optionWarpChain, l.warpModeAlwaysHint),
-      'warp-fallback' => (l.optionWarpFallback, l.warpModeAutoHint),
-      'wg' => (l.wireGuardUse, l.wireGuardHint),
-      'gool' => (l.warpGool, l.warpGoolHint),
+      'h1' => (l.transportH1, null),
+      'h2' => (l.transportH2, null),
       'h3' => (l.transportH3, null),
       'sni' => (l.sniSpoof, l.sniSpoofHint),
+      'warp-chain' => (l.warpPathDirect, l.warpPathDirectHint),
+      'warp-chain-wg' => (l.optionWarpChainWg, l.wireGuardHint),
+      'warp-via-mozilla' => (l.warpPathMozilla, l.warpPathMozillaHint),
+      'gool' => (l.warpGool, l.warpGoolHint),
       _ => (id, null),
     };
     Widget cell(MethodChoice way) {

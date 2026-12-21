@@ -258,7 +258,7 @@ class CoreApi {
   );
 
   /// Sets the quick control panel's way, or a whole route
-  /// (`mozilla+warp-chain`), (`POST /api/method`); the core restarts the
+  /// (`auto+h3`), (`POST /api/method`); the core restarts the
   /// proxy on it.
   Future<void> setMethod(String method) =>
       _json('POST', '/api/method', {'method': method}, _slow);

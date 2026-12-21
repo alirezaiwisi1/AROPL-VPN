@@ -1963,10 +1963,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get warpPathAuto => 'خودکار (مسابقه)';
 
   @override
-  String get warpPathDirect => 'مستقیم';
+  String get warpPathDirect => 'موزیلا از طریق WARP';
 
   @override
-  String get warpPathMozilla => 'از داخل Mozilla';
+  String get warpPathMozilla => 'WARP از طریق موزیلا';
 
   @override
   String get warpPathAutoHint =>
@@ -2044,14 +2044,17 @@ class AppLocalizationsFa extends AppLocalizations {
   String get smartPanel => 'پنل کنترل سریع';
 
   @override
+  String get methodAuto => 'خودکار';
+
+  @override
   String get methodMozillaDirect => 'موزیلا مستقیم';
 
   @override
   String get methodMozillaDirectHint =>
-      'مستقیم به موزیلا وصل می‌شود. کلیدهای زیر می‌توانند WARP را اضافه کنند.';
+      'مستقیم به موزیلا وصل می‌شود. کلیدهای زیر می‌توانند آن را از طریق WARP ببرند.';
 
   @override
-  String get methodWarpOnly => 'فقط WARP (MASQUE)';
+  String get methodWarpOnly => 'WARP مستقیم';
 
   @override
   String get methodWgOnly => 'WireGuard مستقیم';
@@ -2061,10 +2064,7 @@ class AppLocalizationsFa extends AppLocalizations {
       'موزیلا کنار می‌رود و همه چیز از WARP با WireGuard می‌رود.';
 
   @override
-  String get optionWarpChain => 'موزیلا از طریق WARP';
-
-  @override
-  String get optionWarpFallback => 'WARP اگر موزیلا بسته بود';
+  String get optionWarpChainWg => 'موزیلا از طریق WireGuard';
 
   @override
   String get optionIdle => 'تا پروکسی بالادستی روشن است استفاده نمی‌شود.';

@@ -3510,13 +3510,13 @@ abstract class AppLocalizations {
   /// No description provided for @warpPathDirect.
   ///
   /// In en, this message translates to:
-  /// **'Direct'**
+  /// **'Mozilla through WARP'**
   String get warpPathDirect;
 
   /// No description provided for @warpPathMozilla.
   ///
   /// In en, this message translates to:
-  /// **'Through Mozilla'**
+  /// **'WARP through Mozilla'**
   String get warpPathMozilla;
 
   /// No description provided for @warpPathAutoHint.
@@ -3594,7 +3594,7 @@ abstract class AppLocalizations {
   /// Connection settings: a box of its own. A fake ClientHello with another server name goes out before the real one on each connection to Mozilla (network.sni_spoof).
   ///
   /// In en, this message translates to:
-  /// **'SNI spoofing'**
+  /// **'Sni spoofing'**
   String get sniSpoof;
 
   /// No description provided for @sniSpoofHint.
@@ -3651,7 +3651,13 @@ abstract class AppLocalizations {
   /// **'Quick control panel'**
   String get smartPanel;
 
-  /// Quick control panel: a way, Mozilla reached directly (the switches in the box under it can add WARP). Short: one cell of three.
+  /// Quick control panel: a way, Mozilla directly first and WARP when it does not answer (the defaults); its box picks the transport tried first and SNI spoofing. Short: one cell of four.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get methodAuto;
+
+  /// Quick control panel: a way, Mozilla reached directly (the switches in the box under it can chain it through WARP). Short: one cell of four.
   ///
   /// In en, this message translates to:
   /// **'Mozilla direct'**
@@ -3660,16 +3666,16 @@ abstract class AppLocalizations {
   /// No description provided for @methodMozillaDirectHint.
   ///
   /// In en, this message translates to:
-  /// **'Connects to Mozilla directly. The switches below can add WARP.'**
+  /// **'Connects to Mozilla directly. The switches below can chain it through WARP.'**
   String get methodMozillaDirectHint;
 
-  /// Quick control panel: a way, everything through WARP alone over MASQUE, never Mozilla (network.warp_only). Short: one cell of three.
+  /// Quick control panel: a way, everything through WARP over MASQUE, alone (network.warp_only) or inside Mozilla's tunnel (the box). Short: one cell of four.
   ///
   /// In en, this message translates to:
-  /// **'WARP only (MASQUE)'**
+  /// **'WARP direct'**
   String get methodWarpOnly;
 
-  /// Quick control panel: a way, everything through WARP alone over WireGuard, never Mozilla. Short: one cell of three.
+  /// Quick control panel: a way, everything through WARP alone over WireGuard, never Mozilla. Short: one cell of four.
   ///
   /// In en, this message translates to:
   /// **'WireGuard direct'**
@@ -3681,17 +3687,11 @@ abstract class AppLocalizations {
   /// **'Mozilla is skipped and everything goes through WARP over WireGuard.'**
   String get methodWgOnlyHint;
 
-  /// Quick control panel, the box under it: a switch, Mozilla reached through WARP from the start (network.warp_always).
+  /// Quick control panel, Mozilla direct's box: a switch, Mozilla reached through WARP over WireGuard from the start (network.warp_always, warp_path direct, warp_protocol wg).
   ///
   /// In en, this message translates to:
-  /// **'Mozilla through WARP'**
-  String get optionWarpChain;
-
-  /// Quick control panel, the box under it: a switch, Mozilla reached through WARP only when it does not answer directly (network.warp_enabled).
-  ///
-  /// In en, this message translates to:
-  /// **'WARP if Mozilla is blocked'**
-  String get optionWarpFallback;
+  /// **'Mozilla through WireGuard'**
+  String get optionWarpChainWg;
 
   /// Quick control panel, the box under it: under a WARP switch while the upstream proxy is on, which WARP does not go with.
   ///

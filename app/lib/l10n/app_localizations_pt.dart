@@ -1988,10 +1988,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get warpPathAuto => 'Automatic (race)';
 
   @override
-  String get warpPathDirect => 'Direct';
+  String get warpPathDirect => 'Mozilla through WARP';
 
   @override
-  String get warpPathMozilla => 'Through Mozilla';
+  String get warpPathMozilla => 'WARP through Mozilla';
 
   @override
   String get warpPathAutoHint =>
@@ -2037,7 +2037,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get batteryNoticeAllow => 'Allow';
 
   @override
-  String get sniSpoof => 'SNI spoofing';
+  String get sniSpoof => 'Sni spoofing';
 
   @override
   String get sniSpoofHint =>
@@ -2070,14 +2070,17 @@ class AppLocalizationsPt extends AppLocalizations {
   String get smartPanel => 'Quick control panel';
 
   @override
+  String get methodAuto => 'Auto';
+
+  @override
   String get methodMozillaDirect => 'Mozilla direct';
 
   @override
   String get methodMozillaDirectHint =>
-      'Connects to Mozilla directly. The switches below can add WARP.';
+      'Connects to Mozilla directly. The switches below can chain it through WARP.';
 
   @override
-  String get methodWarpOnly => 'WARP only (MASQUE)';
+  String get methodWarpOnly => 'WARP direct';
 
   @override
   String get methodWgOnly => 'WireGuard direct';
@@ -2087,10 +2090,7 @@ class AppLocalizationsPt extends AppLocalizations {
       'Mozilla is skipped and everything goes through WARP over WireGuard.';
 
   @override
-  String get optionWarpChain => 'Mozilla through WARP';
-
-  @override
-  String get optionWarpFallback => 'WARP if Mozilla is blocked';
+  String get optionWarpChainWg => 'Mozilla through WireGuard';
 
   @override
   String get optionIdle => 'Not used while the upstream proxy is on.';

@@ -656,7 +656,7 @@ class CoreStatus {
 
   /// The quick control panel's way the settings are set to (`mozilla`,
   /// `wg-only`...), that way with the box's switches that are on
-  /// (`mozilla+warp-chain+wg`), and the route that last connected on this
+  /// (`mozilla+warp-chain-wg`), and the route that last connected on this
   /// network.
   final String method, route, networkMethod;
 

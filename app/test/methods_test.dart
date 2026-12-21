@@ -2,10 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:arman_vpn/core/methods.dart';
 import 'package:arman_vpn/core/models.dart';
 
-const _ways = ['mozilla', 'warp-only', 'wg-only'];
+const _ways = ['auto', 'mozilla', 'warp-only', 'wg-only'];
 
 CoreStatus status({
-  String route = 'mozilla+warp-fallback',
+  String route = 'auto+h2',
   String networkMethod = '',
   bool confirmed = false,
   String? changedAt,
@@ -20,10 +20,14 @@ CoreStatus status({
   'network_changed_at': ?changedAt,
   'methods': [
     for (final w in ways)
-      {'id': w, 'on': w == route.split('+').first, 'alone': w != 'mozilla'},
+      {
+        'id': w,
+        'on': w == route.split('+').first,
+        'alone': w.endsWith('-only'),
+      },
   ],
   'method_options': [
-    {'id': 'warp-fallback', 'on': true},
+    {'id': 'h2', 'on': true},
     {'id': 'h3', 'idle': false},
   ],
 });
@@ -33,8 +37,8 @@ void main() {
     'the route that connected here is put on when another is not working',
     () {
       expect(
-        routeToPreselect(status(networkMethod: 'mozilla+warp-chain+wg')),
-        'mozilla+warp-chain+wg',
+        routeToPreselect(status(networkMethod: 'mozilla+warp-chain-wg')),
+        'mozilla+warp-chain-wg',
       );
       // Nothing remembered, the same one on already, or a way this build
       // lacks.
@@ -87,19 +91,19 @@ void main() {
   test('one tap on another way is not taken back by the remembered route', () {
     const at = '2026-12-21T10:00:00Z';
     final working = status(
-      networkMethod: 'mozilla+warp-fallback',
+      networkMethod: 'auto+h2',
       confirmed: true,
       changedAt: at,
     );
     final afterTap = status(
       route: 'wg-only',
-      networkMethod: 'mozilla+warp-fallback',
+      networkMethod: 'auto+h2',
       changedAt: at,
     );
     // What the panel did before: the remembered route came back.
     final before = MethodPreselection();
     expect(before.next(working), isNull);
-    expect(before.next(afterTap), 'mozilla+warp-fallback');
+    expect(before.next(afterTap), 'auto+h2');
 
     final p = MethodPreselection();
     expect(p.next(working), isNull);
@@ -111,7 +115,7 @@ void main() {
       q.next(
         status(
           route: 'mozilla+warp-chain',
-          networkMethod: 'mozilla+warp-fallback',
+          networkMethod: 'auto+h2',
           changedAt: at,
         ),
       ),
@@ -120,16 +124,16 @@ void main() {
   });
 
   test('the status reads the ways, the switches and both routes', () {
-    final s = status(route: 'mozilla+warp-fallback', networkMethod: 'wg-only');
-    expect(s.method, 'mozilla');
-    expect(s.route, 'mozilla+warp-fallback');
+    final s = status(route: 'auto+h2', networkMethod: 'wg-only');
+    expect(s.method, 'auto');
+    expect(s.route, 'auto+h2');
     expect(s.networkMethod, 'wg-only');
     expect([for (final m in s.methods) m.id], _ways);
     expect(s.methods.first.on, isTrue);
-    expect([for (final m in s.methods) m.alone], [false, true, true]);
+    expect([for (final m in s.methods) m.alone], [false, false, true, true]);
     expect(
       [for (final o in s.methodOptions) (o.id, o.on)],
-      [('warp-fallback', true), ('h3', false)],
+      [('h2', true), ('h3', false)],
     );
     // A core without the lists, or a mistyped one: none.
     final old = CoreStatus.fromJson({
