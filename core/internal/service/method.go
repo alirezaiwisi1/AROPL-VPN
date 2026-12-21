@@ -2,8 +2,11 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,68 +14,299 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
+	"github.com/armanlife/arman-vpn-client/core/internal/tlsdecoy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
 
-// The connection methods the app's home panel picks from, each a set of
-// the settings that already choose how Mozilla is reached (withMethod):
-// Automatic is the defaults (Mozilla over HTTP/2, WARP when it does not
-// answer); the Mozilla ones go to Mozilla alone; the WARP ones reach
-// Mozilla through WARP from the start, on its MASQUE, WireGuard, or gool.
+// The home panel's choices, each the settings that already decide how the
+// connection goes: methods are the ways (one at a time), routeOptions the
+// switches in the box under the panel (what goes through WARP, on which
+// protocol, how Mozilla is reached directly). These two lists are the only
+// place a choice is named: the status lists what this build offers
+// (StatusView.Methods, MethodOptions) and the app draws what it is given,
+// so a choice added here appears in the panel by itself.
 const (
-	methodAuto       = "auto"
-	methodH2         = "h2"
-	methodH3         = "h3"
-	methodSNI        = "sni"
-	methodWarpMasque = "warp-masque"
-	methodWarpWG     = "warp-wg"
-	methodWarpGool   = "warp-gool"
+	methodMozilla  = "mozilla"   // Mozilla directly (the box adds WARP)
+	methodWarpOnly = "warp-only" // WARP alone over MASQUE, never Mozilla
+	methodWGOnly   = "wg-only"   // WARP alone over WireGuard, never Mozilla
+
+	optionWarpChain    = "warp-chain"    // Mozilla through WARP from the start
+	optionWarpFallback = "warp-fallback" // Mozilla through WARP when it does not answer
+	optionWG           = "wg"            // WARP over WireGuard, not MASQUE
+	optionGool         = "gool"          // WARP's exit through a second hop
+	optionH3           = "h3"            // Mozilla over HTTP/3
+	optionSNI          = "sni"           // Mozilla with SNI spoofing
 )
 
-// methods are every method, in the panel's order.
-var methods = []string{methodAuto, methodH2, methodH3, methodSNI, methodWarpMasque, methodWarpWG, methodWarpGool}
-
-// withMethod is cfg set to method; false for a name that is none. Only the
-// settings a method decides change: WARP alone stays as the user set it.
-func withMethod(cfg config.Config, method string) (config.Config, bool) {
-	n := &cfg.Network
-	switch method {
-	case methodAuto, methodH2, methodH3, methodSNI:
-		cfg.Proxy.Transport = "h2"
-		if method == methodH3 {
-			cfg.Proxy.Transport = "h3"
-		}
-		n.SNISpoof = method == methodSNI
-		n.WarpEnabled = method == methodAuto
-		n.WarpAlways, n.WarpOnly = false, false
-		if method == methodAuto {
-			n.WarpProtocol, n.WarpGool = "", false
-		}
-	case methodWarpMasque, methodWarpWG, methodWarpGool:
-		// The decoy and HTTP/3 are for a direct connection to Mozilla,
-		// which these never make.
-		cfg.Proxy.Transport, n.SNISpoof = "h2", false
-		n.WarpEnabled, n.WarpAlways, n.WarpPath = true, true, config.WarpPathDirect
-		n.WarpProtocol, n.WarpGool = "", method == methodWarpGool
-		if method == methodWarpWG {
-			n.WarpProtocol = config.WarpProtocolWG
-		}
-	default:
-		return cfg, false
-	}
-	return cfg, true
+type routeMethod struct {
+	id        string
+	available func() bool // nil: always
+	is        func(config.Network) bool
+	set       func(*config.Config)
 }
 
-// methodOf is the method cfg is set to: the one withMethod would leave as
-// it is; "" when cfg is set some other way (HTTP/1.1, a Hello split with
-// WARP's fallback), so the panel claims none.
+type routeOption struct {
+	id      string
+	methods []string // the methods it goes with
+	// needs: shown only while one of these is on, of those that go with
+	// the method (none go with it: no condition).
+	needs []string
+	// excludes are turned off when this one turns on: they do not go
+	// together.
+	excludes  []string
+	available func() bool // nil: always
+	// warp: does nothing while an upstream proxy is in use (warpWanted).
+	warp bool
+	on   func(config.Config) bool
+	set  func(*config.Config, bool)
+}
+
+// methods are the panel's ways, in its order.
+var methods = []routeMethod{
+	{
+		id:  methodMozilla,
+		is:  func(n config.Network) bool { return !n.WarpOnly },
+		set: func(c *config.Config) { c.Network.WarpOnly = false },
+	},
+	{
+		id:        methodWarpOnly,
+		available: warp.Available,
+		is:        func(n config.Network) bool { return n.WarpOnly && n.WarpProtocol != config.WarpProtocolWG },
+		set:       func(c *config.Config) { c.Network.WarpOnly, c.Network.WarpProtocol = true, "" },
+	},
+	{
+		id:        methodWGOnly,
+		available: warp.Available,
+		is:        func(n config.Network) bool { return n.WarpOnly && n.WarpProtocol == config.WarpProtocolWG },
+		set: func(c *config.Config) {
+			// Gool's outer hop is MASQUE: not with WireGuard.
+			c.Network.WarpOnly, c.Network.WarpProtocol, c.Network.WarpGool = true, config.WarpProtocolWG, false
+		},
+	},
+}
+
+// routeOptions are the box's switches, in its order.
+var routeOptions = []routeOption{
+	{
+		id:        optionWarpChain,
+		methods:   []string{methodMozilla},
+		excludes:  []string{optionWarpFallback, optionH3, optionSNI},
+		available: warp.Available,
+		warp:      true,
+		on:        func(c config.Config) bool { return c.Network.WarpEnabled && c.Network.WarpAlways },
+		set: func(c *config.Config, on bool) {
+			n := &c.Network
+			n.WarpEnabled, n.WarpAlways = on, on
+			if on {
+				// WARP's gateways directly, Mozilla through WARP.
+				n.WarpPath = config.WarpPathDirect
+			}
+		},
+	},
+	{
+		id:        optionWarpFallback,
+		methods:   []string{methodMozilla},
+		excludes:  []string{optionWarpChain},
+		available: warp.Available,
+		warp:      true,
+		on:        func(c config.Config) bool { return c.Network.WarpEnabled && !c.Network.WarpAlways },
+		set:       func(c *config.Config, on bool) { c.Network.WarpEnabled, c.Network.WarpAlways = on, false },
+	},
+	{
+		id:        optionWG,
+		methods:   []string{methodMozilla},
+		needs:     []string{optionWarpChain, optionWarpFallback},
+		excludes:  []string{optionGool},
+		available: warp.Available,
+		warp:      true,
+		on:        func(c config.Config) bool { return c.Network.WarpProtocol == config.WarpProtocolWG },
+		set: func(c *config.Config, on bool) {
+			c.Network.WarpProtocol = ""
+			if on {
+				c.Network.WarpProtocol = config.WarpProtocolWG
+			}
+		},
+	},
+	{
+		id:        optionGool,
+		methods:   []string{methodMozilla, methodWarpOnly},
+		needs:     []string{optionWarpChain, optionWarpFallback},
+		excludes:  []string{optionWG},
+		available: warp.Available,
+		warp:      true,
+		on:        func(c config.Config) bool { return c.Network.WarpGool },
+		set:       func(c *config.Config, on bool) { c.Network.WarpGool = on },
+	},
+	{
+		id:       optionH3,
+		methods:  []string{methodMozilla},
+		excludes: []string{optionSNI, optionWarpChain},
+		on:       func(c config.Config) bool { return c.Proxy.Transport == "h3" },
+		set: func(c *config.Config, on bool) {
+			if on {
+				c.Proxy.Transport = "h3"
+			} else if c.Proxy.Transport == "h3" {
+				c.Proxy.Transport = "h2"
+			}
+		},
+	},
+	{
+		// The decoy needs Linux sockets (Android, Linux).
+		id:        optionSNI,
+		methods:   []string{methodMozilla},
+		excludes:  []string{optionH3, optionWarpChain},
+		available: tlsdecoy.Available,
+		on:        func(c config.Config) bool { return c.Network.SNISpoof },
+		set:       func(c *config.Config, on bool) { c.Network.SNISpoof = on },
+	},
+}
+
+func findMethod(id string) (routeMethod, bool) {
+	for _, m := range methods {
+		if m.id == id {
+			return m, true
+		}
+	}
+	return routeMethod{}, false
+}
+
+func findOption(id string) (routeOption, bool) {
+	for _, o := range routeOptions {
+		if o.id == id {
+			return o, true
+		}
+	}
+	return routeOption{}, false
+}
+
+func availableNow(f func() bool) bool { return f == nil || f() }
+
+// methodOf is the method cfg is set to.
 func methodOf(cfg config.Config) string {
 	for _, m := range methods {
-		if set, _ := withMethod(cfg, m); set.Proxy == cfg.Proxy && set.Network == cfg.Network {
-			return m
+		if m.is(cfg.Network) {
+			return m.id
 		}
 	}
 	return ""
+}
+
+// shownOptions are the options the box shows for cfg's method, in order:
+// those that go with it, whose needs are met.
+func shownOptions(cfg config.Config) []routeOption {
+	method := methodOf(cfg)
+	var shown []routeOption
+	for _, o := range routeOptions {
+		if !slices.Contains(o.methods, method) || !availableNow(o.available) {
+			continue
+		}
+		met, apply := false, false
+		for _, id := range o.needs {
+			if need, ok := findOption(id); ok && slices.Contains(need.methods, method) {
+				apply = true
+				met = met || need.on(cfg)
+			}
+		}
+		if !apply || met {
+			shown = append(shown, o)
+		}
+	}
+	return shown
+}
+
+// routeOf names all cfg's panel and box show: its method, then each shown
+// option that is on ("mozilla+warp-chain+wg"). It is what methods.json
+// keeps for a network, and what withRoute puts back.
+func routeOf(cfg config.Config) string {
+	route := methodOf(cfg)
+	if route == "" {
+		return ""
+	}
+	for _, o := range shownOptions(cfg) {
+		if o.on(cfg) {
+			route += "+" + o.id
+		}
+	}
+	return route
+}
+
+// withMethod is cfg on method, its options left as they are; false for a
+// name that is none.
+func withMethod(cfg config.Config, method string) (config.Config, bool) {
+	m, ok := findMethod(method)
+	if !ok {
+		return cfg, false
+	}
+	m.set(&cfg)
+	return cfg, true
+}
+
+// withOption is cfg with option turned on or off, the ones it does not go
+// with turned off first; false for an option the box does not show now.
+func withOption(cfg config.Config, option string, on bool) (config.Config, bool) {
+	o, ok := findOption(option)
+	if !ok || !slices.ContainsFunc(shownOptions(cfg), func(s routeOption) bool { return s.id == option }) {
+		return cfg, false
+	}
+	if on {
+		for _, id := range o.excludes {
+			if x, ok := findOption(id); ok && x.on(cfg) {
+				x.set(&cfg, false)
+			}
+		}
+	}
+	o.set(&cfg, on)
+	return cfg, true
+}
+
+// withRoute is cfg set to route (routeOf), every shown option not in it
+// turned off; false when route is not one cfg can be set to.
+func withRoute(cfg config.Config, route string) (config.Config, bool) {
+	parts := strings.Split(route, "+")
+	next, ok := withMethod(cfg, parts[0])
+	if !ok {
+		return cfg, false
+	}
+	for _, o := range shownOptions(next) {
+		if o.on(next) && !slices.Contains(parts[1:], o.id) {
+			next, _ = withOption(next, o.id, false)
+		}
+	}
+	for _, id := range parts[1:] {
+		if next, ok = withOption(next, id, true); !ok {
+			return cfg, false
+		}
+	}
+	if routeOf(next) != route {
+		return cfg, false
+	}
+	return next, true
+}
+
+// methodChoice is one of the panel's ways or the box's switches, as the
+// status gives it.
+type methodChoice struct {
+	ID string `json:"id"`
+	On bool   `json:"on,omitempty"`
+	// Idle: saved but doing nothing now (WARP while an upstream proxy is
+	// in use).
+	Idle bool `json:"idle,omitempty"`
+}
+
+// methodChoices are the panel's ways this build has and the box's
+// switches for cfg's method.
+func methodChoices(cfg config.Config) (ways, options []methodChoice) {
+	method := methodOf(cfg)
+	for _, m := range methods {
+		if availableNow(m.available) {
+			ways = append(ways, methodChoice{ID: m.id, On: m.id == method})
+		}
+	}
+	proxied := cfg.Network.UpstreamProxyInUse() != ""
+	for _, o := range shownOptions(cfg) {
+		options = append(options, methodChoice{ID: o.id, On: o.on(cfg), Idle: o.warp && proxied})
+	}
+	return ways, options
 }
 
 // methodNetwork names the network for the methods that worked on it: what
@@ -160,21 +394,38 @@ func noteMethod(path, network, method string) {
 	}
 }
 
-// handleMethod sets the connection method the home panel picked
-// ({"method": "warp-wg"}), saved and applied as a settings save is.
+// handleMethod sets what the home panel picked, saved and applied as a
+// settings save is: {"method": "wg-only"} a way, its options left as they
+// are; {"method": "mozilla+warp-chain+wg"} a whole route (routeOf), as
+// the network's remembered one is put back; {"option": "wg", "on": true}
+// one of the box's switches, for the way the settings are on.
 func (s *dashboardServer) handleMethod(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Method string `json:"method"`
+		Option string `json:"option"`
+		On     bool   `json:"on"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	next, ok := withMethod(s.d.config(), in.Method)
+	cfg := s.d.config()
+	var next config.Config
+	ok := false
+	what := in.Method
+	switch {
+	case in.Option != "" && in.Method == "":
+		next, ok = withOption(cfg, in.Option, in.On)
+		what = fmt.Sprintf("%s+%s on=%t", methodOf(cfg), in.Option, in.On)
+	case in.Option == "" && strings.Contains(in.Method, "+"):
+		next, ok = withRoute(cfg, in.Method)
+	case in.Option == "":
+		next, ok = withMethod(cfg, in.Method)
+	}
 	if !ok {
-		writeError(w, http.StatusBadRequest, "unknown method "+in.Method)
+		writeError(w, http.StatusBadRequest, "unknown method or option: "+in.Method+in.Option)
 		return
 	}
-	if next.Network.WarpAlways && !warp.Available() {
+	if m, _ := findMethod(methodOf(next)); !availableNow(m.available) {
 		writeError(w, http.StatusConflict, "the WARP engine is not part of this build")
 		return
 	}
@@ -183,6 +434,6 @@ func (s *dashboardServer) handleMethod(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	logx.Info("connection method set to %s", in.Method)
+	logx.Info("connection method set to %s", what)
 	writeJSON(w, http.StatusOK, map[string]bool{"saved": true, "proxy_restarted": change.restartEngine})
 }

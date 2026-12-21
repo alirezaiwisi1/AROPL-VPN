@@ -648,7 +648,7 @@ class _DesktopHome extends StatelessWidget {
           palette: p,
         ),
         // Side by side when there is room.
-        // The smart control panel goes under the location: below the
+        // The quick control panel goes under the location: below the
         // row when the cards are side by side.
         LayoutBuilder(
           builder: (context, box) => box.maxWidth >= 560
@@ -1790,7 +1790,7 @@ class _PhoneHome extends StatelessWidget {
                     ],
                   ),
                 ),
-              // The smart control panel, under the location (under the row
+              // The quick control panel, under the location (under the row
               // of both cards when they are side by side).
               if (sideBySide && settings.smartPanel) ...[
                 const SizedBox(height: 12),
@@ -1829,13 +1829,15 @@ class _PhoneHome extends StatelessWidget {
   }
 }
 
-/// The smart control panel (Settings, General): the connection method, in
-/// two rows of cells (Mozilla alone, then Mozilla through WARP), the one the
-/// settings are on in the pill _ModeSwitch has. A tap sets it at once
-/// (POST /api/method). On a network where another method connected last and
-/// the connection does not work now, that one is put on by itself, once
-/// (methodToPreselect), so the user does not wait for the default way to
-/// fail first.
+/// The quick control panel (Settings, General): the connection's ways in one
+/// row of cells, the one the settings are on in the pill _ModeSwitch has,
+/// and right under it a box of switches for that way (what goes through
+/// WARP, on which protocol, how Mozilla is reached). Both show what the
+/// status lists (CoreStatus.methods, methodOptions), in the core's order,
+/// so a way or a switch the core adds appears here by itself. A tap sets it
+/// at once (POST /api/method). On a network where another route connected
+/// last and the connection does not work now, that one is put on by itself,
+/// once and never over a pick by hand (MethodPreselection).
 class _MethodPanel extends StatefulWidget {
   const _MethodPanel({
     required this.core,
@@ -1856,21 +1858,11 @@ class _MethodPanel extends StatefulWidget {
 }
 
 class _MethodPanelState extends State<_MethodPanel> {
-  /// The network a remembered method was last put on for (preselectionKey),
-  /// for as long as the app runs: a panel built again (the home page opened
+  /// For as long as the app runs: a panel built again (the home page opened
   /// again) does not take a pick by hand back.
-  static String? _preselected;
+  static final _preselection = MethodPreselection();
 
   bool _busy = false;
-
-  /// The methods on this device: the decoy needs Linux sockets (Android,
-  /// Linux), and WARP its engine.
-  List<String> get _mozilla => [
-    for (final m in mozillaMethods)
-      if (m != 'sni' || Platform.isAndroid || Platform.isLinux) m,
-  ];
-  List<String> get _warp =>
-      widget.status.warpAvailable ? warpMethods : const <String>[];
 
   @override
   void initState() {
@@ -1885,46 +1877,70 @@ class _MethodPanelState extends State<_MethodPanel> {
   }
 
   void _preselect() {
-    final s = widget.status;
-    final m = methodToPreselect(s, [..._mozilla, ..._warp]);
-    final key = preselectionKey(s);
-    if (m == null || _busy || _preselected == key) return;
-    _preselected = key;
+    if (_busy) return;
+    final route = _preselection.next(widget.status);
+    if (route == null) return;
     // After this frame: a pick rebuilds the page that is being built.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _pick(m);
+      if (mounted) _run(() => widget.core.setMethod(route));
     });
   }
 
-  Future<void> _pick(String method) async {
+  Future<void> _run(Future<void> Function() action) async {
     setState(() => _busy = true);
-    await runShowingErrors(context, () => widget.core.setMethod(method));
+    await runShowingErrors(context, action);
     if (mounted) setState(() => _busy = false);
   }
+
+  /// A pick by hand: the network's remembered route is not put back over
+  /// it. WARP alone, which leaves Mozilla out, after a confirmation.
+  Future<void> _pickWay(String id) async {
+    final s = widget.status;
+    if (_warpAlone(id) && !_warpAlone(s.method)) {
+      if (!await confirmWarpOnly(context) || !mounted) return;
+    }
+    _preselection.pickedByHand(widget.status);
+    await _run(() => widget.core.setMethod(id));
+  }
+
+  Future<void> _setOption(String id, bool on) async {
+    _preselection.pickedByHand(widget.status);
+    await _run(() => widget.core.setMethodOption(id, on));
+  }
+
+  static bool _warpAlone(String way) => way == 'warp-only' || way == 'wg-only';
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final p = widget.palette;
-    final selected = widget.status.method;
+    final ways = widget.status.methods;
+    final options = widget.status.methodOptions;
     final enabled = !_busy && !widget.core.switchingProxy;
     final still = MediaQuery.of(context).disableAnimations;
-    (String, String) named(String m) => switch (m) {
-      'auto' => (l.methodAuto, l.warpModeAutoHint),
-      'h2' => ('HTTP/2', l.methodMozilla(l.transportH2)),
-      'h3' => ('HTTP/3', l.methodMozilla(l.transportH3)),
-      'sni' => (l.methodSni, l.methodMozilla(l.sniSpoof)),
-      'warp-masque' => ('MASQUE', l.methodWarp('MASQUE')),
-      'warp-wg' => ('WireGuard', l.methodWarp('WireGuard')),
-      _ => ('Gool', l.methodWarp(l.warpGool)),
+    // Names by the core's ids; one it adds later shows its id until it
+    // has a name here.
+    (String, String) wayName(String id) => switch (id) {
+      'mozilla' => (l.methodMozillaDirect, l.methodMozillaDirectHint),
+      'warp-only' => (l.methodWarpOnly, l.warpModeOnlyHint),
+      'wg-only' => (l.methodWgOnly, l.methodWgOnlyHint),
+      _ => (id, id),
     };
-    Widget cell(String m) {
-      final chosen = m == selected;
-      final (label, tooltip) = named(m);
+    (String, String?) optionName(String id) => switch (id) {
+      'warp-chain' => (l.optionWarpChain, l.warpModeAlwaysHint),
+      'warp-fallback' => (l.optionWarpFallback, l.warpModeAutoHint),
+      'wg' => (l.wireGuardUse, l.wireGuardHint),
+      'gool' => (l.warpGool, l.warpGoolHint),
+      'h3' => (l.transportH3, null),
+      'sni' => (l.sniSpoof, l.sniSpoofHint),
+      _ => (id, null),
+    };
+    Widget cell(MethodChoice way) {
+      final (label, tooltip) = wayName(way.id);
       return Semantics(
         button: true,
-        selected: chosen,
+        selected: way.on,
         enabled: enabled,
         child: Tooltip(
           message: tooltip,
@@ -1932,12 +1948,12 @@ class _MethodPanelState extends State<_MethodPanel> {
             duration: still ? Duration.zero : const Duration(milliseconds: 180),
             // The pill of _ModeSwitch.
             decoration: ShapeDecoration(
-              color: chosen
+              color: way.on
                   ? widget.accent.withValues(alpha: 0.2)
                   : Colors.transparent,
               shape: StadiumBorder(
                 side: BorderSide(
-                  color: chosen
+                  color: way.on
                       ? widget.accent.withValues(alpha: 0.35)
                       : Colors.transparent,
                 ),
@@ -1945,7 +1961,7 @@ class _MethodPanelState extends State<_MethodPanel> {
             ),
             child: InkWell(
               customBorder: const StadiumBorder(),
-              onTap: !enabled || chosen ? null : () => _pick(m),
+              onTap: !enabled || way.on ? null : () => _pickWay(way.id),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 6,
@@ -1958,8 +1974,8 @@ class _MethodPanelState extends State<_MethodPanel> {
                     maxLines: 1,
                     softWrap: false,
                     style: theme.textTheme.labelLarge?.copyWith(
-                      color: chosen ? p.text : p.muted,
-                      fontWeight: chosen ? FontWeight.w700 : FontWeight.w500,
+                      color: way.on ? p.text : p.muted,
+                      fontWeight: way.on ? FontWeight.w700 : FontWeight.w500,
                     ),
                   ),
                 ),
@@ -1970,57 +1986,77 @@ class _MethodPanelState extends State<_MethodPanel> {
       );
     }
 
+    Widget option(MethodChoice o) {
+      final (label, hint) = optionName(o.id);
+      final row = Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: p.text),
+                ),
+                if (o.idle)
+                  Text(
+                    l.optionIdle,
+                    style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
+                  ),
+              ],
+            ),
+          ),
+          Switch(
+            value: o.on,
+            onChanged: enabled ? (on) => _setOption(o.id, on) : null,
+          ),
+        ],
+      );
+      return hint == null ? row : Tooltip(message: hint, child: row);
+    }
+
     // A line between two cells, none beside the pill (as _ModeSwitch).
-    Widget row(List<String> methods) => Row(
+    final waysRow = Row(
       children: [
-        for (var i = 0; i < methods.length; i++) ...[
+        for (var i = 0; i < ways.length; i++) ...[
           if (i > 0)
             Container(
               width: 1.2,
               height: 22,
               decoration: BoxDecoration(
-                color: methods[i] == selected || methods[i - 1] == selected
+                color: ways[i].on || ways[i - 1].on
                     ? Colors.transparent
                     : p.muted.withValues(alpha: 0.45),
                 borderRadius: BorderRadius.circular(1),
               ),
             ),
-          Expanded(child: cell(methods[i])),
+          Expanded(child: cell(ways[i])),
         ],
       ],
     );
-
-    return _HomeCard(
+    Widget card(Widget child) => _HomeCard(
       palette: p,
       compact: widget.compact,
       child: AnimatedOpacity(
         opacity: enabled ? 1 : 0.6,
         duration: const Duration(milliseconds: 150),
-        child: Material(
-          type: MaterialType.transparency,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // The caption the location card has over its name.
-              Text(
-                l.connectionMethod,
-                style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 6),
-              row(_mozilla),
-              if (_warp.isNotEmpty) ...[
-                Divider(
-                  height: 9,
-                  thickness: 1,
-                  color: p.muted.withValues(alpha: 0.3),
-                ),
-                row(_warp),
-              ],
-            ],
-          ),
-        ),
+        child: Material(type: MaterialType.transparency, child: child),
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        card(waysRow),
+        if (options.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          card(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (final o in options) option(o)],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

@@ -2063,24 +2063,31 @@ class AppLocalizationsAr extends AppLocalizations {
   String get wireGuardTest => 'Test WireGuard';
 
   @override
-  String get smartPanel => 'Smart control panel';
+  String get smartPanel => 'Quick control panel';
 
   @override
-  String get connectionMethod => 'Connection method';
+  String get methodMozillaDirect => 'Mozilla direct';
 
   @override
-  String get methodAuto => 'Auto';
+  String get methodMozillaDirectHint =>
+      'Connects to Mozilla directly. The switches below can add WARP.';
 
   @override
-  String get methodSni => 'SNI spoof';
+  String get methodWarpOnly => 'WARP only (MASQUE)';
 
   @override
-  String methodMozilla(String name) {
-    return 'Mozilla · $name';
-  }
+  String get methodWgOnly => 'WireGuard direct';
 
   @override
-  String methodWarp(String name) {
-    return 'Mozilla through WARP · $name';
-  }
+  String get methodWgOnlyHint =>
+      'Mozilla is skipped and everything goes through WARP over WireGuard.';
+
+  @override
+  String get optionWarpChain => 'Mozilla through WARP';
+
+  @override
+  String get optionWarpFallback => 'WARP if Mozilla is blocked';
+
+  @override
+  String get optionIdle => 'Not used while the upstream proxy is on.';
 }

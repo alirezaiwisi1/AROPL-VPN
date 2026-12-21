@@ -126,11 +126,16 @@ type StatusView struct {
 	// NetworkChangedAt is when the phone last reported a network change:
 	// a connection test before it says nothing about the connection now.
 	NetworkChangedAt time.Time `json:"network_changed_at,omitzero"`
-	// Method is the connection method the settings are set to ("" for
-	// none of the home panel's), and NetworkMethod the one that last
-	// connected on this network (method.go).
-	Method        string `json:"method,omitempty"`
-	NetworkMethod string `json:"network_method,omitempty"`
+	// Method is the home panel's way the settings are set to, Route that
+	// way with the box's switches that are on (routeOf), and NetworkMethod
+	// the route that last connected on this network (method.go). Methods
+	// are the panel's ways this build has, MethodOptions the box's
+	// switches for Method: the app shows these and no others.
+	Method        string         `json:"method,omitempty"`
+	Route         string         `json:"route,omitempty"`
+	NetworkMethod string         `json:"network_method,omitempty"`
+	Methods       []methodChoice `json:"methods,omitempty"`
+	MethodOptions []methodChoice `json:"method_options,omitempty"`
 	// NoNetwork: the phone reported that no network is connected, so the
 	// app says so at once instead of waiting for a test to fail.
 	NoNetwork bool `json:"no_network,omitempty"`
@@ -226,8 +231,12 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.NoNetwork = netstate.ReportedDown()
 	view.UpstreamProxy = cfg.Network.UpstreamProxyInUse()
 	view.Warp = warpStatus(cfg.Network)
-	view.Method = methodOf(cfg)
-	view.NetworkMethod = networkMethod
+	view.Method, view.Route = methodOf(cfg), routeOf(cfg)
+	view.Methods, view.MethodOptions = methodChoices(cfg)
+	// A route an older build kept, or one this build cannot take, is none.
+	if _, ok := withRoute(cfg, networkMethod); ok {
+		view.NetworkMethod = networkMethod
+	}
 	if code := strings.ToUpper(cfg.Proxy.Country); len(code) == 2 {
 		view.SelectionName = d.countryNameLocked(code)
 	}
@@ -805,7 +814,7 @@ func (d *Daemon) runConnectionTest(engine *proxyEngine, controller *proxy.Contro
 	if d.engine == engine && !d.off {
 		d.lastTest = &result
 		if result.OK {
-			worked = methodOf(d.cfg)
+			worked = routeOf(d.cfg)
 		}
 		if exit.IP() != "" {
 			d.exit = &exit

@@ -257,10 +257,16 @@ class CoreApi {
     }, _slowest),
   );
 
-  /// Sets the connection method the home screen's panel picked
-  /// (`POST /api/method`); the core restarts the proxy on it.
+  /// Sets the quick control panel's way, or a whole route
+  /// (`mozilla+warp-chain`), (`POST /api/method`); the core restarts the
+  /// proxy on it.
   Future<void> setMethod(String method) =>
       _json('POST', '/api/method', {'method': method}, _slow);
+
+  /// Turns one of the box's switches under the panel on or off, for the
+  /// way the settings are on (`POST /api/method`).
+  Future<void> setMethodOption(String option, bool on) =>
+      _json('POST', '/api/method', {'option': option, 'on': on}, _slow);
 
   /// Measures the delay again; [status] shows it.
   Future<void> delay() => _json('POST', '/api/delay', const {}, _slow);

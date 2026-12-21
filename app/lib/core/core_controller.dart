@@ -341,6 +341,11 @@ class CoreController extends ChangeNotifier {
   Future<void> setMethod(String method) =>
       _act(() => _require().setMethod(method));
 
+  /// Turns a switch of the box under the panel on or off
+  /// (CoreStatus.methodOptions); the proxy restarts on it.
+  Future<void> setMethodOption(String option, bool on) =>
+      _act(() => _require().setMethodOption(option, on));
+
   /// Chooses the location (a country code, `fastest`, or empty for the
   /// recommended one); the proxy restarts on it.
   Future<void> setLocation(String country) =>

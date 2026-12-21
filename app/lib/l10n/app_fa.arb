@@ -588,10 +588,13 @@
   "wireGuardHint": "WARP با WireGuard (UDP) به جای MASQUE: بعضی اینترنت‌ها آن را عبور می‌دهند در حالی که MASQUE را می‌بندند. با خروجی خارجی WARP (gool) کار نمی‌کند.",
   "wireGuardUse": "استفاده از WireGuard برای WARP",
   "wireGuardTest": "تست WireGuard",
-  "smartPanel": "پنل کنترل هوشمند",
-  "connectionMethod": "روش اتصال",
-  "methodAuto": "خودکار",
-  "methodSni": "جعل SNI",
-  "methodMozilla": "موزیلا · {name}",
-  "methodWarp": "موزیلا از طریق WARP · {name}"
+  "smartPanel": "پنل کنترل سریع",
+  "methodMozillaDirect": "موزیلا مستقیم",
+  "methodMozillaDirectHint": "مستقیم به موزیلا وصل می‌شود. کلیدهای زیر می‌توانند WARP را اضافه کنند.",
+  "methodWarpOnly": "فقط WARP (MASQUE)",
+  "methodWgOnly": "WireGuard مستقیم",
+  "methodWgOnlyHint": "موزیلا کنار می‌رود و همه چیز از WARP با WireGuard می‌رود.",
+  "optionWarpChain": "موزیلا از طریق WARP",
+  "optionWarpFallback": "WARP اگر موزیلا بسته بود",
+  "optionIdle": "تا پروکسی بالادستی روشن است استفاده نمی‌شود."
 }

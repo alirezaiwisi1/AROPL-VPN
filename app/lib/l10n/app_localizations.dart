@@ -3645,41 +3645,59 @@ abstract class AppLocalizations {
   /// **'Test WireGuard'**
   String get wireGuardTest;
 
-  /// General settings switch: shows the connection method picker on the home screen, under the location card.
+  /// General settings switch: shows the quick control panel on the home screen, under the location card: the connection ways, and under them a box of switches for what goes through WARP.
   ///
   /// In en, this message translates to:
-  /// **'Smart control panel'**
+  /// **'Quick control panel'**
   String get smartPanel;
 
-  /// Home screen: the smart control panel's title. The method that last worked on this network is picked by itself.
+  /// Quick control panel: a way, Mozilla reached directly (the switches in the box under it can add WARP). Short: one cell of three.
   ///
   /// In en, this message translates to:
-  /// **'Connection method'**
-  String get connectionMethod;
+  /// **'Mozilla direct'**
+  String get methodMozillaDirect;
 
-  /// Smart control panel: the app's default way (Mozilla over HTTP/2, WARP when Mozilla does not answer). Short: one cell of four.
+  /// No description provided for @methodMozillaDirectHint.
   ///
   /// In en, this message translates to:
-  /// **'Auto'**
-  String get methodAuto;
+  /// **'Connects to Mozilla directly. The switches below can add WARP.'**
+  String get methodMozillaDirectHint;
 
-  /// Smart control panel: Mozilla over HTTP/2 with SNI spoofing. Short: one cell of four.
+  /// Quick control panel: a way, everything through WARP alone over MASQUE, never Mozilla (network.warp_only). Short: one cell of three.
   ///
   /// In en, this message translates to:
-  /// **'SNI spoof'**
-  String get methodSni;
+  /// **'WARP only (MASQUE)'**
+  String get methodWarpOnly;
 
-  /// Smart control panel: a cell's tooltip for a way to Mozilla alone.
+  /// Quick control panel: a way, everything through WARP alone over WireGuard, never Mozilla. Short: one cell of three.
   ///
   /// In en, this message translates to:
-  /// **'Mozilla · {name}'**
-  String methodMozilla(String name);
+  /// **'WireGuard direct'**
+  String get methodWgOnly;
 
-  /// Smart control panel: a cell's tooltip for a way through Cloudflare's WARP.
+  /// No description provided for @methodWgOnlyHint.
   ///
   /// In en, this message translates to:
-  /// **'Mozilla through WARP · {name}'**
-  String methodWarp(String name);
+  /// **'Mozilla is skipped and everything goes through WARP over WireGuard.'**
+  String get methodWgOnlyHint;
+
+  /// Quick control panel, the box under it: a switch, Mozilla reached through WARP from the start (network.warp_always).
+  ///
+  /// In en, this message translates to:
+  /// **'Mozilla through WARP'**
+  String get optionWarpChain;
+
+  /// Quick control panel, the box under it: a switch, Mozilla reached through WARP only when it does not answer directly (network.warp_enabled).
+  ///
+  /// In en, this message translates to:
+  /// **'WARP if Mozilla is blocked'**
+  String get optionWarpFallback;
+
+  /// Quick control panel, the box under it: under a WARP switch while the upstream proxy is on, which WARP does not go with.
+  ///
+  /// In en, this message translates to:
+  /// **'Not used while the upstream proxy is on.'**
+  String get optionIdle;
 }
 
 class _AppLocalizationsDelegate

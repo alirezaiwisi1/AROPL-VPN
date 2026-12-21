@@ -535,7 +535,10 @@ class CoreStatus {
       warpAlways = _bool(_map(j['warp'])['always']),
       networkChangedAt = _time(j['network_changed_at']),
       method = _str(j['method']),
+      route = _str(j['route']),
       networkMethod = _str(j['network_method']),
+      methods = MethodChoice._list(j['methods']),
+      methodOptions = MethodChoice._list(j['method_options']),
       confirmed = _bool(j['confirmed']),
       dataDir = _str(j['data_dir']),
       viewKey = _viewKey(j);
@@ -651,10 +654,15 @@ class CoreStatus {
   /// When the phone last reported a network change.
   final DateTime? networkChangedAt;
 
-  /// The connection method the settings are set to, as the home screen's
-  /// panel names it (`h2`, `warp-wg`...; empty for none of its), and the one
-  /// that last connected on this network.
-  final String method, networkMethod;
+  /// The quick control panel's way the settings are set to (`mozilla`,
+  /// `wg-only`...), that way with the box's switches that are on
+  /// (`mozilla+warp-chain+wg`), and the route that last connected on this
+  /// network.
+  final String method, route, networkMethod;
+
+  /// The panel's ways this build has, and the box's switches for [method],
+  /// in the core's order: the panel shows these and no others.
+  final List<MethodChoice> methods, methodOptions;
 
   /// The core confirmed the running proxy works: its last test passed,
   /// since the proxy started and the network last changed, and no
@@ -793,4 +801,27 @@ class BackupImported {
 
   final int added;
   final int updated;
+}
+
+/// One of the quick control panel's ways or the box's switches
+/// (core: methodChoice).
+class MethodChoice {
+  const MethodChoice(this.id, {this.on = false, this.idle = false});
+
+  MethodChoice.fromJson(Map<String, Object?> j)
+    : id = _str(j['id']),
+      on = _bool(j['on']),
+      idle = _bool(j['idle']);
+
+  static List<MethodChoice> _list(Object? v) => [
+    if (v is List)
+      for (final c in v)
+        if (_str(_map(c)['id']).isNotEmpty) MethodChoice.fromJson(_map(c)),
+  ];
+
+  final String id;
+  final bool on;
+
+  /// Saved but doing nothing now (WARP while an upstream proxy is in use).
+  final bool idle;
 }

@@ -41,8 +41,9 @@ class AppSettings extends ChangeNotifier {
   /// and it takes the room the location and quota cards want.
   bool showAppModeSwitch = false;
 
-  /// The smart control panel on the home screen, under the location: the
-  /// connection method, picked by hand. Off by default.
+  /// The quick control panel on the home screen, under the location: the
+  /// connection's way and, in a box under it, its WARP switches, picked by
+  /// hand. Off by default.
   bool smartPanel = false;
 
   /// How a new account signs in (the accounts page's row).

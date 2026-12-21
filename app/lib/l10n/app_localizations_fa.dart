@@ -2041,24 +2041,31 @@ class AppLocalizationsFa extends AppLocalizations {
   String get wireGuardTest => 'تست WireGuard';
 
   @override
-  String get smartPanel => 'پنل کنترل هوشمند';
+  String get smartPanel => 'پنل کنترل سریع';
 
   @override
-  String get connectionMethod => 'روش اتصال';
+  String get methodMozillaDirect => 'موزیلا مستقیم';
 
   @override
-  String get methodAuto => 'خودکار';
+  String get methodMozillaDirectHint =>
+      'مستقیم به موزیلا وصل می‌شود. کلیدهای زیر می‌توانند WARP را اضافه کنند.';
 
   @override
-  String get methodSni => 'جعل SNI';
+  String get methodWarpOnly => 'فقط WARP (MASQUE)';
 
   @override
-  String methodMozilla(String name) {
-    return 'موزیلا · $name';
-  }
+  String get methodWgOnly => 'WireGuard مستقیم';
 
   @override
-  String methodWarp(String name) {
-    return 'موزیلا از طریق WARP · $name';
-  }
+  String get methodWgOnlyHint =>
+      'موزیلا کنار می‌رود و همه چیز از WARP با WireGuard می‌رود.';
+
+  @override
+  String get optionWarpChain => 'موزیلا از طریق WARP';
+
+  @override
+  String get optionWarpFallback => 'WARP اگر موزیلا بسته بود';
+
+  @override
+  String get optionIdle => 'تا پروکسی بالادستی روشن است استفاده نمی‌شود.';
 }

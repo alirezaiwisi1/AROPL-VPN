@@ -1206,31 +1206,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// confirmation.
   Future<void> _setWarpMode(String mode) async {
     if (mode == 'only') {
-      final l = AppLocalizations.of(context);
-      // A question, not a setting: not in the settings search.
-      final question = l.warpOnlyWarnTitle;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          icon: Icon(
-            Icons.warning_amber_rounded,
-            color: Theme.of(context).colorScheme.error,
-          ),
-          title: Text(question),
-          content: Text(l.warpOnlyWarn),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(l.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(l.warpOnlyConfirm),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
+      if (!await confirmWarpOnly(context) || !mounted) return;
     }
     await _save({
       ['network', 'warp_enabled']: mode != 'off',

@@ -76,6 +76,26 @@ class FakeApi implements CoreApi {
   /// Times the app asked for set while set.
   int retakes = 0;
 
+  /// The quick control panel's route, the one remembered for the network,
+  /// and each POST /api/method (a way, a route, or `option=on`).
+  String route = '';
+  String networkMethod = '';
+  final methodCalls = <String>[];
+
+  @override
+  Future<void> setMethod(String method) async {
+    methodCalls.add(method);
+    route = method;
+    // The proxy restarts on it: not confirmed until a test passes.
+    connectPending = true;
+  }
+
+  @override
+  Future<void> setMethodOption(String option, bool on) async {
+    methodCalls.add('$option=$on');
+    connectPending = true;
+  }
+
   /// The TUN mode is offered (Windows), and the status's `tun`.
   bool tunSupported = false;
   Map<String, Object?>? tun;
@@ -140,6 +160,21 @@ class FakeApi implements CoreApi {
     if (tunSupported && tun != null) 'tun': tun,
     if (noNetwork) 'no_network': true,
     if (upstreamProxy.isNotEmpty) 'upstream_proxy': upstreamProxy,
+    if (route.isNotEmpty) ...{
+      'method': route.split('+').first,
+      'route': route,
+      'network_method': networkMethod,
+      'methods': [
+        for (final w in ['mozilla', 'warp-only', 'wg-only'])
+          {'id': w, 'on': w == route.split('+').first},
+      ],
+      'method_options': [
+        if (route.startsWith('mozilla')) ...[
+          {'id': 'warp-chain', 'on': route.contains('+warp-chain')},
+          {'id': 'warp-fallback', 'on': route.contains('+warp-fallback')},
+        ],
+      ],
+    },
     'proxy': recommended
         ? {
             'listen': '127.0.0.1:10810',
@@ -1024,6 +1059,60 @@ void main() {
     expect(settings.language, 'fa');
     expect(api.config['routing'], {'enabled': true, 'region': 'ir'});
     expect(find.text('متصل'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    core.dispose();
+  });
+
+  // One tap on another way connects it: the network's remembered route
+  // (the one on before the tap, not confirmed again yet) is not put back.
+  testWidgets('the quick control panel switches the way in one tap', (
+    tester,
+  ) async {
+    stillMotion(tester);
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeApi()
+      ..route = 'mozilla+warp-chain'
+      ..networkMethod = 'mozilla+warp-chain';
+    final core = CoreController(
+      () async => api,
+      pollInterval: const Duration(hours: 1),
+    );
+    await tester.pumpWidget(
+      VpnApp(core: core, settings: AppSettings()..smartPanel = true),
+    );
+    core.start();
+    await tester.pumpAndSettle();
+
+    // The ways and the box's switches, as the status lists them, and no
+    // caption over them.
+    expect(find.text('Mozilla direct'), findsOneWidget);
+    expect(find.text('WARP only (MASQUE)'), findsOneWidget);
+    expect(find.text('WireGuard direct'), findsOneWidget);
+    expect(find.text('Mozilla through WARP'), findsOneWidget);
+    expect(find.text('WARP if Mozilla is blocked'), findsOneWidget);
+    expect(find.text('Connection method'), findsNothing);
+
+    // WARP alone after its question, then once.
+    await tester.tap(find.text('WireGuard direct'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn on'));
+    await tester.pumpAndSettle();
+    await core.refresh();
+    await tester.pumpAndSettle();
+    expect(api.methodCalls, ['wg-only']);
+    expect(api.route, 'wg-only');
+    // WARP alone has none of Mozilla's switches.
+    expect(find.text('Mozilla through WARP'), findsNothing);
+
+    // Back on Mozilla, then a switch: each once, nothing put back.
+    await tester.tap(find.text('Mozilla direct'));
+    await tester.pumpAndSettle();
+    await core.refresh();
+    await tester.pumpAndSettle();
+    expect(api.methodCalls, ['wg-only', 'mozilla']);
 
     await tester.pumpWidget(const SizedBox());
     core.dispose();
