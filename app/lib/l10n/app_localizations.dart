@@ -3456,7 +3456,7 @@ abstract class AppLocalizations {
   /// No description provided for @warpModeAuto.
   ///
   /// In en, this message translates to:
-  /// **'Automatic'**
+  /// **'Auto'**
   String get warpModeAuto;
 
   /// No description provided for @warpModeAutoHint.

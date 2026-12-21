@@ -1955,7 +1955,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get warpMode => 'WARP mode';
 
   @override
-  String get warpModeAuto => 'Automatic';
+  String get warpModeAuto => 'Auto';
 
   @override
   String get warpModeAutoHint =>

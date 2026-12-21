@@ -1161,7 +1161,7 @@
   "@upstreamProxyNoAnswer": {"description": "Upstream proxy test: nothing came back through the proxy."},
   "warpMode": "WARP mode",
   "@warpMode": {"description": "WARP settings: the choice of how WARP is used (network.warp_enabled, warp_always, warp_only)."},
-  "warpModeAuto": "Automatic",
+  "warpModeAuto": "Auto",
   "warpModeAutoHint": "Connects to Mozilla directly first, and through WARP if that fails.",
   "warpModeAlways": "Always through WARP",
   "warpModeAlwaysHint": "The connection to Mozilla always goes through WARP.",
