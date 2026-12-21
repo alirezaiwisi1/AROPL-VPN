@@ -712,3 +712,25 @@ func TestWarpPath(t *testing.T) {
 		t.Fatal("warp_path quic accepted")
 	}
 }
+
+// network.sni_spoof_name is empty or a host name, never an IP: TLS sends no
+// server name for one, so a filter would see nothing to let through.
+func TestValidateSNISpoofName(t *testing.T) {
+	for _, name := range []string{"", "chatgpt.com", "www.chess.com"} {
+		cfg := Default()
+		cfg.Network.SNISpoof, cfg.Network.SNISpoofName = true, name
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"1.1.1.1", "chatgpt.com:443", "https://chatgpt.com", "chat gpt.com"} {
+		cfg := Default()
+		cfg.Network.SNISpoofName = name
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "network.sni_spoof_name") {
+			t.Errorf("%q: got %v, want a network.sni_spoof_name error", name, err)
+		}
+	}
+	if Default().Network.SNISpoof {
+		t.Fatal("sni_spoof is on by default")
+	}
+}

@@ -15,12 +15,14 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/controlplane"
+	"github.com/armanlife/arman-vpn-client/core/internal/egress"
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/guardian"
 	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
+	"github.com/armanlife/arman-vpn-client/core/internal/tlsdecoy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
 
@@ -79,6 +81,7 @@ func configureAPIRelay(n config.Network) error {
 	apiRelayMu.Lock()
 	defer apiRelayMu.Unlock()
 	hellosplit.Set(n.HelloSplit)
+	tlsdecoy.Set(tlsdecoy.Config{On: n.SNISpoof, Name: n.SNISpoofName, Control: egress.Control})
 	if err := proxy.SetEdge(n.Edge); err != nil {
 		return fmt.Errorf("network.edge: %w", err)
 	}

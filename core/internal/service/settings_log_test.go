@@ -11,7 +11,7 @@ import (
 func TestSettingsSummary(t *testing.T) {
 	cfg := config.Default()
 	got := settingsSummary(cfg)
-	for _, want := range []string{"transport=h2", "relay=off", "dns=default", "dns_fallback=on", "fragment=auto"} {
+	for _, want := range []string{"transport=h2", "relay=off", "dns=default", "dns_fallback=on", "fragment=auto", "sni_spoof=off"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("default settings %q lack %q", got, want)
 		}
@@ -25,15 +25,16 @@ func TestSettingsSummary(t *testing.T) {
 	cfg.Network.UpstreamProxyUsername = "someone"
 	cfg.Network.UpstreamProxyPassword = "hunter2"
 	cfg.Network.HelloSplit = "sni"
+	cfg.Network.SNISpoof, cfg.Network.SNISpoofName = true, "fake-name.example"
 	cfg.DNS.Servers = []string{"https://dns.example/dns-query"}
 	cfg.DNS.FallbackToSystem = false
 	got = settingsSummary(cfg)
-	for _, want := range []string{"relay=own", "shared_relay=off", "upstream_proxy=socks5", "warp=off(upstream_proxy)", "fragment=sni", "dns=custom", "dns_fallback=off"} {
+	for _, want := range []string{"relay=own", "shared_relay=off", "upstream_proxy=socks5", "warp=off(upstream_proxy)", "fragment=sni", "sni_spoof=on", "dns=custom", "dns_fallback=off"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("settings %q lack %q", got, want)
 		}
 	}
-	for _, secret := range []string{"relay-secret", "hidden", "10.1.2.3", "someone", "hunter2", "dns.example"} {
+	for _, secret := range []string{"relay-secret", "hidden", "10.1.2.3", "someone", "hunter2", "dns.example", "fake-name"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("settings line %q shows %q", got, secret)
 		}

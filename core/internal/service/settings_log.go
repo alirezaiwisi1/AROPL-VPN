@@ -67,12 +67,13 @@ func settingsSummary(cfg config.Config) string {
 		routingMode = orDefault(cfg.Routing.Region, "on")
 	}
 
-	return fmt.Sprintf("location=%s transport=%s ip=%s fragment=%s edge=%s relay=%s shared_relay=%s ech=%s"+
+	return fmt.Sprintf("location=%s transport=%s ip=%s fragment=%s sni_spoof=%s edge=%s relay=%s shared_relay=%s ech=%s"+
 		" warp=%s upstream_proxy=%s dns=%s dns_fallback=%s routing=%s mode=%s mtu=%d quic=%s",
 		orDefault(cfg.Proxy.Country, "auto"),
 		orDefault(cfg.Proxy.Transport, "h2"),
 		orDefault(cfg.Proxy.IPVersion, "auto"),
 		orDefault(n.HelloSplit, "off"),
+		onOff(n.SNISpoof),
 		onOff(strings.TrimSpace(n.Edge) != ""),
 		relay,
 		onOff(n.SharedRelayInUse()),
