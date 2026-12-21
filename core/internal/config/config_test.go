@@ -713,6 +713,26 @@ func TestWarpPath(t *testing.T) {
 	}
 }
 
+// network.warp_protocol is masque (or nothing) or wg, and wg does not go
+// with gool, whose outer hop is MASQUE.
+func TestValidateWarpProtocol(t *testing.T) {
+	for _, c := range []struct {
+		proto string
+		gool  bool
+		ok    bool
+	}{{"", false, true}, {"masque", true, true}, {"wg", false, true}, {"wg", true, false}, {"gool", false, false}, {"quic", false, false}} {
+		cfg := Default()
+		cfg.Network.WarpProtocol, cfg.Network.WarpGool = c.proto, c.gool
+		err := cfg.Validate()
+		if (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "network.warp_") {
+			t.Errorf("%+v: %v names no warp setting", c, err)
+		}
+	}
+}
+
 // network.sni_spoof_name is empty or a host name, never an IP: TLS sends no
 // server name for one, so a filter would see nothing to let through.
 func TestValidateSNISpoofName(t *testing.T) {
@@ -730,7 +750,7 @@ func TestValidateSNISpoofName(t *testing.T) {
 			t.Errorf("%q: got %v, want a network.sni_spoof_name error", name, err)
 		}
 	}
-	if Default().Network.SNISpoof {
-		t.Fatal("sni_spoof is on by default")
+	if d := Default().Network; d.SNISpoof || d.WarpProtocol != "" {
+		t.Fatalf("defaults: sni_spoof=%t warp_protocol=%q", d.SNISpoof, d.WarpProtocol)
 	}
 }

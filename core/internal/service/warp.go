@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -646,10 +647,31 @@ type warpTestResult struct {
 
 // handleWarpTest sends one request through the WARP engine, starting it for
 // the test when it does not run, and stopping it again afterwards when it
-// is not carrying the connections.
+// is not carrying the connections. {"protocol":"wg"} (the WireGuard test)
+// tests WireGuard however WARP runs now (testWarpProtocol); no body, or an
+// empty protocol, tests WARP as it runs.
 func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Protocol string `json:"protocol"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	if in.Protocol != "" && in.Protocol != warp.ProtocolWG {
+		writeError(w, http.StatusBadRequest, "protocol must be wg or empty")
+		return
+	}
 	if !warp.Available() {
 		writeError(w, http.StatusConflict, "the WARP engine is not part of this build")
+		return
+	}
+	if in.Protocol == warp.ProtocolWG && (warp.Protocol() != warp.ProtocolWG || beside()) {
+		// The engine that runs now is not WireGuard (the one beside Mozilla
+		// never is): a test engine of its own, so the running one carries on.
+		ctx, cancel := context.WithTimeout(r.Context(), min(warpReadyWait, warpTestWait))
+		defer cancel()
+		writeJSON(w, http.StatusOK, s.d.testWarpProtocol(ctx, in.Protocol))
 		return
 	}
 	if beside() {
@@ -680,6 +702,28 @@ func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request)
 // warpTestWait is the longest the WARP page's test takes, under the app's
 // wait for its answer.
 const warpTestWait = 2 * time.Minute
+
+// probeMu makes the tests of testWarpProtocol one at a time: they share
+// warp.Probe, which the first to end would stop under the other.
+var probeMu sync.Mutex
+
+// testWarpProtocol is the WARP test on proto with warp.Probe, an engine
+// for the test alone, stopped once it answers.
+func (d *Daemon) testWarpProtocol(ctx context.Context, proto string) warpTestResult {
+	probeMu.Lock()
+	defer probeMu.Unlock()
+	// A registration ahead of time writes the same folder.
+	d.stopWarpProvision()
+	addr, err := warp.Probe.StartProtocol(warpDir(), proto)
+	if err != nil {
+		return warpTestResult{Error: err.Error()}
+	}
+	defer warp.Probe.Stop()
+	if err := warp.Probe.WaitReady(ctx); err != nil {
+		return warpTestResult{Error: "WARP did not connect in time"}
+	}
+	return testWarp(ctx, addr)
+}
 
 // testWarp fetches Cloudflare's trace through the engine's SOCKS5 port.
 func testWarp(ctx context.Context, socks string) warpTestResult {
@@ -915,6 +959,10 @@ func (d *Daemon) startWarp(ctx context.Context) (string, error) {
 // through WARP, only a failed test is run again. WARP through Mozilla
 // (warp.Via) is kept for the network only when it is taken (besideOn).
 func (d *Daemon) warpReady(e *warp.Engine) {
+	if e == warp.Probe {
+		// A test's engine: what worked for it is not how WARP runs here.
+		return
+	}
 	if e == warp.Via {
 		// A race picks the winner itself (settleRace).
 		if !warpActive.Load() && !warpRacing.Load() && warpAlways(d.config().Network) {

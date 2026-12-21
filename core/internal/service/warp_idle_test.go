@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,22 +19,25 @@ import (
 
 // fakeWarp makes this test binary stand in for the WARP engine: "ready"
 // has a tunnel and keeps it; "drop" loses it a moment later; "plain" and
-// "via" have one only directly or only through Mozilla.
+// "via" have one only directly or only through Mozilla; "wg" only with
+// WireGuard.
 const fakeWarp = "ARMAN_VPN_TEST_FAKE_WARP"
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakeWarp); mode != "" {
-		bind, via := "", false
+		bind, via, wg := "", false, false
 		for i, a := range os.Args[:len(os.Args)-1] {
 			switch a {
 			case "--bind":
 				bind = os.Args[i+1]
 			case "--upstream":
 				via = true
+			case "--wg":
+				wg = true
 			}
 		}
 		// "plain": a tunnel only directly; "via": only through Mozilla.
-		if mode == "plain" && via || mode == "via" && !via {
+		if mode == "plain" && via || mode == "via" && !via || mode == "wg" && !wg {
 			time.Sleep(time.Minute)
 			os.Exit(0)
 		}
@@ -265,7 +271,7 @@ func warpOff(t *testing.T) *Daemon {
 	d := startFakeWarp(t, "ready", time.Minute)
 	warp.Default.Stop()
 	warpActive.Store(false)
-	t.Cleanup(func() { warp.SetGool(false) })
+	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque) })
 	d.cfg.Network.WarpEnabled = true
 	return d
 }
@@ -301,7 +307,7 @@ func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	d := warpOff(t)
 	here := d.operator(context.Background()).key
 	d.noteWarpNeeded(here)
-	warp.SetGool(false)
+	warp.SetProtocol(warp.ProtocolMasque)
 	n := d.cfg.Network
 	n.WarpGool = true
 	if err := configureAPIRelay(n); err != nil {
@@ -500,7 +506,7 @@ func TestBlockedDirectlyConnectsThroughWarpFirst(t *testing.T) {
 // same settings again leave a running engine alone.
 func TestWarpSNISavedWithGool(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
-	t.Cleanup(func() { warp.SetGool(false); evasion.SetCustomSNI("") })
+	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque); evasion.SetCustomSNI("") })
 	n := d.cfg.Network
 	n.WarpGool, n.WarpSNI = true, "chatgpt.com"
 	if err := configureAPIRelay(n); err != nil {
@@ -541,10 +547,10 @@ func TestWarpStatusAlways(t *testing.T) {
 // WARP alone waits for the ways its engine really tries: gool goes without
 // the IPv6 one, so it waits one way less.
 func TestWarpLadderWaitCountsTheEngineWays(t *testing.T) {
-	t.Cleanup(func() { warp.SetGool(false) })
-	warp.SetGool(false)
+	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque) })
+	warp.SetProtocol(warp.ProtocolMasque)
 	plain := warpLadderWait()
-	warp.SetGool(true)
+	warp.SetProtocol(warp.ProtocolGool)
 	if got, want := warpLadderWait(), plain*5/6; got != want {
 		t.Fatalf("gool waits %s, want %s (plain %s)", got, want, plain)
 	}
@@ -603,5 +609,59 @@ func TestWarpNeededKeptOnUnknownNetwork(t *testing.T) {
 	d.networkChange(true)
 	if d.warpNeededRecently("") {
 		t.Fatal("the next network inherited WARP needed")
+	}
+}
+
+// The WireGuard test, while WARP runs on MASQUE, starts an engine of its
+// own with --wg and stops it after, leaving the running one as it is; a
+// protocol it does not know is refused.
+func TestWireGuardTestLeavesTheRunningEngine(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	oldWait := warpReadyWait
+	warpReadyWait = 3 * time.Second
+	t.Cleanup(func() { warpReadyWait = oldWait; warp.Probe.Stop() })
+	running := warp.Default.Address()
+	t.Setenv(fakeWarp, "wg") // a tunnel for an engine started with --wg alone
+	s := &dashboardServer{d: d}
+	rec := httptest.NewRecorder()
+	s.handleWarpTest(rec, httptest.NewRequest(http.MethodPost, "/api/warp/test", strings.NewReader(`{"protocol":"wg"}`)))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "did not connect in time") {
+		t.Fatalf("answer %d %s", rec.Code, rec.Body.String())
+	}
+	if warp.Default.Address() != running || !warp.Default.Ready() {
+		t.Fatal("the WireGuard test changed the running engine")
+	}
+	if warp.Probe.Address() != "" {
+		t.Fatal("the test's engine kept running")
+	}
+	rec = httptest.NewRecorder()
+	s.handleWarpTest(rec, httptest.NewRequest(http.MethodPost, "/api/warp/test", strings.NewReader(`{"protocol":"quic"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown protocol answered %d", rec.Code)
+	}
+}
+
+// A saved switch to WireGuard stops the MASQUE engine that runs (it would
+// keep carrying on MASQUE), and saving the same settings again leaves the
+// engine started on WireGuard running.
+func TestWireGuardSaveStopsTheMasqueEngine(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque) })
+	n := d.cfg.Network
+	n.WarpProtocol = config.WarpProtocolWG
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if warp.Default.Address() != "" || warpActive.Load() {
+		t.Fatal("the MASQUE engine kept running")
+	}
+	if _, err := warp.Default.StartWith(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if warp.Default.Address() == "" || warp.Protocol() != warp.ProtocolWG {
+		t.Fatalf("unchanged settings stopped the engine, protocol %q", warp.Protocol())
 	}
 }

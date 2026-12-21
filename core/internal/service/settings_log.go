@@ -68,7 +68,7 @@ func settingsSummary(cfg config.Config) string {
 	}
 
 	return fmt.Sprintf("location=%s transport=%s ip=%s fragment=%s sni_spoof=%s edge=%s relay=%s shared_relay=%s ech=%s"+
-		" warp=%s upstream_proxy=%s dns=%s dns_fallback=%s routing=%s mode=%s mtu=%d quic=%s",
+		" warp=%s warp_protocol=%s upstream_proxy=%s dns=%s dns_fallback=%s routing=%s mode=%s mtu=%d quic=%s",
 		orDefault(cfg.Proxy.Country, "auto"),
 		orDefault(cfg.Proxy.Transport, "h2"),
 		orDefault(cfg.Proxy.IPVersion, "auto"),
@@ -79,6 +79,7 @@ func settingsSummary(cfg config.Config) string {
 		onOff(n.SharedRelayInUse()),
 		orDefault(n.APIRelayECH, "on"),
 		warpMode,
+		warpProtocol(n),
 		upstream,
 		dns,
 		onOff(cfg.DNS.FallbackToSystem || len(cfg.DNS.Servers) == 0),

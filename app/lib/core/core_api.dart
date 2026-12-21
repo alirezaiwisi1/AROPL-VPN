@@ -249,9 +249,12 @@ class CoreApi {
 
   Future<void> clearWarpLog() => _json('POST', '/api/warp/clear', const {});
 
-  /// Sends one request through WARP, starting it for the test if needed.
-  Future<WarpTest> warpTest() async => WarpTest.fromJson(
-    await _json('POST', '/api/warp/test', const {}, _slowest),
+  /// Sends one request through WARP, starting it for the test if needed;
+  /// [protocol] `wg` tests WireGuard, however WARP runs now.
+  Future<WarpTest> warpTest({String protocol = ''}) async => WarpTest.fromJson(
+    await _json('POST', '/api/warp/test', {
+      if (protocol.isNotEmpty) 'protocol': protocol,
+    }, _slowest),
   );
 
   /// Measures the delay again; [status] shows it.

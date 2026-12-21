@@ -372,6 +372,10 @@ type Network struct {
 	// the MASQUE tunnel (the engine's gool), so Cloudflare gives it an exit
 	// outside the user's country. Slower; off by default.
 	WarpGool bool `json:"warp_gool,omitempty"`
+	// WarpProtocol is how the WARP engine reaches WARP: WarpProtocolMasque
+	// (empty too) or WarpProtocolWG (WireGuard, UDP). Gool is WarpGool, and
+	// goes with MASQUE only.
+	WarpProtocol string `json:"warp_protocol,omitempty"`
 	// WarpSNI, when set, is a server name the WARP engine's MASQUE
 	// handshake puts in its ClientHello, tried before its own ways
 	// (evasion.SetCustomSNI): one the network lets through, such as
@@ -791,6 +795,10 @@ const (
 	WarpPathAuto    = "auto"
 	WarpPathDirect  = "direct"
 	WarpPathMozilla = "mozilla"
+
+	// The network.warp_protocol choices.
+	WarpProtocolMasque = "masque"
+	WarpProtocolWG     = "wg"
 )
 
 // The network.api_relay_ech choices.
@@ -905,6 +913,14 @@ func (c Config) Validate() error {
 	}
 	if s := c.Network.WarpSNI; s != "" && !evasion.ValidSNI(s) {
 		return fmt.Errorf("network.warp_sni: %q is not a host name such as chatgpt.com (letters, digits, dots and hyphens; no scheme, port or space)", s)
+	}
+	switch c.Network.WarpProtocol {
+	case "", WarpProtocolMasque, WarpProtocolWG:
+	default:
+		return fmt.Errorf("network.warp_protocol: %q is not masque or wg", c.Network.WarpProtocol)
+	}
+	if c.Network.WarpProtocol == WarpProtocolWG && c.Network.WarpGool {
+		return errors.New("network.warp_gool goes with MASQUE: it cannot be on with network.warp_protocol wg")
 	}
 	if s := c.Network.SNISpoofName; s != "" && (!evasion.ValidSNI(s) || net.ParseIP(s) != nil) {
 		return fmt.Errorf("network.sni_spoof_name: %q is not a host name such as chatgpt.com", s)

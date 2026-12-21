@@ -28,9 +28,6 @@ class WarpDetails extends StatefulWidget {
 class _WarpDetailsState extends State<WarpDetails> {
   WarpInfo? _info;
   Timer? _timer;
-  bool _testing = false;
-  WarpTest? _test;
-  String _testError = '';
 
   @override
   void initState() {
@@ -54,22 +51,6 @@ class _WarpDetailsState extends State<WarpDetails> {
     }
   }
 
-  Future<void> _runTest() async {
-    setState(() {
-      _testing = true;
-      _test = null;
-      _testError = '';
-    });
-    try {
-      final result = await widget.core.call((api) => api.warpTest());
-      if (mounted) setState(() => _test = result);
-    } catch (e) {
-      if (mounted) setState(() => _testError = '$e');
-    } finally {
-      if (mounted) setState(() => _testing = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -83,40 +64,13 @@ class _WarpDetailsState extends State<WarpDetails> {
       );
     }
     final exit = widget.core.status?.exit;
-    final test = _test;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (info.on || info.only) ...[
           _Path(info: info, exit: info.active ? exit : null),
           const SizedBox(height: 14),
-          FilledButton.tonalIcon(
-            onPressed: _testing ? null : _runTest,
-            icon: _testing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.speed_rounded),
-            label: Text(_testing ? l.warpTesting : l.warpTest),
-          ),
-          if (test != null && test.ok) ...[
-            const SizedBox(height: 12),
-            // Where WARP itself comes out: usually Cloudflare's Iranian
-            // address, which services that block Iran refuse; the traffic
-            // then goes on to Mozilla, whose exit the path shows.
-            _WarpExitCard(test: test),
-          ] else if (test != null || _testError.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            _StateCard(
-              icon: Icons.error_outline_rounded,
-              title: l.warpTestFailed,
-              // Why, in the core's few English words.
-              detail: test?.error.isNotEmpty == true ? test!.error : _testError,
-              tone: _Tone.bad,
-            ),
-          ],
+          WarpTestButton(core: widget.core),
           if (info.lines.isNotEmpty) ...[
             const SizedBox(height: 14),
             _Log(
@@ -129,6 +83,82 @@ class _WarpDetailsState extends State<WarpDetails> {
               },
             ),
           ],
+        ],
+      ],
+    );
+  }
+}
+
+/// The WARP test: a button that sends one request through WARP, and where
+/// it came out or why it did not. [protocol] `wg` tests WireGuard however
+/// WARP runs now (the WireGuard box's test, the same in every other way).
+class WarpTestButton extends StatefulWidget {
+  const WarpTestButton({super.key, required this.core, this.protocol = ''});
+
+  final CoreController core;
+  final String protocol;
+
+  @override
+  State<WarpTestButton> createState() => _WarpTestButtonState();
+}
+
+class _WarpTestButtonState extends State<WarpTestButton> {
+  bool _testing = false;
+  WarpTest? _test;
+  String _testError = '';
+
+  Future<void> _runTest() async {
+    setState(() {
+      _testing = true;
+      _test = null;
+      _testError = '';
+    });
+    try {
+      final result = await widget.core.call(
+        (api) => api.warpTest(protocol: widget.protocol),
+      );
+      if (mounted) setState(() => _test = result);
+    } catch (e) {
+      if (mounted) setState(() => _testError = '$e');
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final test = _test;
+    final label = widget.protocol == 'wg' ? l.wireGuardTest : l.warpTest;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FilledButton.tonalIcon(
+          onPressed: _testing ? null : _runTest,
+          icon: _testing
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.speed_rounded),
+          label: Text(_testing ? l.warpTesting : label),
+        ),
+        if (test != null && test.ok) ...[
+          const SizedBox(height: 12),
+          // Where WARP itself comes out: usually Cloudflare's Iranian
+          // address, which services that block Iran refuse; the traffic
+          // then goes on to Mozilla, whose exit the path shows.
+          _WarpExitCard(test: test),
+        ] else if (test != null || _testError.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _StateCard(
+            icon: Icons.error_outline_rounded,
+            title: l.warpTestFailed,
+            // Why, in the core's few English words.
+            detail: test?.error.isNotEmpty == true ? test!.error : _testError,
+            tone: _Tone.bad,
+          ),
         ],
       ],
     );

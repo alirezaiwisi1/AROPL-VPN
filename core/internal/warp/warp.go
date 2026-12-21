@@ -75,24 +75,62 @@ var restartSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.S
 // on a connected network): longer at the end, as each round scans for minutes.
 var roundSteps = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
 
-// gool is network.warp_gool: WARP's exit through a second, WireGuard, hop
-// inside the MASQUE tunnel ("--gool"), so it is not in the user's country.
-var gool atomic.Bool
+// The protocols the engine reaches WARP with: network.warp_protocol, with
+// network.warp_gool for gool.
+const (
+	// ProtocolMasque is MASQUE over HTTP/2 (TCP), the default.
+	ProtocolMasque = "masque"
+	// ProtocolWG is WireGuard ("--wg", UDP), which some networks let
+	// through where they cut MASQUE.
+	ProtocolWG = "wg"
+	// ProtocolGool sends WARP's exit through a second, WireGuard, hop inside
+	// the MASQUE tunnel ("--gool"), so it is not in the user's country.
+	ProtocolGool = "gool"
+)
 
-// SetGool sets whether the engine runs gool from its next start, and
-// reports whether that changed.
-func SetGool(on bool) bool { return gool.Swap(on) != on }
+// protocol is the one Default and Via take at their next start; nil is
+// ProtocolMasque.
+var protocol atomic.Pointer[string]
 
-// engineArgs are the engine's arguments for a run the way w on addr.
-func engineArgs(addr string, w evasion.Tunnel) []string {
-	// HTTP/2 over TCP: networks that block Mozilla's servers tend to block
-	// QUIC too. Gool's outer hop is MASQUE, so --h2 and the way's own
-	// arguments still apply to it.
-	proto := "--masque"
-	if gool.Load() {
-		proto = "--gool"
+// Protocol is the protocol the engine takes at its next start.
+func Protocol() string {
+	if p := protocol.Load(); p != nil {
+		return *p
 	}
-	return append([]string{proto, "--h2", "--bind", addr}, w.Args...)
+	return ProtocolMasque
+}
+
+// SetProtocol sets the protocol for the engine's next start (an unknown
+// name is MASQUE), and reports whether that changed: a running engine keeps
+// its own until it is started again.
+func SetProtocol(name string) bool {
+	switch name {
+	case ProtocolWG, ProtocolGool:
+	default:
+		name = ProtocolMasque
+	}
+	old := protocol.Swap(&name)
+	if old == nil {
+		return name != ProtocolMasque
+	}
+	return *old != name
+}
+
+// engineArgs are the engine's arguments for a run of proto the way w on
+// addr.
+func engineArgs(addr string, w evasion.Tunnel, proto string) []string {
+	switch proto {
+	case ProtocolWG:
+		// WireGuard runs on UDP: --h2 is MASQUE's transport, not its.
+		return append([]string{"--wg", "--bind", addr}, w.Args...)
+	case ProtocolGool:
+		// Gool's outer hop is MASQUE, so --h2 and the way's own arguments
+		// still apply to it.
+		return append([]string{"--gool", "--h2", "--bind", addr}, w.Args...)
+	}
+	// HTTP/2 over TCP: networks that block Mozilla's servers tend to block
+	// QUIC too.
+	return append([]string{"--masque", "--h2", "--bind", addr}, w.Args...)
 }
 
 // DefaultPort is the engine's SOCKS5 port when it is free; another free
@@ -138,6 +176,8 @@ type Engine struct {
 	// the one it runs with now.
 	ways atomic.Pointer[[]evasion.Tunnel]
 	way  atomic.Int32
+	// proto is the protocol this run of the engine has (guarded by mu).
+	proto string
 
 	// info is what the engine's log said of its tunnel, and its last
 	// lines (guarded by infoMu).
@@ -227,6 +267,10 @@ var Default = &Engine{}
 // Telegram calls switch may race the two ways (service.raceWarp).
 var Via = &Engine{}
 
+// Probe is an engine run for a test alone (StartProtocol), on another
+// protocol than Default's, so the test leaves the running engine as it is.
+var Probe = &Engine{}
+
 // onReady runs, in its own goroutine, each time the engine has a tunnel
 // (SetOnReady).
 var onReady atomic.Pointer[func(*Engine)]
@@ -264,7 +308,12 @@ func (e *Engine) Start(dir string) (string, error) { return e.StartWith(dir, "")
 // next ways when no gateway answers. The engine is restarted when it
 // exits, until Stop.
 func (e *Engine) StartWith(dir, first string) (string, error) {
-	return e.start(dir, first, "")
+	return e.start(dir, first, "", Protocol())
+}
+
+// StartProtocol is StartWith the first way of proto, whatever Protocol is.
+func (e *Engine) StartProtocol(dir, proto string) (string, error) {
+	return e.start(dir, "", "", proto)
 }
 
 // ViaMozilla is the way of StartVia.
@@ -274,13 +323,18 @@ const ViaMozilla = evasion.ViaMozilla
 // the SOCKS5 proxy upstream (the core's own to Mozilla, never routed, so no
 // loop). A run started the other way is stopped first.
 func (e *Engine) StartVia(dir, upstream string) (string, error) {
-	return e.start(dir, "", upstream)
+	proto := Protocol()
+	if proto == ProtocolWG {
+		// WireGuard is UDP, and the proxy to Mozilla carries TCP alone.
+		proto = ProtocolMasque
+	}
+	return e.start(dir, "", upstream, proto)
 }
 
-func (e *Engine) start(dir, first, upstream string) (string, error) {
+func (e *Engine) start(dir, first, upstream, proto string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.cancel != nil && e.dir == dir && (e.Way() == ViaMozilla) == (upstream != "") {
+	if e.cancel != nil && e.dir == dir && e.proto == proto && (e.Way() == ViaMozilla) == (upstream != "") {
 		return e.addr, nil
 	}
 	if e.cancel != nil {
@@ -300,33 +354,40 @@ func (e *Engine) start(dir, first, upstream string) (string, error) {
 		return "", err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	e.dir, e.addr, e.cancel = dir, addr, cancel
+	e.dir, e.addr, e.cancel, e.proto = dir, addr, cancel, proto
 	e.done = make(chan struct{})
 	e.ready.Store(false)
 	e.lostAt.Store(time.Now().UnixNano())
-	ways := Ways()
+	ways := waysFor(proto)
 	if upstream != "" {
 		ways = []evasion.Tunnel{{Name: ViaMozilla, Args: []string{"--upstream", "socks5://" + upstream}}}
 	}
 	start := wayIndex(ways, first)
 	e.ways.Store(&ways)
 	e.way.Store(int32(start))
-	go e.supervise(ctx, bin, dir, addr, ways, start, e.done)
+	go e.supervise(ctx, bin, dir, addr, proto, ways, start, e.done)
 	if upstream != "" {
-		logx.Info("WARP through Mozilla: starting the engine socks=%s transport=MASQUE over HTTP/2 (TCP) upstream=socks5://%s", addr, upstream)
+		logx.Info("WARP through Mozilla: starting the engine socks=%s protocol=%s upstream=socks5://%s", addr, proto, upstream)
 	} else if start > 0 {
-		logx.Info("WARP: starting the engine socks=%s way=%s", addr, ways[start].Name)
+		logx.Info("WARP: starting the engine socks=%s protocol=%s way=%s", addr, proto, ways[start].Name)
 	} else {
-		logx.Info("WARP: starting the engine socks=%s", addr)
+		logx.Info("WARP: starting the engine socks=%s protocol=%s", addr, proto)
 	}
 	return addr, nil
 }
 
-// Ways are the ways the engine tries at its next start: evasion.Tunnels,
-// without IPv6 for gool.
-func Ways() []evasion.Tunnel {
+// Ways are the ways the engine tries at its next start (waysFor Protocol).
+func Ways() []evasion.Tunnel { return waysFor(Protocol()) }
+
+// waysFor are the ways a run of proto tries: evasion.Tunnels, without IPv6
+// for gool; the engine's own way and IPv6 alone for WireGuard, as the
+// others are MASQUE's (its fragment and server name).
+func waysFor(proto string) []evasion.Tunnel {
+	if proto == ProtocolWG {
+		return []evasion.Tunnel{{Name: "plain"}, {Name: evasion.IPv6, Args: []string{"-6"}}}
+	}
 	ways := evasion.Tunnels()
-	if gool.Load() {
+	if proto == ProtocolGool {
 		// shortcut: gool with -6 is untried, so gool goes without the IPv6 way; add it back once seen working.
 		ways = slices.DeleteFunc(ways, func(w evasion.Tunnel) bool { return w.Name == evasion.IPv6 })
 	}
@@ -346,7 +407,7 @@ func (e *Engine) stopLocked() {
 	}
 	e.cancel()
 	<-e.done
-	e.cancel, e.addr, e.dir = nil, "", ""
+	e.cancel, e.addr, e.dir, e.proto = nil, "", "", ""
 	e.setReady(false)
 	logx.Info("WARP: engine stopped")
 }
@@ -408,7 +469,7 @@ func (e *Engine) WaitReady(ctx context.Context) error {
 // supervise runs the engine, again after each exit, until ctx ends. When
 // no gateway answers one way, the next way is tried at once; when none
 // answers any way, the round starts again after a wait.
-func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []evasion.Tunnel, way int, done chan struct{}) {
+func (e *Engine) supervise(ctx context.Context, bin, dir, addr, proto string, ways []evasion.Tunnel, way int, done chan struct{}) {
 	defer close(done)
 	tried := 0  // ways tried in this round without a gateway
 	rounds := 0 // rounds in a row in which no way found a gateway
@@ -423,7 +484,7 @@ func (e *Engine) supervise(ctx context.Context, bin, dir, addr string, ways []ev
 		e.way.Store(int32(way))
 		started := time.Now()
 		lost := networkLost.Load()
-		end, err := e.run(ctx, bin, dir, addr, ways[way])
+		end, err := e.run(ctx, bin, dir, addr, proto, ways[way])
 		e.setReady(false)
 		if ctx.Err() != nil {
 			return
@@ -529,10 +590,10 @@ const engineExitWait = 2 * time.Second
 
 // run runs the engine once, the way w, and returns when it exits, or once
 // a scan found no gateway that answers (which ends it).
-func (e *Engine) run(ctx context.Context, bin, dir, addr string, w evasion.Tunnel) (runEnd, error) {
+func (e *Engine) run(ctx context.Context, bin, dir, addr, proto string, w evasion.Tunnel) (runEnd, error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, bin, engineArgs(addr, w)...)
+	cmd := exec.CommandContext(runCtx, bin, engineArgs(addr, w, proto)...)
 	cmd.Dir = dir
 	cmd.Env = engineEnv(bin, append(append([]string{}, engineTuning...), w.Env...)...)
 	hideWindow(cmd)

@@ -77,6 +77,18 @@ var lastWarpOnly, lastWarpAlways atomic.Bool
 // come from one call.
 var apiRelayMu sync.Mutex
 
+// warpProtocol is the protocol the WARP engine runs for n: gool when
+// network.warp_gool is on, else network.warp_protocol.
+func warpProtocol(n config.Network) string {
+	switch {
+	case n.WarpGool:
+		return warp.ProtocolGool
+	case n.WarpProtocol == config.WarpProtocolWG:
+		return warp.ProtocolWG
+	}
+	return warp.ProtocolMasque
+}
+
 func configureAPIRelay(n config.Network) error {
 	apiRelayMu.Lock()
 	defer apiRelayMu.Unlock()
@@ -96,9 +108,10 @@ func configureAPIRelay(n config.Network) error {
 		// at once when the direct connection does not get through.
 		warpActive.Store(false)
 	}
-	if gool, sni := warp.SetGool(n.WarpGool), evasion.SetCustomSNI(n.WarpSNI); gool || sni {
+	if proto, sni := warp.SetProtocol(warpProtocol(n)), evasion.SetCustomSNI(n.WarpSNI); proto || sni {
 		// A running engine keeps its arguments and ways: the next
-		// connection starts it again with gool or without, and with the
+		// connection starts it again on the new protocol (a MASQUE engine
+		// left running beside WireGuard would keep carrying), and with the
 		// user's server name or without.
 		warpActive.Store(false)
 		warp.Default.Stop()
