@@ -209,6 +209,8 @@ func (s *dashboardServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 // screen.
 func (d *Daemon) StatusView() (StatusView, error) {
 	cfg := d.config()
+	// Read before d.mu: the network's name reads the system's routes.
+	networkMethod := workedMethod(d.paths.Methods, methodNetwork())
 	d.mu.Lock()
 	view := StatusView{State: d.state, LastTest: d.lastTest, DataDir: d.paths.Dir, Threshold: cfg.Accounts.SwitchThresholdPercent}
 	view.DNS = dnsDescription(cfg.DNS)
@@ -225,7 +227,7 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.UpstreamProxy = cfg.Network.UpstreamProxyInUse()
 	view.Warp = warpStatus(cfg.Network)
 	view.Method = methodOf(cfg)
-	view.NetworkMethod = workedMethod(d.paths.Methods, methodNetwork())
+	view.NetworkMethod = networkMethod
 	if code := strings.ToUpper(cfg.Proxy.Country); len(code) == 2 {
 		view.SelectionName = d.countryNameLocked(code)
 	}
