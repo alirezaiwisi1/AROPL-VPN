@@ -773,10 +773,10 @@ func (d *Daemon) autoTest(engine *proxyEngine, why string) {
 }
 
 // keepTest records result, a test of engine, while engine is the one
-// running, and its public IP, which it returns; a passing one keeps, for the network, the
-// route engine runs on (what the home panel puts on there next time): the
-// settings may already be on another route, which engine has not
-// restarted on yet.
+// running, and its public IP, which it returns. A passing one keeps, for
+// the network, the route engine runs on (what the home panel puts on there
+// next time): the settings may already be on another route, which engine
+// has not restarted on yet.
 func (d *Daemon) keepTest(engine *proxyEngine, result proxy.ConnectionTestResult) proxy.ExitProbeResult {
 	exit := result.Exit()
 	worked := ""

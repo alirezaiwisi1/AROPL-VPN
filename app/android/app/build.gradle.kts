@@ -102,8 +102,8 @@ androidComponents {
     finalizeDsl { it.externalNativeBuild.cmake.path = null }
     // Each APK's versionCode: 100000 + build number × 10 + its ABI's digit,
     // 0 for the universal APK (no ABI filter), 1 armeabi-v7a, 2 arm64-v8a,
-    // 4 x86_64 (Flutter's own ABI numbers). For 1.0.38+291: universal
-    // 102910, armeabi-v7a 102911, arm64-v8a 102912, x86_64 102914.
+    // 4 x86_64 (Flutter's own ABI numbers). For 1.0.38+292: universal
+    // 102920, armeabi-v7a 102921, arm64-v8a 102922, x86_64 102924.
     // - Every one is above the codes shipped before (universal 9000 + build
     //   up to 9284, split 1000 × ABI + build up to 4284), so a phone with the
     //   universal APK installed updates to its own processor's APK.
