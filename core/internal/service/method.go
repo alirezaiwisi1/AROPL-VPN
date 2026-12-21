@@ -41,8 +41,11 @@ const (
 type routeMethod struct {
 	id        string
 	available func() bool // nil: always
-	is        func(config.Network) bool
-	set       func(*config.Config)
+	// alone: never Mozilla, so the traffic leaves where WARP does; the
+	// app asks before a pick by hand.
+	alone bool
+	is    func(config.Network) bool
+	set   func(*config.Config)
 }
 
 type routeOption struct {
@@ -71,12 +74,14 @@ var methods = []routeMethod{
 	{
 		id:        methodWarpOnly,
 		available: warp.Available,
+		alone:     true,
 		is:        func(n config.Network) bool { return n.WarpOnly && n.WarpProtocol != config.WarpProtocolWG },
 		set:       func(c *config.Config) { c.Network.WarpOnly, c.Network.WarpProtocol = true, "" },
 	},
 	{
 		id:        methodWGOnly,
 		available: warp.Available,
+		alone:     true,
 		is:        func(n config.Network) bool { return n.WarpOnly && n.WarpProtocol == config.WarpProtocolWG },
 		set: func(c *config.Config) {
 			// Gool's outer hop is MASQUE: not with WireGuard.
@@ -288,6 +293,8 @@ func withRoute(cfg config.Config, route string) (config.Config, bool) {
 type methodChoice struct {
 	ID string `json:"id"`
 	On bool   `json:"on,omitempty"`
+	// Alone: a way that never reaches Mozilla (routeMethod.alone).
+	Alone bool `json:"alone,omitempty"`
 	// Idle: saved but doing nothing now (WARP while an upstream proxy is
 	// in use).
 	Idle bool `json:"idle,omitempty"`
@@ -299,7 +306,7 @@ func methodChoices(cfg config.Config) (ways, options []methodChoice) {
 	method := methodOf(cfg)
 	for _, m := range methods {
 		if availableNow(m.available) {
-			ways = append(ways, methodChoice{ID: m.id, On: m.id == method})
+			ways = append(ways, methodChoice{ID: m.id, On: m.id == method, Alone: m.alone})
 		}
 	}
 	proxied := cfg.Network.UpstreamProxyInUse() != ""

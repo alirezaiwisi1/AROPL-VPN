@@ -166,7 +166,7 @@ class FakeApi implements CoreApi {
       'network_method': networkMethod,
       'methods': [
         for (final w in ['mozilla', 'warp-only', 'wg-only'])
-          {'id': w, 'on': w == route.split('+').first},
+          {'id': w, 'on': w == route.split('+').first, 'alone': w != 'mozilla'},
       ],
       'method_options': [
         if (route.startsWith('mozilla')) ...[

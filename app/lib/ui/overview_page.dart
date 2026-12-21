@@ -1894,21 +1894,19 @@ class _MethodPanelState extends State<_MethodPanel> {
 
   /// A pick by hand: the network's remembered route is not put back over
   /// it. WARP alone, which leaves Mozilla out, after a confirmation.
-  Future<void> _pickWay(String id) async {
-    final s = widget.status;
-    if (_warpAlone(id) && !_warpAlone(s.method)) {
+  Future<void> _pickWay(MethodChoice way) async {
+    final now = widget.status.methods.where((m) => m.on);
+    if (way.alone && !now.any((m) => m.alone)) {
       if (!await confirmWarpOnly(context) || !mounted) return;
     }
     _preselection.pickedByHand(widget.status);
-    await _run(() => widget.core.setMethod(id));
+    await _run(() => widget.core.setMethod(way.id));
   }
 
   Future<void> _setOption(String id, bool on) async {
     _preselection.pickedByHand(widget.status);
     await _run(() => widget.core.setMethodOption(id, on));
   }
-
-  static bool _warpAlone(String way) => way == 'warp-only' || way == 'wg-only';
 
   @override
   Widget build(BuildContext context) {
@@ -1961,7 +1959,7 @@ class _MethodPanelState extends State<_MethodPanel> {
             ),
             child: InkWell(
               customBorder: const StadiumBorder(),
-              onTap: !enabled || way.on ? null : () => _pickWay(way.id),
+              onTap: !enabled || way.on ? null : () => _pickWay(way),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 6,

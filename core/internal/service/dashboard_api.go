@@ -772,6 +772,29 @@ func (d *Daemon) autoTest(engine *proxyEngine, why string) {
 	d.runConnectionTest(engine, controller, why)
 }
 
+// keepTest records result, a test of engine, while engine is the one
+// running, and its public IP, which it returns; a passing one keeps, for the network, the
+// route engine runs on (what the home panel puts on there next time): the
+// settings may already be on another route, which engine has not
+// restarted on yet.
+func (d *Daemon) keepTest(engine *proxyEngine, result proxy.ConnectionTestResult) proxy.ExitProbeResult {
+	exit := result.Exit()
+	worked := ""
+	d.mu.Lock()
+	if d.engine == engine && !d.off {
+		d.lastTest = &result
+		if result.OK {
+			worked = routeOf(engine.cfg)
+		}
+		if exit.IP() != "" {
+			d.exit = &exit
+		}
+	}
+	d.mu.Unlock()
+	noteMethod(d.paths.Methods, methodNetwork(), worked)
+	return exit
+}
+
 // exitCheckTimeout and connectTimeout are config.ExitCheckTimeout and
 // config.ConnectTimeout; tests change them (0 skips the public IP check).
 var (
@@ -808,21 +831,7 @@ func (d *Daemon) runConnectionTest(engine *proxyEngine, controller *proxy.Contro
 	if !result.OK {
 		result.ErrorCode = checkedFailure(result.ErrorCode)
 	}
-	exit := result.Exit()
-	worked := ""
-	d.mu.Lock()
-	if d.engine == engine && !d.off {
-		d.lastTest = &result
-		if result.OK {
-			worked = routeOf(d.cfg)
-		}
-		if exit.IP() != "" {
-			d.exit = &exit
-		}
-	}
-	d.mu.Unlock()
-	// What the home panel offers first on this network next time.
-	noteMethod(d.paths.Methods, methodNetwork(), worked)
+	exit := d.keepTest(engine, result)
 	if !result.OK {
 		logx.Warn("connection test failed reason=%s err=%s", why, result.Error)
 		return result

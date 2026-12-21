@@ -19,7 +19,8 @@ CoreStatus status({
   'confirmed': confirmed,
   'network_changed_at': ?changedAt,
   'methods': [
-    for (final w in ways) {'id': w, 'on': w == route.split('+').first},
+    for (final w in ways)
+      {'id': w, 'on': w == route.split('+').first, 'alone': w != 'mozilla'},
   ],
   'method_options': [
     {'id': 'warp-fallback', 'on': true},
@@ -125,6 +126,7 @@ void main() {
     expect(s.networkMethod, 'wg-only');
     expect([for (final m in s.methods) m.id], _ways);
     expect(s.methods.first.on, isTrue);
+    expect([for (final m in s.methods) m.alone], [false, true, true]);
     expect(
       [for (final o in s.methodOptions) (o.id, o.on)],
       [('warp-fallback', true), ('h3', false)],

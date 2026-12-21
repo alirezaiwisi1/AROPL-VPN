@@ -806,12 +806,18 @@ class BackupImported {
 /// One of the quick control panel's ways or the box's switches
 /// (core: methodChoice).
 class MethodChoice {
-  const MethodChoice(this.id, {this.on = false, this.idle = false});
+  const MethodChoice(
+    this.id, {
+    this.on = false,
+    this.idle = false,
+    this.alone = false,
+  });
 
   MethodChoice.fromJson(Map<String, Object?> j)
     : id = _str(j['id']),
       on = _bool(j['on']),
-      idle = _bool(j['idle']);
+      idle = _bool(j['idle']),
+      alone = _bool(j['alone']);
 
   static List<MethodChoice> _list(Object? v) => [
     if (v is List)
@@ -824,4 +830,7 @@ class MethodChoice {
 
   /// Saved but doing nothing now (WARP while an upstream proxy is in use).
   final bool idle;
+
+  /// A way that never reaches Mozilla (WARP alone): asked before a pick.
+  final bool alone;
 }

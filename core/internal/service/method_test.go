@@ -10,6 +10,7 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
+	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
 
@@ -64,6 +65,13 @@ func TestRoutesReadBack(t *testing.T) {
 	}
 	if _, ok := withMethod(config.Default(), "tor"); ok {
 		t.Fatal("an unknown method was taken")
+	}
+	// The ways that leave Mozilla out say so: the app asks before them.
+	ways, _ := methodChoices(config.Default())
+	for _, w := range ways {
+		if alone, _ := withMethod(config.Default(), w.ID); w.Alone != alone.Network.WarpOnly {
+			t.Errorf("%s alone=%t", w.ID, w.Alone)
+		}
 	}
 }
 
@@ -126,7 +134,7 @@ func TestWithRouteRefuses(t *testing.T) {
 		t.Fatal("WARP taken without the engine")
 	}
 	ways, options := methodChoices(config.Default())
-	if len(ways) != 1 || ways[0].ID != methodMozilla || !ways[0].On {
+	if len(ways) != 1 || ways[0].ID != methodMozilla || !ways[0].On || ways[0].Alone {
 		t.Fatalf("ways without the engine: %+v", ways)
 	}
 	for _, o := range options {
@@ -234,5 +242,32 @@ func TestHandleMethod(t *testing.T) {
 	}
 	if code := post(`{"method":"mozilla"}`); code != http.StatusOK || routeOf(d.config()) != "mozilla+h3" {
 		t.Fatalf("refusals changed the route to %q", routeOf(d.config()))
+	}
+}
+
+// A passing test keeps, for the network, the route the engine runs on, not
+// one the settings moved to before the engine restarted on it: that one
+// has not connected yet. A test of an engine no longer running keeps none.
+func TestPassingTestRemembersTheEnginesRoute(t *testing.T) {
+	d := newTestDaemon(t)
+	netstate.SetIdentity("wifi:route-test")
+	t.Cleanup(func() { netstate.SetIdentity("") })
+	running := config.Default()
+	engine := &proxyEngine{cfg: running}
+	d.mu.Lock()
+	d.engine = engine
+	d.cfg.Proxy.Transport = "h3" // saved; the restart has not come yet
+	d.mu.Unlock()
+	if routeOf(d.config()) == routeOf(running) {
+		t.Fatal("the settings did not move to another route")
+	}
+	d.keepTest(engine, proxy.ConnectionTestResult{OK: true})
+	if got := workedMethod(d.paths.Methods, "wifi:route-test"); got != routeOf(running) {
+		t.Fatalf("remembered %q, want the engine's %q", got, routeOf(running))
+	}
+	old := &proxyEngine{cfg: d.config()}
+	d.keepTest(old, proxy.ConnectionTestResult{OK: true})
+	if got := workedMethod(d.paths.Methods, "wifi:route-test"); got != routeOf(running) {
+		t.Fatalf("an old engine's test kept %q", got)
 	}
 }
