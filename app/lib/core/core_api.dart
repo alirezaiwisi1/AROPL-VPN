@@ -257,6 +257,11 @@ class CoreApi {
     }, _slowest),
   );
 
+  /// Sets the connection method the home screen's panel picked
+  /// (`POST /api/method`); the core restarts the proxy on it.
+  Future<void> setMethod(String method) =>
+      _json('POST', '/api/method', {'method': method}, _slow);
+
   /// Measures the delay again; [status] shows it.
   Future<void> delay() => _json('POST', '/api/delay', const {}, _slow);
 

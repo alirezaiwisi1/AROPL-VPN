@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../app_settings.dart';
 import '../core/android_core.dart';
 import '../core/core_controller.dart';
+import '../core/methods.dart';
 import '../core/updates.dart';
 import '../core/models.dart';
 import '../core/ports.dart';
@@ -424,6 +425,15 @@ class _DesktopHome extends StatelessWidget {
         compact: true,
       ),
     ];
+    final methods = settings.smartPanel
+        ? _MethodPanel(
+            core: core,
+            status: status,
+            palette: p,
+            accent: accent,
+            compact: true,
+          )
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -638,21 +648,40 @@ class _DesktopHome extends StatelessWidget {
           palette: p,
         ),
         // Side by side when there is room.
+        // The smart control panel goes under the location: below the
+        // row when the cards are side by side.
         LayoutBuilder(
           builder: (context, box) => box.maxWidth >= 560
-              ? IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(child: cards[0]),
-                      const SizedBox(width: 12),
-                      Expanded(child: cards[1]),
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: cards[0]),
+                          const SizedBox(width: 12),
+                          Expanded(child: cards[1]),
+                        ],
+                      ),
+                    ),
+                    if (methods != null) ...[
+                      const SizedBox(height: 12),
+                      methods,
                     ],
-                  ),
+                  ],
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [cards[0], const SizedBox(height: 12), cards[1]],
+                  children: [
+                    cards[0],
+                    if (methods != null) ...[
+                      const SizedBox(height: 12),
+                      methods,
+                    ],
+                    const SizedBox(height: 12),
+                    cards[1],
+                  ],
                 ),
         ),
       ],
@@ -1760,14 +1789,35 @@ class _PhoneHome extends StatelessWidget {
                       ),
                     ],
                   ),
-                )
-              else ...[
+                ),
+              // The smart control panel, under the location (under the row
+              // of both cards when they are side by side).
+              if (sideBySide && settings.smartPanel) ...[
+                const SizedBox(height: 12),
+                _MethodPanel(
+                  core: core,
+                  status: status,
+                  palette: p,
+                  accent: accent,
+                  compact: true,
+                ),
+              ],
+              if (!sideBySide) ...[
                 _PlaceCard(
                   palette: p,
                   place: place,
                   accent: accent,
                   onTap: onOpenServers,
                 ),
+                if (settings.smartPanel) ...[
+                  const SizedBox(height: 12),
+                  _MethodPanel(
+                    core: core,
+                    status: status,
+                    palette: p,
+                    accent: accent,
+                  ),
+                ],
                 const SizedBox(height: 12),
                 _HomeData(status: status, palette: p, onTap: onOpenAccounts),
               ],
@@ -1775,6 +1825,202 @@ class _PhoneHome extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The smart control panel (Settings, General): the connection method, in
+/// two rows of cells (Mozilla alone, then Mozilla through WARP), the one the
+/// settings are on in the pill _ModeSwitch has. A tap sets it at once
+/// (POST /api/method). On a network where another method connected last and
+/// the connection does not work now, that one is put on by itself, once
+/// (methodToPreselect), so the user does not wait for the default way to
+/// fail first.
+class _MethodPanel extends StatefulWidget {
+  const _MethodPanel({
+    required this.core,
+    required this.status,
+    required this.palette,
+    required this.accent,
+    this.compact = false,
+  });
+
+  final CoreController core;
+  final CoreStatus status;
+  final _HomePalette palette;
+  final Color accent;
+  final bool compact;
+
+  @override
+  State<_MethodPanel> createState() => _MethodPanelState();
+}
+
+class _MethodPanelState extends State<_MethodPanel> {
+  /// The network a remembered method was last put on for (preselectionKey),
+  /// for as long as the app runs: a panel built again (the home page opened
+  /// again) does not take a pick by hand back.
+  static String? _preselected;
+
+  bool _busy = false;
+
+  /// The methods on this device: the decoy needs Linux sockets (Android,
+  /// Linux), and WARP its engine.
+  List<String> get _mozilla => [
+    for (final m in mozillaMethods)
+      if (m != 'sni' || Platform.isAndroid || Platform.isLinux) m,
+  ];
+  List<String> get _warp =>
+      widget.status.warpAvailable ? warpMethods : const <String>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _preselect();
+  }
+
+  @override
+  void didUpdateWidget(_MethodPanel old) {
+    super.didUpdateWidget(old);
+    _preselect();
+  }
+
+  void _preselect() {
+    final s = widget.status;
+    final m = methodToPreselect(s, [..._mozilla, ..._warp]);
+    final key = preselectionKey(s);
+    if (m == null || _busy || _preselected == key) return;
+    _preselected = key;
+    // After this frame: a pick rebuilds the page that is being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _pick(m);
+    });
+  }
+
+  Future<void> _pick(String method) async {
+    setState(() => _busy = true);
+    await runShowingErrors(context, () => widget.core.setMethod(method));
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final p = widget.palette;
+    final selected = widget.status.method;
+    final enabled = !_busy && !widget.core.switchingProxy;
+    final still = MediaQuery.of(context).disableAnimations;
+    (String, String) named(String m) => switch (m) {
+      'auto' => (l.methodAuto, l.warpModeAutoHint),
+      'h2' => ('HTTP/2', l.methodMozilla(l.transportH2)),
+      'h3' => ('HTTP/3', l.methodMozilla(l.transportH3)),
+      'sni' => (l.methodSni, l.methodMozilla(l.sniSpoof)),
+      'warp-masque' => ('MASQUE', l.methodWarp('MASQUE')),
+      'warp-wg' => ('WireGuard', l.methodWarp('WireGuard')),
+      _ => ('Gool', l.methodWarp(l.warpGool)),
+    };
+    Widget cell(String m) {
+      final chosen = m == selected;
+      final (label, tooltip) = named(m);
+      return Semantics(
+        button: true,
+        selected: chosen,
+        enabled: enabled,
+        child: Tooltip(
+          message: tooltip,
+          child: AnimatedContainer(
+            duration: still ? Duration.zero : const Duration(milliseconds: 180),
+            // The pill of _ModeSwitch.
+            decoration: ShapeDecoration(
+              color: chosen
+                  ? widget.accent.withValues(alpha: 0.2)
+                  : Colors.transparent,
+              shape: StadiumBorder(
+                side: BorderSide(
+                  color: chosen
+                      ? widget.accent.withValues(alpha: 0.35)
+                      : Colors.transparent,
+                ),
+              ),
+            ),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: !enabled || chosen ? null : () => _pick(m),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 10,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: chosen ? p.text : p.muted,
+                      fontWeight: chosen ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // A line between two cells, none beside the pill (as _ModeSwitch).
+    Widget row(List<String> methods) => Row(
+      children: [
+        for (var i = 0; i < methods.length; i++) ...[
+          if (i > 0)
+            Container(
+              width: 1.2,
+              height: 22,
+              decoration: BoxDecoration(
+                color: methods[i] == selected || methods[i - 1] == selected
+                    ? Colors.transparent
+                    : p.muted.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+          Expanded(child: cell(methods[i])),
+        ],
+      ],
+    );
+
+    return _HomeCard(
+      palette: p,
+      compact: widget.compact,
+      child: AnimatedOpacity(
+        opacity: enabled ? 1 : 0.6,
+        duration: const Duration(milliseconds: 150),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // The caption the location card has over its name.
+              Text(
+                l.connectionMethod,
+                style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 6),
+              row(_mozilla),
+              if (_warp.isNotEmpty) ...[
+                Divider(
+                  height: 9,
+                  thickness: 1,
+                  color: p.muted.withValues(alpha: 0.3),
+                ),
+                row(_warp),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

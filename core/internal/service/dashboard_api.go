@@ -126,6 +126,11 @@ type StatusView struct {
 	// NetworkChangedAt is when the phone last reported a network change:
 	// a connection test before it says nothing about the connection now.
 	NetworkChangedAt time.Time `json:"network_changed_at,omitzero"`
+	// Method is the connection method the settings are set to ("" for
+	// none of the home panel's), and NetworkMethod the one that last
+	// connected on this network (method.go).
+	Method        string `json:"method,omitempty"`
+	NetworkMethod string `json:"network_method,omitempty"`
 	// NoNetwork: the phone reported that no network is connected, so the
 	// app says so at once instead of waiting for a test to fail.
 	NoNetwork bool `json:"no_network,omitempty"`
@@ -219,6 +224,8 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.NoNetwork = netstate.ReportedDown()
 	view.UpstreamProxy = cfg.Network.UpstreamProxyInUse()
 	view.Warp = warpStatus(cfg.Network)
+	view.Method = methodOf(cfg)
+	view.NetworkMethod = workedMethod(d.paths.Methods, methodNetwork())
 	if code := strings.ToUpper(cfg.Proxy.Country); len(code) == 2 {
 		view.SelectionName = d.countryNameLocked(code)
 	}
@@ -791,14 +798,20 @@ func (d *Daemon) runConnectionTest(engine *proxyEngine, controller *proxy.Contro
 		result.ErrorCode = checkedFailure(result.ErrorCode)
 	}
 	exit := result.Exit()
+	worked := ""
 	d.mu.Lock()
 	if d.engine == engine && !d.off {
 		d.lastTest = &result
+		if result.OK {
+			worked = methodOf(d.cfg)
+		}
 		if exit.IP() != "" {
 			d.exit = &exit
 		}
 	}
 	d.mu.Unlock()
+	// What the home panel offers first on this network next time.
+	noteMethod(d.paths.Methods, methodNetwork(), worked)
 	if !result.OK {
 		logx.Warn("connection test failed reason=%s err=%s", why, result.Error)
 		return result

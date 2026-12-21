@@ -35,12 +35,29 @@ func Label() string {
 	return ""
 }
 
+// identity names the network as the host reports it (SetIdentity).
+var identity atomic.Pointer[string]
+
+// SetIdentity names the network as the host sees it until the next Report:
+// Android's kind of network and, on a mobile network, its operator's code
+// ("cellular:43235"), which apps cannot read from the system themselves.
+func SetIdentity(name string) { identity.Store(&name) }
+
+// Identity is the name SetIdentity gave the network; "" for none.
+func Identity() string {
+	if p := identity.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
 // Report sets the network state from the host, which knows it better: on
 // Android apps may not read the route table, so the app reports what
-// Android's connectivity service says. It forgets the network's Label: a
-// report is a change.
+// Android's connectivity service says. It forgets the network's Label and
+// Identity: a report is a change.
 func Report(connected bool) {
 	SetLabel("")
+	SetIdentity("")
 	reports.Add(1)
 	if connected {
 		reported.Store(1)

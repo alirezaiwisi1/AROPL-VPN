@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.telephony.TelephonyManager
 import android.util.Log
 import android.widget.Toast
 import java.io.File
@@ -188,6 +189,9 @@ class CoreService : VpnService() {
                     mobile.Mobile.networkChanged(available)
                     reportedDown = !available
                 }
+                // After the change, which forgets the old network's name; and
+                // for the first network the service sees, which is no change.
+                if (available && (changed || reportedNetwork != network)) reportIdentity(caps)
                 reportedNetwork = network
                 if (offline != !available) {
                     offline = !available
@@ -239,6 +243,25 @@ class CoreService : VpnService() {
         } catch (e: Exception) {
             Log.w(TAG, "watching the network failed", e)
         }
+    }
+
+    /**
+     * Names the network to the core: its kind, and on a mobile network the
+     * operator's MCC/MNC, which needs no permission. The core keeps the
+     * connection method that worked on it by that name. No phone number,
+     * IMEI, IMSI or Wi-Fi name is read.
+     */
+    private fun reportIdentity(caps: NetworkCapabilities) {
+        val kind = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> ""
+        }
+        val operator = if (kind == "cellular") {
+            getSystemService(TelephonyManager::class.java)?.networkOperator.orEmpty()
+        } else ""
+        mobile.Mobile.setNetworkIdentity(kind, operator)
     }
 
     /** Whether a network other than a VPN can reach the internet. */

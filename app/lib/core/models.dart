@@ -534,6 +534,8 @@ class CoreStatus {
       warpStarting = _bool(_map(j['warp'])['starting']),
       warpAlways = _bool(_map(j['warp'])['always']),
       networkChangedAt = _time(j['network_changed_at']),
+      method = _str(j['method']),
+      networkMethod = _str(j['network_method']),
       confirmed = _bool(j['confirmed']),
       dataDir = _str(j['data_dir']),
       viewKey = _viewKey(j);
@@ -648,6 +650,11 @@ class CoreStatus {
 
   /// When the phone last reported a network change.
   final DateTime? networkChangedAt;
+
+  /// The connection method the settings are set to, as the home screen's
+  /// panel names it (`h2`, `warp-wg`...; empty for none of its), and the one
+  /// that last connected on this network.
+  final String method, networkMethod;
 
   /// The core confirmed the running proxy works: its last test passed,
   /// since the proxy started and the network last changed, and no

@@ -336,6 +336,11 @@ class CoreController extends ChangeNotifier {
     }
   }
 
+  /// Chooses the connection method (CoreStatus.method); the proxy restarts
+  /// on it.
+  Future<void> setMethod(String method) =>
+      _act(() => _require().setMethod(method));
+
   /// Chooses the location (a country code, `fastest`, or empty for the
   /// recommended one); the proxy restarts on it.
   Future<void> setLocation(String country) =>

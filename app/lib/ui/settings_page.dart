@@ -175,6 +175,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.general, l.sectionGeneral),
   (SettingsSection.general, l.showAppModeSwitch),
   (SettingsSection.general, l.showPublicIp),
+  (SettingsSection.general, l.smartPanel),
   (SettingsSection.general, l.speedInNotification),
   (SettingsSection.general, l.startOnBoot),
   (SettingsSection.general, l.theme),
@@ -672,6 +673,15 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Switch(
             value: s.showPublicIp,
             onChanged: (v) => s.update(showPublicIp: v),
+          ),
+        ),
+        // The connection method picker on the home screen.
+        _Row(
+          icon: Icons.dashboard_customize_outlined,
+          label: l.smartPanel,
+          child: Switch(
+            value: s.smartPanel,
+            onChanged: (v) => s.update(smartPanel: v),
           ),
         ),
         if (Platform.isAndroid)
