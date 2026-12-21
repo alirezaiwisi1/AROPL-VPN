@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.util.Log
 import android.widget.Toast
@@ -259,7 +260,14 @@ class CoreService : VpnService() {
             else -> ""
         }
         val operator = if (kind == "cellular") {
-            getSystemService(TelephonyManager::class.java)?.networkOperator.orEmpty()
+            runCatching {
+                val service = getSystemService(TelephonyManager::class.java)
+                // On dual-SIM devices, the SIM selected for mobile data (as
+                // MainActivity.routingCountries does).
+                val subscription = SubscriptionManager.getDefaultDataSubscriptionId()
+                val phone = if (subscription >= 0) service?.createForSubscriptionId(subscription) else service
+                phone?.networkOperator.orEmpty()
+            }.getOrDefault("")
         } else ""
         mobile.Mobile.setNetworkIdentity(kind, operator)
     }
