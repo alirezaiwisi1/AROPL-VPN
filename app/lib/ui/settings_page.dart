@@ -111,7 +111,7 @@ List<(String, List<SettingsEntry>)> settingsGroups(
   (
     l.sectionBypass,
     [
-      (SettingsSection.warp, Icons.cloud_outlined, l.warp),
+      (SettingsSection.warp, Icons.cloud_outlined, l.warpWireGuard),
       (SettingsSection.relay, Icons.cloud_sync_outlined, l.apiRelay),
       (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
       (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),

@@ -1062,7 +1062,10 @@ class AppLocalizationsId extends AppLocalizations {
       'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, without https://, a port or spaces.';
 
   @override
-  String get sectionBypass => 'WARP dan WireGuard';
+  String get sectionBypass => 'Jika Mozilla diblokir';
+
+  @override
+  String get warpWireGuard => 'WARP dan WireGuard';
 
   @override
   String get sharedRelay => 'Relai bersama';

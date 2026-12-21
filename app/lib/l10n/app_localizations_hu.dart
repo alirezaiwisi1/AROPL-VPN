@@ -1068,7 +1068,10 @@ class AppLocalizationsHu extends AppLocalizations {
       'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, without https://, a port or spaces.';
 
   @override
-  String get sectionBypass => 'WARP és WireGuard';
+  String get sectionBypass => 'Ha a Mozilla le van tiltva';
+
+  @override
+  String get warpWireGuard => 'WARP és WireGuard';
 
   @override
   String get sharedRelay => 'Megosztott átjátszó';

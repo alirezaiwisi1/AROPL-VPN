@@ -1060,7 +1060,10 @@ class AppLocalizationsAr extends AppLocalizations {
       'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, without https://, a port or spaces.';
 
   @override
-  String get sectionBypass => 'WARP و WireGuard';
+  String get sectionBypass => 'إذا كانت Mozilla محجوبة';
+
+  @override
+  String get warpWireGuard => 'WARP و WireGuard';
 
   @override
   String get sharedRelay => 'الترحيل المشترك';

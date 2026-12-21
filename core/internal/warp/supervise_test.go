@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -348,5 +349,30 @@ func TestRunEndsThoughAChildHoldsTheOutput(t *testing.T) {
 	case <-done:
 	case <-time.After(engineExitWait + 3*time.Second):
 		t.Fatal("run still waits on the output a child keeps open")
+	}
+}
+
+// Probe never takes DefaultPort: a test's engine would leave Default,
+// starting beside it, to bind a port the probe already picked.
+func TestProbeLeavesTheDefaultPort(t *testing.T) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", DefaultPort))
+	if err != nil {
+		t.Skipf("DefaultPort is taken here: %v", err)
+	}
+	_ = ln.Close()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetBinary(bin)
+	t.Setenv(fakeEngine, "no-gateway")
+	t.Cleanup(func() { SetBinary("") })
+	defer Probe.Stop()
+	addr, err := Probe.StartProtocol(t.TempDir(), ProtocolWG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addr == fmt.Sprintf("127.0.0.1:%d", DefaultPort) {
+		t.Fatalf("Probe took DefaultPort %s", addr)
 	}
 }

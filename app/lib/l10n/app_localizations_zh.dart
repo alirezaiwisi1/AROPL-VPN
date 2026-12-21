@@ -1030,7 +1030,10 @@ class AppLocalizationsZh extends AppLocalizations {
       'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, without https://, a port or spaces.';
 
   @override
-  String get sectionBypass => 'WARP 和 WireGuard';
+  String get sectionBypass => '如果 Mozilla 被封锁';
+
+  @override
+  String get warpWireGuard => 'WARP 和 WireGuard';
 
   @override
   String get sharedRelay => '共享中继';
@@ -3006,7 +3009,10 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get tlsFragmentOffHint => '一般 TLS 連線';
 
   @override
-  String get sectionBypass => 'WARP 和 WireGuard';
+  String get sectionBypass => '如果 Mozilla 被封鎖';
+
+  @override
+  String get warpWireGuard => 'WARP 和 WireGuard';
 
   @override
   String get sharedRelay => '共用中繼';

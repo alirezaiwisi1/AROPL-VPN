@@ -1962,8 +1962,14 @@ abstract class AppLocalizations {
   /// No description provided for @sectionBypass.
   ///
   /// In en, this message translates to:
-  /// **'WARP and WireGuard'**
+  /// **'If Mozilla is blocked'**
   String get sectionBypass;
+
+  /// Settings: the name of the WARP section, which has the WARP box and the WireGuard box under it.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP and WireGuard'**
+  String get warpWireGuard;
 
   /// No description provided for @sharedRelay.
   ///

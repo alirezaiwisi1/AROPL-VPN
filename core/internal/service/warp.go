@@ -712,6 +712,10 @@ var probeMu sync.Mutex
 func (d *Daemon) testWarpProtocol(ctx context.Context, proto string) warpTestResult {
 	probeMu.Lock()
 	defer probeMu.Unlock()
+	if ctx.Err() != nil {
+		// Its time ran out waiting for the test before it.
+		return warpTestResult{Error: "WARP did not connect in time"}
+	}
 	// A registration ahead of time writes the same folder.
 	d.stopWarpProvision()
 	addr, err := warp.Probe.StartProtocol(warpDir(), proto)

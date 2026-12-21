@@ -347,9 +347,9 @@ func (e *Engine) start(dir, first, upstream, proto string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	// Via never takes DefaultPort: Default may be starting beside it, and
-	// pickPort frees the port before the engine binds it.
-	addr, err := pickPort(upstream == "")
+	// Via and Probe never take DefaultPort: Default may be starting beside
+	// them, and pickPort frees the port before the engine binds it.
+	addr, err := pickPort(upstream == "" && e != Probe)
 	if err != nil {
 		return "", err
 	}

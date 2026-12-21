@@ -1543,7 +1543,7 @@ void main() {
         'Routing',
         'DNS',
         'If Mozilla is blocked',
-        'WARP',
+        'WARP and WireGuard',
         'Relay server',
         'TLS fragmentation',
         'Upstream proxy',
@@ -1703,7 +1703,7 @@ void main() {
     expect(texts(0), 'General, General, Connection, Routing, DNS');
     expect(
       texts(1),
-      'If Mozilla is blocked, WARP, Relay server, TLS fragmentation, '
+      'If Mozilla is blocked, WARP and WireGuard, Relay server, TLS fragmentation, '
       'Upstream proxy',
     );
     expect(texts(2), 'App, Data usage, Logs, Advanced, Reset settings');
@@ -2684,6 +2684,8 @@ void main() {
     expect(find.text('Sleep when idle after'), findsOneWidget);
 
     // Changing the proxy port starts from the current one, not from "taken".
+    await tester.ensureVisible(find.text('Proxy port'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Proxy port'));
     await tester.pumpAndSettle();
     expect(find.textContaining('is taken'), findsNothing);
@@ -2695,11 +2697,13 @@ void main() {
     await tester.pumpAndSettle();
 
     // The proxy login: one form, both fields saved together.
+    await tester.ensureVisible(find.text('Proxy login'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Proxy login'));
     await tester.pumpAndSettle();
-    // Its form's Save: after the MTU's in the connection section, before
-    // the Worker's at the end of the page.
-    final save = find.widgetWithText(FilledButton, 'Save').at(1);
+    // Its form's Save: after the MTU's and the SNI spoofing name's in the
+    // connection section, before the Worker's at the end of the page.
+    final save = find.widgetWithText(FilledButton, 'Save').at(2);
     await tester.enterText(
       find.widgetWithText(TextField, 'Proxy username'),
       'user',

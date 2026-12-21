@@ -1054,7 +1054,10 @@ class AppLocalizationsFa extends AppLocalizations {
       'باید یک نام میزبان مثل chatgpt.com باشد: حروف، رقم، نقطه و خط تیره، بدون https://، پورت یا فاصله.';
 
   @override
-  String get sectionBypass => 'WARP و WireGuard';
+  String get sectionBypass => 'اگر موزیلا مسدود است';
+
+  @override
+  String get warpWireGuard => 'WARP و WireGuard';
 
   @override
   String get sharedRelay => 'رله اشتراکی';

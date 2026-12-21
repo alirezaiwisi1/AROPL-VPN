@@ -11,6 +11,8 @@ import 'package:arman_vpn/ui/settings_page.dart';
 const _builders = {
   'general': SettingsSection.general,
   'connection': SettingsSection.connection,
+  // The Connection section's SNI spoofing box.
+  'sniSpoof': SettingsSection.connection,
   'bypass': SettingsSection.relay,
   'upstreamProxy': SettingsSection.upstreamProxy,
   'warp': SettingsSection.warp,
