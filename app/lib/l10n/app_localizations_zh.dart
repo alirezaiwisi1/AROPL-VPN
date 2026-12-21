@@ -1030,7 +1030,7 @@ class AppLocalizationsZh extends AppLocalizations {
       'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, without https://, a port or spaces.';
 
   @override
-  String get sectionBypass => '如果 Mozilla 被封锁';
+  String get sectionBypass => 'WARP 和 WireGuard';
 
   @override
   String get sharedRelay => '共享中继';
@@ -1942,6 +1942,58 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get batteryNoticeAllow => 'Allow';
+
+  @override
+  String get sniSpoof => 'SNI spoofing';
+
+  @override
+  String get sniSpoofHint =>
+      'Before each connection to Mozilla, a fake hello with a name your network lets through goes out first and is dropped on the way; Mozilla gets the real one. For HTTP/2 and HTTP/1.1, not through WARP.';
+
+  @override
+  String get sniSpoofName => 'Fake server name';
+
+  @override
+  String get sniSpoofNameHint => 'e.g. chatgpt.com — empty = chatgpt.com';
+
+  @override
+  String get sniSpoofNameInvalid =>
+      'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, not an IP address, without https://, a port or spaces.';
+
+  @override
+  String get wireGuard => 'WireGuard';
+
+  @override
+  String get wireGuardHint =>
+      'WARP over WireGuard (UDP) instead of MASQUE: some networks let it through where they block MASQUE. Not with the foreign WARP exit (gool).';
+
+  @override
+  String get wireGuardUse => 'Use WireGuard for WARP';
+
+  @override
+  String get wireGuardTest => 'Test WireGuard';
+
+  @override
+  String get smartPanel => 'Smart control panel';
+
+  @override
+  String get connectionMethod => 'Connection method';
+
+  @override
+  String get methodAuto => 'Auto';
+
+  @override
+  String get methodSni => 'SNI spoof';
+
+  @override
+  String methodMozilla(String name) {
+    return 'Mozilla · $name';
+  }
+
+  @override
+  String methodWarp(String name) {
+    return 'Mozilla through WARP · $name';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -2954,7 +3006,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get tlsFragmentOffHint => '一般 TLS 連線';
 
   @override
-  String get sectionBypass => '如果 Mozilla 被封鎖';
+  String get sectionBypass => 'WARP 和 WireGuard';
 
   @override
   String get sharedRelay => '共用中繼';

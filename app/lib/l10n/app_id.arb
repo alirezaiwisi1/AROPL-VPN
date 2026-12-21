@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "Rekaman TLS",
   "tlsFragmentRecordHint": "Membagi nama server (SNI) ke dua rekaman TLS",
   "tlsFragmentOffHint": "Koneksi TLS biasa",
-  "sectionBypass": "Jika Mozilla diblokir",
+  "sectionBypass": "WARP dan WireGuard",
   "sharedRelay": "Relai bersama",
   "sharedRelayHint": "Gunakan relai bersama aplikasi jika Mozilla memblokir wilayah Anda. Relai pribadi yang aktif diprioritaskan.",
   "personalRelay": "Relai pribadi",

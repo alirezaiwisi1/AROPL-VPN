@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "Bản ghi TLS",
   "tlsFragmentRecordHint": "Chia tên máy chủ (SNI) thành hai bản ghi TLS",
   "tlsFragmentOffHint": "Kết nối TLS thông thường",
-  "sectionBypass": "Nếu Mozilla bị chặn",
+  "sectionBypass": "WARP và WireGuard",
   "sharedRelay": "Chuyển tiếp dùng chung",
   "sharedRelayHint": "Dùng máy chủ chuyển tiếp dùng chung của ứng dụng nếu Mozilla chặn khu vực của bạn. Máy chủ chuyển tiếp cá nhân đang bật được ưu tiên.",
   "personalRelay": "Chuyển tiếp cá nhân",

@@ -1054,7 +1054,7 @@ class AppLocalizationsFa extends AppLocalizations {
       'باید یک نام میزبان مثل chatgpt.com باشد: حروف، رقم، نقطه و خط تیره، بدون https://، پورت یا فاصله.';
 
   @override
-  String get sectionBypass => 'اگر موزیلا مسدود است';
+  String get sectionBypass => 'WARP و WireGuard';
 
   @override
   String get sharedRelay => 'رله اشتراکی';
@@ -2006,4 +2006,56 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get batteryNoticeAllow => 'اجازه دادن';
+
+  @override
+  String get sniSpoof => 'جعل SNI';
+
+  @override
+  String get sniSpoofHint =>
+      'پیش از هر اتصال به موزیلا، یک hello جعلی با نامی که اینترنت شما اجازه می‌دهد فرستاده می‌شود و در راه از بین می‌رود؛ موزیلا hello واقعی را می‌گیرد. برای HTTP/2 و HTTP/1.1، نه از طریق WARP.';
+
+  @override
+  String get sniSpoofName => 'نام سرور جعلی';
+
+  @override
+  String get sniSpoofNameHint => 'مثلا chatgpt.com — خالی = chatgpt.com';
+
+  @override
+  String get sniSpoofNameInvalid =>
+      'باید یک نام میزبان مثل chatgpt.com باشد: حروف، رقم، نقطه و خط تیره، نه آدرس IP، بدون https://، پورت یا فاصله.';
+
+  @override
+  String get wireGuard => 'WireGuard';
+
+  @override
+  String get wireGuardHint =>
+      'WARP با WireGuard (UDP) به جای MASQUE: بعضی اینترنت‌ها آن را عبور می‌دهند در حالی که MASQUE را می‌بندند. با خروجی خارجی WARP (gool) کار نمی‌کند.';
+
+  @override
+  String get wireGuardUse => 'استفاده از WireGuard برای WARP';
+
+  @override
+  String get wireGuardTest => 'تست WireGuard';
+
+  @override
+  String get smartPanel => 'پنل کنترل هوشمند';
+
+  @override
+  String get connectionMethod => 'روش اتصال';
+
+  @override
+  String get methodAuto => 'خودکار';
+
+  @override
+  String get methodSni => 'جعل SNI';
+
+  @override
+  String methodMozilla(String name) {
+    return 'موزیلا · $name';
+  }
+
+  @override
+  String methodWarp(String name) {
+    return 'موزیلا از طریق WARP · $name';
+  }
 }

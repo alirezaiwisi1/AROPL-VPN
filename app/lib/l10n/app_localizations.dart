@@ -1962,7 +1962,7 @@ abstract class AppLocalizations {
   /// No description provided for @sectionBypass.
   ///
   /// In en, this message translates to:
-  /// **'If Mozilla is blocked'**
+  /// **'WARP and WireGuard'**
   String get sectionBypass;
 
   /// No description provided for @sharedRelay.
@@ -3584,6 +3584,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Allow'**
   String get batteryNoticeAllow;
+
+  /// Connection settings: a box of its own. A fake ClientHello with another server name goes out before the real one on each connection to Mozilla (network.sni_spoof).
+  ///
+  /// In en, this message translates to:
+  /// **'SNI spoofing'**
+  String get sniSpoof;
+
+  /// No description provided for @sniSpoofHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Before each connection to Mozilla, a fake hello with a name your network lets through goes out first and is dropped on the way; Mozilla gets the real one. For HTTP/2 and HTTP/1.1, not through WARP.'**
+  String get sniSpoofHint;
+
+  /// No description provided for @sniSpoofName.
+  ///
+  /// In en, this message translates to:
+  /// **'Fake server name'**
+  String get sniSpoofName;
+
+  /// No description provided for @sniSpoofNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. chatgpt.com — empty = chatgpt.com'**
+  String get sniSpoofNameHint;
+
+  /// No description provided for @sniSpoofNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, not an IP address, without https://, a port or spaces.'**
+  String get sniSpoofNameInvalid;
+
+  /// WARP and WireGuard settings: the box under WARP's. WARP's engine reaches Cloudflare over WireGuard instead of MASQUE (network.warp_protocol wg).
+  ///
+  /// In en, this message translates to:
+  /// **'WireGuard'**
+  String get wireGuard;
+
+  /// No description provided for @wireGuardHint.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP over WireGuard (UDP) instead of MASQUE: some networks let it through where they block MASQUE. Not with the foreign WARP exit (gool).'**
+  String get wireGuardHint;
+
+  /// No description provided for @wireGuardUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Use WireGuard for WARP'**
+  String get wireGuardUse;
+
+  /// Button: send one request through WARP over WireGuard, as Test WARP does.
+  ///
+  /// In en, this message translates to:
+  /// **'Test WireGuard'**
+  String get wireGuardTest;
+
+  /// General settings switch: shows the connection method picker on the home screen, under the location card.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart control panel'**
+  String get smartPanel;
+
+  /// Home screen: the smart control panel's title. The method that last worked on this network is picked by itself.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection method'**
+  String get connectionMethod;
+
+  /// Smart control panel: the app's default way (Mozilla over HTTP/2, WARP when Mozilla does not answer). Short: one cell of four.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get methodAuto;
+
+  /// Smart control panel: Mozilla over HTTP/2 with SNI spoofing. Short: one cell of four.
+  ///
+  /// In en, this message translates to:
+  /// **'SNI spoof'**
+  String get methodSni;
+
+  /// Smart control panel: a cell's tooltip for a way to Mozilla alone.
+  ///
+  /// In en, this message translates to:
+  /// **'Mozilla · {name}'**
+  String methodMozilla(String name);
+
+  /// Smart control panel: a cell's tooltip for a way through Cloudflare's WARP.
+  ///
+  /// In en, this message translates to:
+  /// **'Mozilla through WARP · {name}'**
+  String methodWarp(String name);
 }
 
 class _AppLocalizationsDelegate

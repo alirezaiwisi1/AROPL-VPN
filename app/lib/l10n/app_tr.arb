@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "TLS kaydı",
   "tlsFragmentRecordHint": "Sunucu adını (SNI) iki TLS kaydına böler",
   "tlsFragmentOffHint": "Normal TLS bağlantısı",
-  "sectionBypass": "Mozilla engelliyse",
+  "sectionBypass": "WARP ve WireGuard",
   "sharedRelay": "Paylaşılan aktarıcı",
   "sharedRelayHint": "Mozilla bölgenizi engellerse uygulamanın paylaşılan aktarıcılarını kullanın. Etkin kişisel aktarıcı önceliklidir.",
   "personalRelay": "Kişisel aktarıcı",

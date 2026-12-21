@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "Enregistrement TLS",
   "tlsFragmentRecordHint": "Répartit le nom du serveur (SNI) sur deux enregistrements TLS",
   "tlsFragmentOffHint": "Connexion TLS normale",
-  "sectionBypass": "Si Mozilla est bloqué",
+  "sectionBypass": "WARP et WireGuard",
   "sharedRelay": "Relais partagé",
   "sharedRelayHint": "Utiliser les relais partagés de l’application si Mozilla bloque votre région. Un relais personnel activé est prioritaire.",
   "personalRelay": "Relais personnel",

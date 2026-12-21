@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "سجل TLS",
   "tlsFragmentRecordHint": "يقسّم اسم الخادم (SNI) على سجلَّي TLS",
   "tlsFragmentOffHint": "اتصال TLS عادي",
-  "sectionBypass": "إذا كانت Mozilla محجوبة",
+  "sectionBypass": "WARP و WireGuard",
   "sharedRelay": "الترحيل المشترك",
   "sharedRelayHint": "استخدم خوادم الترحيل المشتركة إذا حظرت موزيلا منطقتك. لخادم الترحيل الشخصي المفعّل الأولوية.",
   "personalRelay": "الترحيل الشخصي",

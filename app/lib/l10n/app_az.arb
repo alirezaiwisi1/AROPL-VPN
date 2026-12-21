@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "TLS qeydi",
   "tlsFragmentRecordHint": "Server adını (SNI) iki TLS qeydinə bölür",
   "tlsFragmentOffHint": "Adi TLS bağlantısı",
-  "sectionBypass": "Mozilla bloklanıbsa",
+  "sectionBypass": "WARP və WireGuard",
   "sharedRelay": "Paylaşılan rele",
   "sharedRelayHint": "Mozilla regionunuzu bloklayarsa tətbiqin paylaşılan relelərindən istifadə edin. Aktiv şəxsi rele üstünlük təşkil edir.",
   "personalRelay": "Şəxsi rele",

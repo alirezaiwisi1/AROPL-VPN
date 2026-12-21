@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "Запись TLS",
   "tlsFragmentRecordHint": "Разбивает имя сервера (SNI) на две записи TLS",
   "tlsFragmentOffHint": "Обычное подключение TLS",
-  "sectionBypass": "Если Mozilla заблокирована",
+  "sectionBypass": "WARP и WireGuard",
   "sharedRelay": "Общий ретранслятор",
   "sharedRelayHint": "Использовать общие ретрансляторы приложения, если Mozilla блокирует ваш регион. Включённый личный ретранслятор имеет приоритет.",
   "personalRelay": "Личный ретранслятор",

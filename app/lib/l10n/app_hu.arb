@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "TLS-rekord",
   "tlsFragmentRecordHint": "Két TLS-rekordra osztja a kiszolgálónevet (SNI)",
   "tlsFragmentOffHint": "Normál TLS-kapcsolat",
-  "sectionBypass": "Ha a Mozilla le van tiltva",
+  "sectionBypass": "WARP és WireGuard",
   "sharedRelay": "Megosztott átjátszó",
   "sharedRelayHint": "Az alkalmazás megosztott átjátszóinak használata, ha a Mozilla blokkolja a régiót. Az engedélyezett saját átjátszó elsőbbséget élvez.",
   "personalRelay": "Saját átjátszó",

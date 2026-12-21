@@ -302,7 +302,7 @@
   "tlsFragmentRecord": "TLS 记录",
   "tlsFragmentRecordHint": "将服务器名称 (SNI) 拆分到两条 TLS 记录",
   "tlsFragmentOffHint": "普通 TLS 连接",
-  "sectionBypass": "如果 Mozilla 被封锁",
+  "sectionBypass": "WARP 和 WireGuard",
   "sharedRelay": "共享中继",
   "sharedRelayHint": "如果 Mozilla 屏蔽了你所在的地区，则使用应用的共享中继。已启用的个人中继优先。",
   "personalRelay": "个人中继",
