@@ -1965,12 +1965,13 @@ class _MethodPanelState extends State<_MethodPanel> {
                   horizontal: 6,
                   vertical: 10,
                 ),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
+                // Up to two lines: a long name wraps instead of shrinking.
+                child: Center(
                   child: Text(
                     label,
-                    maxLines: 1,
-                    softWrap: false,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: theme.textTheme.labelLarge?.copyWith(
                       color: way.on ? p.text : p.muted,
                       fontWeight: way.on ? FontWeight.w700 : FontWeight.w500,
@@ -2013,24 +2014,30 @@ class _MethodPanelState extends State<_MethodPanel> {
       return hint == null ? row : Tooltip(message: hint, child: row);
     }
 
-    // A line between two cells, none beside the pill (as _ModeSwitch).
-    final waysRow = Row(
-      children: [
-        for (var i = 0; i < ways.length; i++) ...[
-          if (i > 0)
-            Container(
-              width: 1.2,
-              height: 22,
-              decoration: BoxDecoration(
-                color: ways[i].on || ways[i - 1].on
-                    ? Colors.transparent
-                    : p.muted.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(1),
+    // A line between two cells, none beside the pill (as _ModeSwitch);
+    // every cell as tall as the tallest.
+    final waysRow = IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < ways.length; i++) ...[
+            if (i > 0)
+              Center(
+                child: Container(
+                  width: 1.2,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: ways[i].on || ways[i - 1].on
+                        ? Colors.transparent
+                        : p.muted.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
               ),
-            ),
-          Expanded(child: cell(ways[i])),
+            Expanded(child: cell(ways[i])),
+          ],
         ],
-      ],
+      ),
     );
     Widget card(Widget child) => _HomeCard(
       palette: p,
