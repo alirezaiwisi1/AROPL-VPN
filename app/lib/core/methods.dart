@@ -30,12 +30,19 @@ String preselectionKey(CoreStatus s) =>
 class MethodPreselection {
   String? _done;
 
-  /// The route to put on now, or null; each network's once.
+  /// The route to put on now, or null; each network's once. Once the
+  /// remembered route is on, or a route works, on this network, any later
+  /// difference is a change made since (the Telegram call switch, Settings)
+  /// and is never put back.
   String? next(CoreStatus s) {
-    final route = routeToPreselect(s);
     final key = preselectionKey(s);
-    if (route == null || _done == key) return null;
-    _done = key;
+    if (_done == key) return null;
+    final route = routeToPreselect(s);
+    if (route != null ||
+        s.networkMethod == s.route ||
+        (s.proxyOn && s.confirmed)) {
+      _done = key;
+    }
     return route;
   }
 

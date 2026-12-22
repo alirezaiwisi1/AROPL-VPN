@@ -19,11 +19,7 @@ CoreStatus status({
   'confirmed': confirmed,
   'network_changed_at': ?changedAt,
   'methods': [
-    for (final w in ways)
-      {
-        'id': w,
-        'on': w == route.split('+').first,
-      },
+    for (final w in ways) {'id': w, 'on': w == route.split('+').first},
   ],
   'method_options': [
     {'id': 'h2', 'on': true},
@@ -99,11 +95,6 @@ void main() {
       networkMethod: 'auto+h2',
       changedAt: at,
     );
-    // What the panel did before: the remembered route came back.
-    final before = MethodPreselection();
-    expect(before.next(working), isNull);
-    expect(before.next(afterTap), 'auto+h2');
-
     final p = MethodPreselection();
     expect(p.next(working), isNull);
     p.pickedByHand(working);
@@ -162,6 +153,33 @@ void main() {
       expect(p.next(next), 'auto+h3');
     },
   );
+
+  // The bug: connected on the route the network remembers, with no pick in
+  // the panel on this network, the Telegram call switch (or Settings)
+  // changed the route; while it was not confirmed yet the panel put the
+  // remembered route back.
+  test('a change outside the panel with no pick before is not taken back', () {
+    const at = 'Mon 2026-12-21 4:00 AM CST (UTC-06:00)';
+    final p = MethodPreselection();
+    final arriving = status(networkMethod: 'auto+h2', changedAt: at);
+    expect(p.next(arriving), isNull);
+    final afterSwitch = status(
+      route: 'mozilla+warp-chain',
+      networkMethod: 'auto+h2',
+      changedAt: at,
+    );
+    expect(p.next(afterSwitch), isNull);
+    // Working on another route than the one remembered: the same.
+    final q = MethodPreselection();
+    final working = status(
+      route: 'auto+h3',
+      networkMethod: 'auto+h2',
+      confirmed: true,
+      changedAt: at,
+    );
+    expect(q.next(working), isNull);
+    expect(q.next(afterSwitch), isNull);
+  });
 
   test('the status reads the ways, the switches and both routes', () {
     final s = status(route: 'auto+h2', networkMethod: 'wg-only');
