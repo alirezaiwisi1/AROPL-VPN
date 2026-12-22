@@ -507,6 +507,31 @@ Finder button(String text) => find.ancestor(
   matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
 );
 
+/// The quick control panel's rule for its four names: each is one unbroken
+/// line (nothing wrapped over a second one), all four share one row, and the
+/// last one's last letter is inside [width] px (a scaled-down name, never a
+/// cut or a wrapped one).
+void expectOneRow(WidgetTester tester, List<String> labels, {double? width}) {
+  final tops = <double>[];
+  var right = 0.0;
+  for (final label in labels) {
+    final text = tester.widget<Text>(find.text(label));
+    expect(text.maxLines, 1, reason: '$label may not wrap');
+    expect(text.softWrap, isFalse, reason: '$label may not wrap');
+    final rect = tester.getRect(find.text(label));
+    tops.add(rect.top);
+    right = rect.right;
+  }
+  expect(
+    tops.reduce((a, b) => a > b ? a : b) - tops.reduce((a, b) => a < b ? a : b),
+    lessThan(1.5),
+    reason: 'a name dropped to a second line or row',
+  );
+  if (width != null) {
+    expect(right, lessThanOrEqualTo(width), reason: 'the last letter is cut');
+  }
+}
+
 void main() {
   _connectingRingTests();
   testWidgets('shows the state, turns the VPN off, lists accounts', (
@@ -1095,11 +1120,14 @@ void main() {
     await tester.pumpAndSettle();
 
     // The four ways in one row, in the core's order, and Auto's box.
-    final ways = ['Auto', 'Mozilla direct', 'WARP direct', 'WireGuard direct'];
+    final ways = ['Auto', 'Mozilla', 'WARP', 'WireGuard'];
     final xs = [for (final w in ways) tester.getCenter(find.text(w)).dx];
     final ys = {for (final w in ways) tester.getCenter(find.text(w)).dy};
     expect(xs, [...xs]..sort());
     expect(ys, hasLength(1));
+    // English names, "direct" gone, one line each (see expectOneRow).
+    expect(find.text('Mozilla direct'), findsNothing);
+    expectOneRow(tester, ways);
     const boxes = {
       'auto': [
         'HTTP/1.1 (TLS)',
@@ -1135,13 +1163,13 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await pick('Mozilla direct');
+    await pick('Mozilla');
     expect(api.route, 'mozilla');
     expectBox('mozilla');
-    await pick('WARP direct', ask: true);
+    await pick('WARP', ask: true);
     expect(api.route, 'warp-only');
     expectBox('warp-only');
-    await pick('WireGuard direct');
+    await pick('WireGuard');
     expect(api.route, 'wg-only');
     expectBox('wg-only');
     await pick('Auto');
@@ -1149,13 +1177,88 @@ void main() {
     expectBox('auto');
     expect(api.methodCalls, ['mozilla', 'warp-only', 'wg-only', 'auto']);
 
-    // A narrow phone: the four cells still fit in one row (a long name
-    // wraps; an overflow fails the test).
+    // A narrow 360 px phone: the four cells still fit in one row, each name
+    // scaled down to stay one line (an overflow or a wrap fails here).
     tester.view.physicalSize = const Size(360, 800);
     await tester.pumpAndSettle();
     expect({
       for (final w in ways) tester.getCenter(find.text(w)).dy,
     }, hasLength(1));
+    expectOneRow(tester, ways, width: 360);
+
+    await tester.pumpWidget(const SizedBox());
+    core.dispose();
+  });
+
+  // The same panel on a Persian phone: the names stay English (Auto,
+  // Mozilla, WARP, WireGuard), one line each in one row on a 360 px
+  // screen, and a tap still connects in one tap.
+  testWidgets('the panel keeps English names on a Persian phone', (
+    tester,
+  ) async {
+    stillMotion(tester);
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeApi()..route = 'auto+h1';
+    final core = CoreController(
+      () async => api,
+      pollInterval: const Duration(hours: 1),
+    );
+    await tester.pumpWidget(
+      VpnApp(
+        core: core,
+        settings: AppSettings()
+          ..smartPanel = true
+          ..language = 'fa',
+      ),
+    );
+    core.start();
+    await tester.pumpAndSettle();
+
+    // The app really is in Persian, and the panel's names are not.
+    expect(find.text('متصل'), findsOneWidget);
+    const ways = ['Auto', 'Mozilla', 'WARP', 'WireGuard'];
+    for (final w in ways) {
+      expect(find.text(w), findsOneWidget, reason: w);
+    }
+    expectOneRow(tester, ways, width: 360);
+    for (final translated in ['خودکار', 'موزیلا مستقیم', 'WARP مستقیم']) {
+      expect(find.text(translated), findsNothing, reason: translated);
+    }
+    // Auto's box, its switches named in English too.
+    for (final name in ['HTTP/1.1 (TLS)', 'HTTP/2 (TCP)', 'HTTP/3 (QUIC)', 'Sni spoofing']) {
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
+
+    // One tap on WARP alone: its own question, in Persian, then picked and
+    // connected in that same tap.
+    await tester.tap(find.text('WARP'));
+    await tester.pumpAndSettle();
+    expect(find.text('روشن شود'), findsOneWidget);
+    await tester.tap(find.text('روشن شود'));
+    await tester.pumpAndSettle();
+    await core.refresh();
+    await tester.pumpAndSettle();
+    expect(api.methodCalls, ['warp-only']);
+    expect(find.text('WARP through Mozilla'), findsOneWidget);
+
+    // One tap on WireGuard: connected, and its box is empty (no box at all).
+    await tester.tap(find.text('WireGuard'));
+    await tester.pumpAndSettle();
+    await core.refresh();
+    await tester.pumpAndSettle();
+    expect(api.methodCalls, ['warp-only', 'wg-only']);
+    expect(find.text('WARP through Mozilla'), findsNothing);
+    expect(find.text('Foreign WARP exit (gool)'), findsNothing);
+
+    // One tap back on Auto, its box back.
+    await tester.tap(find.text('Auto'));
+    await tester.pumpAndSettle();
+    await core.refresh();
+    await tester.pumpAndSettle();
+    expect(api.methodCalls, ['warp-only', 'wg-only', 'auto']);
+    expect(find.text('HTTP/1.1 (TLS)'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     core.dispose();

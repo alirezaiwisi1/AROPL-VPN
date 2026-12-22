@@ -1,14 +1,18 @@
 package service
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
+	"github.com/armanlife/arman-vpn-client/core/internal/fxa"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
@@ -319,5 +323,240 @@ func TestPassingTestRemembersTheEnginesRoute(t *testing.T) {
 	d.keepTest(old, proxy.ConnectionTestResult{OK: true})
 	if got := workedMethod(d.paths.Methods, "wifi:route-test"); got != routeOf(running) {
 		t.Fatalf("an old engine's test kept %q", got)
+	}
+}
+
+// Two settings changes at once: each reads the settings, changes one thing
+// and saves them again. A mode pick and a location are not related, so both
+// must land. Without one settings lock around the whole read-change-save,
+// the later save writes the read of the earlier change back out.
+func TestSettingsChangesAtOnceKeepBoth(t *testing.T) {
+	withWarp(t)
+	d := newTestDaemon(t)
+	s := &dashboardServer{d: d}
+	for round := 1; round <= 25; round++ {
+		// Every round starts from the same settings.
+		if _, err := d.changeSettings(func(cfg *config.Config) error {
+			*cfg = config.Default()
+			return nil
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			rec := httptest.NewRecorder()
+			s.handleMethod(rec, httptest.NewRequest(http.MethodPost, "/api/method", strings.NewReader(`{"method":"wg-only"}`)))
+			if rec.Code != http.StatusOK {
+				t.Errorf("round %d: the way answered %d", round, rec.Code)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if err := d.SetLocation("de"); err != nil {
+				t.Errorf("round %d: setting the location failed: %v", round, err)
+			}
+		}()
+		wg.Wait()
+		if cfg := d.config(); methodOf(cfg) != methodWGOnly || cfg.Proxy.Country != "de" {
+			t.Fatalf("round %d: in memory method=%q country=%q, want both changes", round, methodOf(cfg), cfg.Proxy.Country)
+		}
+		saved, _, err := config.Load(d.paths.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if methodOf(saved) != methodWGOnly || saved.Proxy.Country != "de" {
+			t.Fatalf("round %d: saved method=%q country=%q, want both changes", round, methodOf(saved), saved.Proxy.Country)
+		}
+	}
+}
+
+// A settings write waits for the one before it instead of running on the
+// settings the other is still changing.
+func TestSettingsWriteWaitsForAnother(t *testing.T) {
+	d := newTestDaemon(t)
+	d.settingsMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.changeSettings(func(cfg *config.Config) error {
+			cfg.Proxy.Country = "de"
+			return nil
+		}, nil)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("a settings change ran while another held the settings lock: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	d.settingsMu.Unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the settings change failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a settings change did not run after the settings lock was released")
+	}
+	if got := d.config().Proxy.Country; got != "de" {
+		t.Fatalf("the location saved as %q", got)
+	}
+}
+
+// An account change saves the settings with the account order in them. It is
+// one settings write with the change that made it, so a settings change at
+// once with it must not be written over by the older copy the account save
+// read before the change.
+func TestAccountSaveKeepsASettingsChange(t *testing.T) {
+	d := newTestDaemon(t)
+	for round := 1; round <= 25; round++ {
+		if _, err := d.changeSettings(func(cfg *config.Config) error {
+			*cfg = config.Default()
+			return nil
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := d.SetLocation("de"); err != nil {
+				t.Errorf("round %d: setting the location failed: %v", round, err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			name := fmt.Sprintf("race-%d@example.com", round)
+			if _, _, err := d.store.Add(name, &fxa.SavedTokens{AccessToken: "access", RefreshToken: "refresh", ObtainedAt: time.Now(), ExpiresIn: 3600}, time.Now()); err != nil {
+				t.Errorf("round %d: adding an account failed: %v", round, err)
+				return
+			}
+			if err := d.accountsChanged(); err != nil {
+				t.Errorf("round %d: the account change failed: %v", round, err)
+			}
+		}()
+		wg.Wait()
+		saved, _, err := config.Load(d.paths.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Proxy.Country != "de" {
+			t.Fatalf("round %d: the account save wrote the location as %q", round, saved.Proxy.Country)
+		}
+	}
+}
+
+// An account edit and its save are one settings write: another settings
+// change landing at the same time waits for it instead of running on the
+// settings the edit is changing, so neither is lost. Here the other change
+// holds the settings lock: the edit must not be made yet, and must land once
+// the lock is free, on disk as well.
+func TestAccountEditWaitsForASettingsChange(t *testing.T) {
+	d := newTestDaemon(t)
+	id := addTestAccount(t, d, "Main")
+	addTestAccount(t, d, "Other")
+	enabled := func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for _, ref := range d.cfg.Accounts.Order {
+			if ref.ID == id {
+				return ref.Enabled
+			}
+		}
+		t.Fatalf("the test account is not in the order")
+		return false
+	}
+	if !enabled() {
+		t.Fatal("the test account starts turned off")
+	}
+
+	d.settingsMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- d.setAccountEnabled(id, false) }()
+	select {
+	case err := <-done:
+		t.Fatalf("an account edit ran while another settings change held the settings lock: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if !enabled() {
+		t.Fatal("an account edit changed the settings while another settings change held the settings lock")
+	}
+	d.settingsMu.Unlock()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the account edit failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the account edit did not run after the settings lock was released")
+	}
+	if enabled() {
+		t.Fatal("the account edit did not land")
+	}
+	saved, _, err := config.Load(d.paths.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range saved.Accounts.Order {
+		if ref.ID == id && ref.Enabled {
+			t.Fatalf("the saved settings still have the test account turned on")
+		}
+	}
+}
+
+// SetLocation decides what this call changed on the settings it is applied
+// to, not on a copy read before them: a location another change set in the
+// meantime is the location it asked for, so the given-up connect's note is
+// about the location before and stays.
+func TestSetLocationDecidesOnTheSettingsItSaves(t *testing.T) {
+	d := newTestDaemon(t)
+	addTestAccount(t, d, "Main")
+	d.mu.Lock()
+	d.connectFailure = "exit_unreachable"
+	d.mu.Unlock()
+
+	// Another settings change is in flight, holding the settings lock, and
+	// the same location is set while this call waits for it.
+	d.settingsMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- d.SetLocation("de") }()
+	time.Sleep(50 * time.Millisecond) // the call read the settings by now
+	d.mu.Lock()
+	d.cfg.Proxy.Country = "de"
+	d.mu.Unlock()
+	if err := config.Save(d.paths.Config, d.config()); err != nil {
+		t.Fatal(err)
+	}
+	d.settingsMu.Unlock()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("setting the location failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("setting the location did not run after the settings lock was released")
+	}
+	d.mu.Lock()
+	note := d.connectFailure
+	d.mu.Unlock()
+	if note != "exit_unreachable" {
+		t.Fatalf("the note of a location that did not change became %q", note)
+	}
+
+	// The location this call does change clears the note.
+	d.mu.Lock()
+	d.connectFailure = "exit_unreachable"
+	d.mu.Unlock()
+	if err := d.SetLocation("nl"); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	note = d.connectFailure
+	d.mu.Unlock()
+	if note != "" {
+		t.Fatalf("the note of the location before this change was kept: %q", note)
 	}
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -428,11 +429,22 @@ func noteMethod(path, network, method string) {
 	}
 }
 
+// errNoMethodChoice and errWarpUnavailable are handleMethod's refusals. They
+// are sentinels because the choice is made and saved under the settings lock,
+// and which status to answer is decided once the lock is released.
+var (
+	errNoMethodChoice  = errors.New("unknown method or option")
+	errWarpUnavailable = errors.New("the WARP engine is not part of this build")
+)
+
 // handleMethod sets what the home panel picked, saved and applied as a
 // settings save is: {"method": "wg-only"} a way, its options left as they
 // are; {"method": "auto+h3"} a whole route (routeOf), as
 // the network's remembered one is put back; {"option": "sni", "on": true}
-// one of the box's switches, for the way the settings are on.
+// one of the box's switches, for the way the settings are on. The pick is
+// made on the settings as they are at that moment, under the settings lock
+// that the save takes too, so a pick cannot be lost to another change
+// landing in between.
 func (s *dashboardServer) handleMethod(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Method string `json:"method"`
@@ -442,30 +454,37 @@ func (s *dashboardServer) handleMethod(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	cfg := s.d.config()
-	var next config.Config
-	ok := false
 	what := in.Method
-	switch {
-	case in.Option != "" && in.Method == "":
-		next, ok = withOption(cfg, in.Option, in.On)
-		what = fmt.Sprintf("%s+%s on=%t", methodOf(cfg), in.Option, in.On)
-	case in.Option == "" && strings.Contains(in.Method, "+"):
-		next, ok = withRoute(cfg, in.Method)
-	case in.Option == "":
-		next, ok = withMethod(cfg, in.Method)
-	}
-	if !ok {
-		writeError(w, http.StatusBadRequest, "unknown method or option: "+in.Method+in.Option)
-		return
-	}
-	if m, _ := findMethod(methodOf(next)); !availableNow(m.available) {
-		writeError(w, http.StatusConflict, "the WARP engine is not part of this build")
-		return
-	}
-	change, err := s.d.updateSettings(next, nil)
+	change, err := s.d.changeSettings(func(cfg *config.Config) error {
+		var next config.Config
+		ok := false
+		switch {
+		case in.Option != "" && in.Method == "":
+			next, ok = withOption(*cfg, in.Option, in.On)
+			what = fmt.Sprintf("%s+%s on=%t", methodOf(*cfg), in.Option, in.On)
+		case in.Option == "" && strings.Contains(in.Method, "+"):
+			next, ok = withRoute(*cfg, in.Method)
+		case in.Option == "":
+			next, ok = withMethod(*cfg, in.Method)
+		}
+		if !ok {
+			return errNoMethodChoice
+		}
+		if m, _ := findMethod(methodOf(next)); !availableNow(m.available) {
+			return errWarpUnavailable
+		}
+		*cfg = next
+		return nil
+	}, nil)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		switch {
+		case errors.Is(err, errNoMethodChoice):
+			writeError(w, http.StatusBadRequest, "unknown method or option: "+in.Method+in.Option)
+		case errors.Is(err, errWarpUnavailable):
+			writeError(w, http.StatusConflict, "the WARP engine is not part of this build")
+		default:
+			writeError(w, http.StatusBadRequest, err.Error())
+		}
 		return
 	}
 	logx.Info("connection method set to %s", what)

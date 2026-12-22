@@ -212,8 +212,12 @@ type Daemon struct {
 	// program's system proxy, nil while this program's is in place.
 	systemProxyTaken atomic.Pointer[SystemProxyTaken]
 
-	mu  sync.Mutex
-	cfg config.Config
+	// settingsMu is held for the whole of a settings write: the settings are
+	// read, changed and saved under it, so a change made while another one
+	// runs waits for it instead of being lost. Order: settingsMu, then mu.
+	settingsMu sync.Mutex
+	mu         sync.Mutex
+	cfg        config.Config
 	// off keeps the proxy engine stopped (SetOn); Off sets it before Run.
 	off bool
 	// autoConnect is set while the system proxy waits for auto-connect's
@@ -1076,14 +1080,20 @@ func (d *Daemon) accountsChanged() error {
 	if err != nil {
 		return err
 	}
+	// The reconcile and the save are one settings write: another change
+	// landing between them would be saved over by the older copy here.
+	d.settingsMu.Lock()
 	d.mu.Lock()
 	enabled, changed := ReconcileAccountOrder(&d.cfg, list)
 	cfg := d.cfg
 	d.mu.Unlock()
+	var saveErr error
 	if changed {
-		if err := config.Save(d.paths.Config, cfg); err != nil {
-			return fmt.Errorf("saving account order: %w", err)
-		}
+		saveErr = config.Save(d.paths.Config, cfg)
+	}
+	d.settingsMu.Unlock()
+	if saveErr != nil {
+		return fmt.Errorf("saving account order: %w", saveErr)
 	}
 	if err := d.mgr.Reload(enabled); err != nil {
 		return err
@@ -1166,48 +1176,53 @@ func (d *Daemon) removeAccount(id string) error {
 }
 
 // setAccountOrder replaces the priority order; ids must name exactly the
-// stored accounts.
+// stored accounts. The check and the write are one settings write
+// (editSettings): another settings change waits for it, so the order is not
+// saved over a copy that change read before it, and it is not written over
+// by that change either. Nothing is changed when the ids do not check out.
 func (d *Daemon) setAccountOrder(ids []string) error {
-	d.mu.Lock()
-	current := make(map[string]config.AccountRef, len(d.cfg.Accounts.Order))
-	for _, ref := range d.cfg.Accounts.Order {
-		current[ref.ID] = ref
-	}
-	if len(ids) != len(current) {
-		d.mu.Unlock()
-		return errors.New("the order must list every account exactly once")
-	}
-	order := make([]config.AccountRef, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		ref, ok := current[id]
-		if !ok || seen[id] {
-			d.mu.Unlock()
+	err := d.editSettings(func(cfg *config.Config) error {
+		current := make(map[string]config.AccountRef, len(cfg.Accounts.Order))
+		for _, ref := range cfg.Accounts.Order {
+			current[ref.ID] = ref
+		}
+		if len(ids) != len(current) {
 			return errors.New("the order must list every account exactly once")
 		}
-		seen[id] = true
-		order = append(order, ref)
+		order := make([]config.AccountRef, 0, len(ids))
+		seen := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			ref, ok := current[id]
+			if !ok || seen[id] {
+				return errors.New("the order must list every account exactly once")
+			}
+			seen[id] = true
+			order = append(order, ref)
+		}
+		cfg.Accounts.Order = order
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	d.cfg.Accounts.Order = order
-	d.mu.Unlock()
 	return d.accountsChanged()
 }
 
-// setAccountEnabled takes an account in or out of rotation.
+// setAccountEnabled takes an account in or out of rotation. The edit and its
+// save are one settings write (editSettings), so a settings change landing at
+// the same time waits for it instead of saving over the older copy it read
+// before it.
 func (d *Daemon) setAccountEnabled(id string, enabled bool) error {
-	d.mu.Lock()
-	found := false
-	for i := range d.cfg.Accounts.Order {
-		if d.cfg.Accounts.Order[i].ID == id {
-			d.cfg.Accounts.Order[i].Enabled = enabled
-			found = true
+	err := d.editSettings(func(cfg *config.Config) error {
+		for i := range cfg.Accounts.Order {
+			if cfg.Accounts.Order[i].ID == id {
+				cfg.Accounts.Order[i].Enabled = enabled
+				return nil
+			}
 		}
-	}
-	d.mu.Unlock()
-	if !found {
 		return fmt.Errorf("unknown account %s", id)
-	}
-	if err := d.saveConfig(); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	return d.accountsChanged()
@@ -1268,7 +1283,21 @@ func (d *Daemon) refreshAccountUsage(id string, manual bool) error {
 	return d.store.SaveUsage(id, reading)
 }
 
-func (d *Daemon) saveConfig() error {
+// editSettings changes the settings and saves them as one write: fn is given
+// the settings as they are with the settings lock held (and mu inside it, as
+// applySettings takes them), and what it leaves is saved. Another settings
+// change waits for it, so an edit cannot be lost to a change landing under it
+// and a change cannot be saved over by the older copy the edit read before
+// it. An error from fn leaves the settings as they were.
+func (d *Daemon) editSettings(fn func(*config.Config) error) error {
+	d.settingsMu.Lock()
+	defer d.settingsMu.Unlock()
+	d.mu.Lock()
+	err := fn(&d.cfg)
+	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	return config.Save(d.paths.Config, d.config())
 }
 
@@ -1282,6 +1311,28 @@ type settingsChange struct {
 // change live, and reports what needs a restart. The account order is not
 // changed here.
 func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settingsChange, error) {
+	d.settingsMu.Lock()
+	defer d.settingsMu.Unlock()
+	return d.applySettings(next, newPassword)
+}
+
+// changeSettings edits the settings in one step: fn is given the settings as
+// they are now, under the settings lock a save takes too, and what it gives
+// back is saved and applied as updateSettings does. Two changes at once wait
+// for one another, so neither is lost; an error from fn leaves the settings
+// as they were.
+func (d *Daemon) changeSettings(fn func(*config.Config) error, newPassword *string) (settingsChange, error) {
+	d.settingsMu.Lock()
+	defer d.settingsMu.Unlock()
+	next := d.config()
+	if err := fn(&next); err != nil {
+		return settingsChange{}, err
+	}
+	return d.applySettings(next, newPassword)
+}
+
+// applySettings is updateSettings's work, with the settings lock already held.
+func (d *Daemon) applySettings(next config.Config, newPassword *string) (settingsChange, error) {
 	d.mu.Lock()
 	prev := d.cfg
 	d.mu.Unlock()

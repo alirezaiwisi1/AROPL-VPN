@@ -543,7 +543,10 @@ func (s *dashboardServer) handleSettingsPut(w http.ResponseWriter, r *http.Reque
 // handleSettingsReset puts the connection's settings back at their
 // defaults (config.ResetConnection) and applies them as a save does.
 func (s *dashboardServer) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
-	change, err := s.d.updateSettings(config.ResetConnection(s.d.config()), nil)
+	change, err := s.d.changeSettings(func(cfg *config.Config) error {
+		*cfg = config.ResetConnection(*cfg)
+		return nil
+	}, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1005,16 +1008,17 @@ func (d *Daemon) SetSystemProxy(mode string) error {
 		return errors.New("the TUN mode is not available here")
 	}
 	d.endAutoConnect()
-	cfg := d.config()
-	if cfg.SystemProxy.Mode == mode {
+	if d.config().SystemProxy.Mode == mode {
 		if mode == config.SystemProxySet {
 			d.systemProxyRetakes.Add(1)
 		}
 		return nil
 	}
 	d.systemProxyTaken.Store(nil)
-	cfg.SystemProxy.Mode = mode
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.changeSettings(func(cfg *config.Config) error {
+		cfg.SystemProxy.Mode = mode
+		return nil
+	}, nil); err != nil {
 		return err
 	}
 	logx.Info("system proxy mode changed mode=%s", mode)
@@ -1039,19 +1043,24 @@ func (s *dashboardServer) handleSetLocation(w http.ResponseWriter, r *http.Reque
 
 // SetLocation stores proxy.country and restarts the engine when it changed.
 // A given-up connect's failure (connect_failure) was about the location
-// before, so another location clears it.
+// before, so another location clears it. What this call changed is decided
+// on the settings it is applied to, under the settings lock, not on a copy
+// read before them: a location another change set in the meantime counts.
 func (d *Daemon) SetLocation(country string) error {
-	prev := d.config()
-	cfg := prev
-	cfg.Proxy.Country = strings.TrimSpace(country)
-	if strings.EqualFold(cfg.Proxy.Country, serverlist.RecommendedCountryCode) {
-		cfg.Proxy.Country = ""
+	want := strings.TrimSpace(country)
+	if strings.EqualFold(want, serverlist.RecommendedCountryCode) {
+		want = ""
 	}
-	cfg.Proxy.Server = ""
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	changed := false
+	if _, err := d.changeSettings(func(cfg *config.Config) error {
+		changed = cfg.Proxy.Country != want || cfg.Proxy.Server != ""
+		cfg.Proxy.Country = want
+		cfg.Proxy.Server = ""
+		return nil
+	}, nil); err != nil {
 		return err
 	}
-	if cfg.Proxy != prev.Proxy {
+	if changed {
 		d.mu.Lock()
 		d.connectFailure = ""
 		d.mu.Unlock()
