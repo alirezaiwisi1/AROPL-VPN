@@ -135,6 +135,31 @@ jobs:
           flutter analyze
           flutter test
 
+  # The WARP engine's real tests (core/internal/warp/real_test.go and
+  # core/internal/service/real_warp_test.go): Aether itself gets tunnels from
+  # Cloudflare over MASQUE, WireGuard and gool, and the WARP page's tests and
+  # the panel's WARP-alone picks carry a request through them. They need the
+  # internet and Cloudflare's answer, so their failure does not fail the
+  # build; the other jobs do not wait for them.
+  warp-real:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: WARP engine
+        uses: ./.github/actions/warp-engine
+        with:
+          platforms: linux-x86_64.tar.gz=linux-x64
+      - name: Real WARP tests
+        working-directory: core
+        env:
+          ARMAN_VPN_REAL_WARP: ${{ github.workspace }}/third_party/aether/linux-x64/aether
+        run: go test -count=1 -v -run '^TestReal' ./internal/warp/ ./internal/service/
+
   android:
     needs: test
     if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request') && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'android'))

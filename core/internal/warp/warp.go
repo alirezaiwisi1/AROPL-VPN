@@ -153,9 +153,15 @@ func wayIndex(ways []evasion.Tunnel, name string) int {
 	return 0
 }
 
-// noGatewayLine is what the engine logs when a whole scan found no gateway
-// that answers; it then scans again the same way, forever.
-const noGatewayLine = "no usable MASQUE gateway found"
+// isNoGateway reports the line the engine logs when a whole scan found no
+// gateway that answers ("[-] no usable MASQUE gateway found: ...", "...
+// WireGuard endpoint found", "... WARP endpoint found"); it then scans
+// again the same way, forever.
+func isNoGateway(msg string) bool {
+	_, rest, ok := strings.Cut(msg, "no usable ")
+	return ok && (strings.HasPrefix(rest, "MASQUE gateway found") || strings.HasPrefix(rest, "WireGuard endpoint found") ||
+		strings.HasPrefix(rest, "WARP endpoint found"))
+}
 
 // keptLines is how many of the engine's last log lines are kept for the
 // app's WARP page.
@@ -250,9 +256,10 @@ func (e *Engine) noteLine(at time.Time, msg string) {
 	}
 }
 
-// exitOf is what follows "masque exit: " or "gool exit: " in msg.
+// exitOf is what follows "masque exit: ", "gool exit: " or "wireguard
+// exit: " in msg.
 func exitOf(msg string) (string, bool) {
-	for _, p := range []string{"masque exit: ", "gool exit: "} {
+	for _, p := range []string{"masque exit: ", "gool exit: ", "wireguard exit: "} {
 		if i := strings.Index(msg, p); i >= 0 {
 			return msg[i+len(p):], true
 		}
@@ -410,6 +417,14 @@ func (e *Engine) stopLocked() {
 	e.cancel, e.addr, e.dir, e.proto = nil, "", "", ""
 	e.setReady(false)
 	logx.Info("WARP: engine stopped")
+}
+
+// RunProtocol is the protocol the engine runs with now; "" when it does
+// not run.
+func (e *Engine) RunProtocol() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.proto
 }
 
 // Address is the engine's SOCKS5 address while it runs; "" otherwise.
@@ -664,7 +679,7 @@ func (e *Engine) follow(r io.Reader, addr string, markReady, noGateway func()) {
 			if f := onReady.Load(); f != nil && *f != nil {
 				go (*f)(e)
 			}
-		case strings.Contains(msg, noGatewayLine):
+		case isNoGateway(msg):
 			logx.Warn("WARP: %s", msg)
 			noGateway()
 		case strings.Contains(line, "tunnel ended"), strings.Contains(line, "reconnecting"):
@@ -673,7 +688,7 @@ func (e *Engine) follow(r io.Reader, addr string, markReady, noGateway func()) {
 		case strings.Contains(line, " ERROR "), e == Via && strings.Contains(line, " WARN "),
 			strings.Contains(msg, "no usable"), strings.Contains(msg, "deadline reached"):
 			logx.Warn("WARP: %s", msg)
-		case strings.Contains(msg, "selected MASQUE gateway"), strings.Contains(msg, "MASQUE transport:"), strings.Contains(msg, "masque exit:"), strings.Contains(msg, "gool exit:"),
+		case strings.Contains(msg, "selected MASQUE gateway"), strings.Contains(msg, "MASQUE transport:"), strings.Contains(msg, "masque exit:"), strings.Contains(msg, "gool exit:"), strings.Contains(msg, "wireguard exit:"),
 			strings.Contains(msg, "still works; skipping scan"):
 			logx.Info("WARP: %s", msg)
 		default:

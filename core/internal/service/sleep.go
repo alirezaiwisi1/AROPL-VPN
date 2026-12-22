@@ -222,12 +222,15 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	d.mu.Lock()
 	current, attempt := d.engine == e && !d.off, d.connectAttempt
 	d.mu.Unlock()
-	if !current {
+	if !current || e.wakeContext().Err() != nil {
 		return errProxyNotRunning
 	}
-	ctx := context.Background()
+	ctx := e.wakeContext()
 	if attempt != nil {
-		ctx = attempt.ctx
+		var end context.CancelFunc
+		ctx, end = context.WithCancel(attempt.ctx)
+		defer end()
+		defer context.AfterFunc(e.wakeContext(), end)()
 	}
 	started := time.Now()
 	// A wake begun on a network that is gone ends with it: the wake that

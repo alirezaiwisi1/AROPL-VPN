@@ -123,3 +123,37 @@ func TestColo(t *testing.T) {
 		t.Fatalf("%+v", info)
 	}
 }
+
+// WireGuard's failed scan ends the run too, so its next way (IPv6) gets a
+// turn; before, only MASQUE's line did, and a WireGuard engine on a network
+// that answers none stayed on its first way. The lines are Aether 2.5.0's.
+func TestFollowSignalsWireGuardNoEndpoint(t *testing.T) {
+	for _, line := range []string{
+		"[x WARN  aether::modes::wg] [-] no usable WireGuard endpoint found: scan found nothing",
+		"[x WARN  aether::modes] [-] no usable WARP endpoint found: scan found nothing",
+	} {
+		var e Engine
+		none := 0
+		e.follow(strings.NewReader(line+"\n"), "127.0.0.1:10830", func() {}, func() { none++ })
+		if none != 1 {
+			t.Fatalf("%q: not taken for a failed scan", line)
+		}
+	}
+	var e Engine
+	none := 0
+	e.follow(strings.NewReader("[x WARN  aether::prober] [-] scan deadline reached with no endpoint\n"), "", func() {}, func() { none++ })
+	if none != 0 {
+		t.Fatal("a scan deadline alone ended the run; the engine goes on to its fallback")
+	}
+}
+
+// WireGuard's exit line fills the WARP page's exit and data center, as
+// MASQUE's does (seen from Aether 2.5.0 with --wg).
+func TestNoteLineReadsTheWireGuardExit(t *testing.T) {
+	var e Engine
+	e.noteLine(time.Now(), "[+] wireguard exit: 104.28.233.161, US via PDX, 20ms to cloudflare, warp on")
+	info := e.Info()
+	if info.Colo != "PDX" || info.Latency != "20ms" || !strings.HasPrefix(info.Exit, "US via PDX") {
+		t.Fatalf("%+v", info)
+	}
+}

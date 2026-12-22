@@ -186,7 +186,7 @@ func (s *SOCKSServer) openTarget(client net.Conn, target, clientAddr, inbound st
 	}
 	logx.Debug("upstream tunnel open failed client=%s target=%s err=%s", clientAddr, logx.Target(target), logx.Err(err))
 	if errors.Is(err, context.Canceled) || isNotConnected(err) ||
-		errors.Is(err, errRebuildCoolingDown) || errors.Is(err, ErrNoUsableSession) {
+		errors.Is(err, errRebuildCoolingDown) || errors.Is(err, ErrNoUsableSession) || errors.Is(err, ErrPortNotCarried) {
 		// The client gave up waiting (closed its connection), or the
 		// program could not connect to Mozilla, or waits to try again
 		// after a failure: each is logged once where it happened (with a
@@ -207,6 +207,11 @@ func (s *SOCKSServer) openTarget(client net.Conn, target, clientAddr, inbound st
 	}
 	return nil, err
 }
+
+// ErrPortNotCarried refuses, without asking Mozilla, a port its proxy does
+// not connect to (PortAllowed): the WARP engine's scan through Mozilla tries
+// WARP's gateways on such ports too, and expects the refusal.
+var ErrPortNotCarried = errors.New("Mozilla's proxy does not connect to this port")
 
 func withDefaultPort(host, port string) string {
 	if _, _, err := net.SplitHostPort(host); err == nil {

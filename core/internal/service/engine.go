@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +61,25 @@ type proxyEngine struct {
 	// the first wake replaces with the real one.
 	selected        proxy.Candidate
 	selectionSource string
+	// wakes ends when the engine is being replaced (endWakes): a wake still
+	// running on it then stops before it touches what every engine shares
+	// (the WARP engine, warpActive, the resolver's route).
+	wakesOnce sync.Once
+	wakes     context.Context
+	endWake   context.CancelFunc
+}
+
+// wakeContext is the context every wake of e runs under.
+func (e *proxyEngine) wakeContext() context.Context {
+	e.wakesOnce.Do(func() { e.wakes, e.endWake = context.WithCancel(context.Background()) })
+	return e.wakes
+}
+
+// endWakes ends e's wakes, running or to come: a settings change replaces
+// e, and changes the WARP engine before the restart stops e.
+func (e *proxyEngine) endWakes() {
+	e.wakeContext()
+	e.endWake()
 }
 
 // selection returns the engine's location and how it was chosen.
@@ -517,6 +537,7 @@ func (d *Daemon) keepPass(e *proxyEngine) {
 }
 
 func (e *proxyEngine) stop() {
+	e.endWakes()
 	if e.listener != nil {
 		_ = e.listener.Close()
 	}

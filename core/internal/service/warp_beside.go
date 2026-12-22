@@ -346,7 +346,7 @@ func (m mozillaOnly) OpenTunnel(authority string) (net.Conn, error) {
 }
 
 // errViaPort is a gateway port Mozilla's proxy does not connect to.
-var errViaPort = errors.New("Mozilla's proxy does not connect to this port")
+var errViaPort = proxy.ErrPortNotCarried
 
 // viaMozillaHere reports whether WARP got through only inside Mozilla on
 // this network before.

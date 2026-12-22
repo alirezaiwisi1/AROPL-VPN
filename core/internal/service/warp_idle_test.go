@@ -20,7 +20,7 @@ import (
 // fakeWarp makes this test binary stand in for the WARP engine: "ready"
 // has a tunnel and keeps it; "drop" loses it a moment later; "plain" and
 // "via" have one only directly or only through Mozilla; "wg" only with
-// WireGuard.
+// WireGuard, "masque" only without it.
 const fakeWarp = "ARMAN_VPN_TEST_FAKE_WARP"
 
 func TestMain(m *testing.M) {
@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 			}
 		}
 		// "plain": a tunnel only directly; "via": only through Mozilla.
-		if mode == "plain" && via || mode == "via" && !via || mode == "wg" && !wg {
+		if mode == "plain" && via || mode == "via" && !via || mode == "wg" && !wg || mode == "masque" && wg {
 			time.Sleep(time.Minute)
 			os.Exit(0)
 		}
@@ -663,5 +663,100 @@ func TestWireGuardSaveStopsTheMasqueEngine(t *testing.T) {
 	}
 	if warp.Default.Address() == "" || warp.Protocol() != warp.ProtocolWG {
 		t.Fatalf("unchanged settings stopped the engine, protocol %q", warp.Protocol())
+	}
+}
+
+// The WARP test tests WARP: while WARP runs over WireGuard it gets an engine
+// of its own over MASQUE (the WireGuard box has its own test), and the
+// running engine is left as it is. Before, it tested the WireGuard engine,
+// so on a network that cuts WireGuard both tests failed alike.
+func TestWarpTestTestsWarpWhileWireGuardRuns(t *testing.T) {
+	d := newTestDaemon(t)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeWarp, "masque") // the WireGuard engine never gets a tunnel
+	warp.SetBinary(bin)
+	oldWait := warpReadyWait
+	warpReadyWait = 3 * time.Second
+	t.Cleanup(func() {
+		warpReadyWait = oldWait
+		warp.Default.Stop()
+		warp.Probe.Stop()
+		warp.SetBinary("")
+		warp.SetProtocol(warp.ProtocolMasque)
+	})
+	warp.SetProtocol(warp.ProtocolWG)
+	if _, err := warp.Default.StartWith(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	s := &dashboardServer{d: d}
+	rec := httptest.NewRecorder()
+	s.handleWarpTest(rec, httptest.NewRequest(http.MethodPost, "/api/warp/test", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "did not connect in time") {
+		t.Fatalf("answer %d %s", rec.Code, rec.Body.String())
+	}
+	if warp.Default.RunProtocol() != warp.ProtocolWG || warp.Probe.Address() != "" {
+		t.Fatalf("the WARP test left the engines as Default=%q Probe=%q", warp.Default.RunProtocol(), warp.Probe.Address())
+	}
+}
+
+// A panel pick while a WARP-alone connect waits for its tunnel ends that
+// connect quietly: it belonged to the engine the pick replaces. Before, the
+// pick stopped the WARP engine under it, the old engine logged "WARP did not
+// connect: the WARP engine is not running" and kept trying, and a late
+// tunnel of its own then routed the new engine's connections through WARP
+// (phone log 1.0.38+295: "connected through WARP alone" after Automatic+h1
+// was picked).
+func TestSettingsChangeEndsTheReplacedEnginesWake(t *testing.T) {
+	d := newTestDaemon(t)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeWarp, "via") // the engine started directly never gets a tunnel
+	warp.SetBinary(bin)
+	t.Cleanup(func() {
+		warp.Default.Stop()
+		warp.SetBinary("")
+		warpActive.Store(false)
+		warp.SetProtocol(warp.ProtocolMasque)
+		_ = configureAPIRelay(config.Default().Network)
+	})
+	pick := func(id string) {
+		t.Helper()
+		m, _ := findMethod(id)
+		if _, err := d.changeSettings(func(c *config.Config) error { m.set(c); return nil }, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pick(methodWGOnly)
+	e := &proxyEngine{cfg: d.config()}
+	d.mu.Lock()
+	d.engine = e
+	d.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- d.wake(e, wakeForClient) }()
+	if !waitWarp(true, 10*time.Second) {
+		t.Fatal("the WARP-alone connect did not start the engine")
+	}
+	pick(methodWarpOnly) // WARP over MASQUE: the restart brings a new engine for it
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("the replaced engine's connect ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the replaced engine's connect kept waiting")
+	}
+	if _, _, err := e.wakeFailure(); err != nil {
+		t.Fatalf("the replaced engine recorded a failure: %v", err)
+	}
+	if err := d.wake(e, wakeForClient); !errors.Is(err, errProxyNotRunning) {
+		t.Fatalf("the replaced engine connected again: %v", err)
+	}
+	if warp.Default.Address() != "" || warpActive.Load() {
+		t.Fatal("the replaced engine's connect left WARP running or routing")
 	}
 }

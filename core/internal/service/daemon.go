@@ -1412,8 +1412,21 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 			return settingsChange{}, fmt.Errorf("invalid dns.servers: %w", err)
 		}
 	}
+	restartEngine := next.Proxy != prev.Proxy || next.Network != prev.Network
+	if restartEngine {
+		// Before the WARP engine changes under it: a wake of the engine
+		// this change replaces would see it stop ("the WARP engine is not
+		// running"), or start it on the old mode with the new protocol, and
+		// route the new engine's connections through it.
+		if e := d.currentEngine(); e != nil {
+			e.endWakes()
+		}
+	}
 	if networkChanged {
 		if err := configureAPIRelay(next.Network); err != nil {
+			if restartEngine {
+				d.RequestRestart() // its wakes are ended
+			}
 			return settingsChange{}, fmt.Errorf("invalid network.api_relay: %w", err)
 		}
 	}
@@ -1424,6 +1437,9 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 		}
 		if dnsChanged {
 			_ = configureDNS(prev.DNS)
+		}
+		if restartEngine {
+			d.RequestRestart() // its wakes are ended
 		}
 		return settingsChange{}, err
 	}
@@ -1446,7 +1462,7 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 	logx.Verbose.Store(next.Logging.Verbose || d.forceVerbose)
 	d.mgr.SetPolicy(accounts.Policy{ThresholdPercent: next.Accounts.SwitchThresholdPercent})
 	change := settingsChange{
-		restartEngine:    next.Proxy != prev.Proxy || next.Network != prev.Network,
+		restartEngine:    restartEngine,
 		restartDashboard: !d.privateDashboard && next.Dashboard.Listen != prev.Dashboard.Listen,
 	}
 	logx.Info("settings saved restart_proxy=%v restart_dashboard=%v", change.restartEngine, change.restartDashboard)

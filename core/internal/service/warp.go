@@ -377,8 +377,13 @@ func (d *Daemon) useWarp(ctx context.Context, n config.Network, wait time.Durati
 	ready, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if err := warp.Default.WaitReady(ready); err != nil {
-		logx.Warn("WARP: the engine did not get a tunnel in time err=%s", logx.Err(err))
+		if ctx.Err() == nil {
+			logx.Warn("WARP: the engine did not get a tunnel in time err=%s", logx.Err(err))
+		}
 		return false
+	}
+	if ctx.Err() != nil {
+		return false // given up as the tunnel came: another connect decides
 	}
 	warpActive.Store(true)
 	// The settings now: they may have changed during the wait.
@@ -649,7 +654,8 @@ type warpTestResult struct {
 // the test when it does not run, and stopping it again afterwards when it
 // is not carrying the connections. {"protocol":"wg"} (the WireGuard test)
 // tests WireGuard however WARP runs now (testWarpProtocol); no body, or an
-// empty protocol, tests WARP as it runs.
+// empty protocol (the WARP test), tests WARP as it runs, or over MASQUE
+// when it runs over WireGuard.
 func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Protocol string `json:"protocol"`
@@ -666,12 +672,25 @@ func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "the WARP engine is not part of this build")
 		return
 	}
-	if in.Protocol == warp.ProtocolWG && (warp.Protocol() != warp.ProtocolWG || beside()) {
-		// The engine that runs now is not WireGuard (the one beside Mozilla
-		// never is): a test engine of its own, so the running one carries on.
+	// What runs now: the engine beside Mozilla while there is one (WARP
+	// through Mozilla is never WireGuard; WARP directly, when it won the
+	// race, may be), else the protocol the engine runs or starts with.
+	runsWG := warp.Protocol() == warp.ProtocolWG
+	if beside() {
+		runsWG = besideEngine.Load().RunProtocol() == warp.ProtocolWG
+	}
+	if wantWG := in.Protocol == warp.ProtocolWG; wantWG != runsWG {
+		// The WireGuard test while WARP runs over MASQUE, or the WARP test
+		// while it runs over WireGuard: a test engine of its own on the
+		// protocol asked for, so the test tests that and the running one
+		// carries on.
+		proto := warp.ProtocolMasque
+		if wantWG {
+			proto = warp.ProtocolWG
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), min(warpReadyWait, warpTestWait))
 		defer cancel()
-		writeJSON(w, http.StatusOK, s.d.testWarpProtocol(ctx, in.Protocol))
+		writeJSON(w, http.StatusOK, s.d.testWarpProtocol(ctx, proto))
 		return
 	}
 	if beside() {
@@ -949,6 +968,10 @@ func (d *Daemon) startWarp(ctx context.Context) (string, error) {
 		return addr, nil
 	}
 	way := evasion.NetworkMemory().Start(warpDir(), d.operator(ctx).key)
+	if err := ctx.Err(); err != nil {
+		// Its connect was given up (the mode changed): no engine for it.
+		return "", err
+	}
 	// A preparation ahead of time gives way: the engine registers by
 	// itself when it has to. Just before the start, as one may begin
 	// during the operator lookup.
@@ -1012,6 +1035,9 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	defer cancel()
 	if err := warp.Default.WaitReady(wait); err != nil {
 		return nil, fmt.Errorf("WARP did not connect: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err // given up as the tunnel came: another connect decides
 	}
 	warpActive.Store(true)
 	if err := configureAPIRelay(d.config().Network); err != nil {

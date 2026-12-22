@@ -109,7 +109,7 @@ func superviseLines(t *testing.T, before func(), d time.Duration) int {
 	<-done
 	n := 0
 	for _, l := range e.Info().Lines {
-		if strings.Contains(l, noGatewayLine) {
+		if isNoGateway(engineMessage(l[9:])) {
 			n++
 		}
 	}
