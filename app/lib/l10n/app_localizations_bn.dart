@@ -1919,16 +1919,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get warpPath => 'সংযোগের পথ';
 
   @override
-  String get warpOnlyWarnTitle => 'শুধু WARP চালু করবেন?';
-
-  @override
-  String get warpOnlyWarn =>
-      'Mozilla ব্যবহার হবে না, আর সব সংযোগ WARP দিয়ে যাবে। আপনি কি নিশ্চিত?';
-
-  @override
-  String get warpOnlyConfirm => 'চালু করুন';
-
-  @override
   String get failWarp => 'WARP সংযোগের পথ খুঁজছে। অনুগ্রহ করে অপেক্ষা করুন।';
 
   @override

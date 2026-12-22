@@ -488,7 +488,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         sections.any((e) => e.$1 == entry.$1) &&
                         settingOnThisPlatform(l, entry.$2) &&
                         !shown.any(
-                          (g) => g.$2.any((e) => e.$1 == entry.$1 && e.$3 == entry.$2),
+                          (g) => g.$2.any(
+                            (e) => e.$1 == entry.$1 && e.$3 == entry.$2,
+                          ),
                         ))
                       entry,
                 ];
@@ -1202,12 +1204,8 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// Saves a WARP mode; WARP alone, which leaves Mozilla out, after a
-  /// confirmation.
+  /// Saves a WARP mode.
   Future<void> _setWarpMode(String mode) async {
-    if (mode == 'only') {
-      if (!await confirmWarpOnly(context) || !mounted) return;
-    }
     await _save({
       ['network', 'warp_enabled']: mode != 'off',
       ['network', 'warp_always']: mode == 'always',

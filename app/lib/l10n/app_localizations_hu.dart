@@ -1938,16 +1938,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get warpPath => 'A kapcsolat útja';
 
   @override
-  String get warpOnlyWarnTitle => 'Csak WARP legyen?';
-
-  @override
-  String get warpOnlyWarn =>
-      'A Mozilla nem lesz használatban, és minden kapcsolat WARP-on át megy. Biztos?';
-
-  @override
-  String get warpOnlyConfirm => 'Bekapcsolás';
-
-  @override
   String get failWarp => 'A WARP utat keres a csatlakozáshoz. Kérjük, várjon.';
 
   @override

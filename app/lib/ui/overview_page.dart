@@ -1954,12 +1954,8 @@ class _MethodPanelState extends State<_MethodPanel> {
   }
 
   /// A pick by hand: the network's remembered route is not put back over
-  /// it. WARP alone, which leaves Mozilla out, after a confirmation.
+  /// it.
   Future<void> _pickWay(MethodChoice way) async {
-    final now = widget.status.methods.where((m) => m.on);
-    if (way.alone && !now.any((m) => m.alone)) {
-      if (!await confirmWarpOnly(context) || !mounted) return;
-    }
     _preselection.pickedByHand(widget.status);
     await _run(() => widget.core.setMethod(way.id));
   }
@@ -2034,7 +2030,9 @@ class _MethodPanelState extends State<_MethodPanel> {
                   if (o.idle)
                     Text(
                       l.optionIdle,
-                      style: theme.textTheme.bodySmall?.copyWith(color: p.muted),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: p.muted,
+                      ),
                     ),
                 ],
               ),
@@ -2238,16 +2236,19 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    explanation,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: p.muted.withValues(alpha: 0.82),
-                      fontSize: 10,
+                  // On, the line above says it all: one description.
+                  if (!enabled) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      explanation,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: p.muted.withValues(alpha: 0.82),
+                        fontSize: 10,
+                      ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -3505,16 +3506,19 @@ class _BatteryNoticeState extends State<_BatteryNotice> {
       return;
     }
     _opened = true;
-    AndroidCore.batteryPrompt(action).then((opened) {
-      // A phone with neither of Android's screens (screen=none) keeps the
-      // card: nothing was asked, and its close button still hides it.
-      _opened = opened;
-      if (!opened) return;
-      widget.settings.update(batteryPromptDone: true);
-      if (mounted) setState(() {});
-    }, onError: (_) {
-      _opened = false;
-    });
+    AndroidCore.batteryPrompt(action).then(
+      (opened) {
+        // A phone with neither of Android's screens (screen=none) keeps the
+        // card: nothing was asked, and its close button still hides it.
+        _opened = opened;
+        if (!opened) return;
+        widget.settings.update(batteryPromptDone: true);
+        if (mounted) setState(() {});
+      },
+      onError: (_) {
+        _opened = false;
+      },
+    );
   }
 
   @override

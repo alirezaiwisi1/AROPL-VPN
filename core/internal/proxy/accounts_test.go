@@ -449,3 +449,39 @@ func TestNoteTrafficCountsTheTrafficSinceTheLastReading(t *testing.T) {
 	default:
 	}
 }
+
+// A pass kept as an engine stops is given to the next engine once, and only
+// for the account in use, the same Guardian, and with time left on it.
+func TestKeptPassIsTakenOnce(t *testing.T) {
+	pool, byName := newTestAccountPool(t, "main", "other")
+	if err := pool.mgr.Activate(byName["main"].ID); err != nil {
+		t.Fatal(err)
+	}
+	pass := func(left time.Duration) *guardian.ProxyPassInfo {
+		return &guardian.ProxyPassInfo{RawToken: "pass", Claims: guardian.ProxyPassClaims{Exp: time.Now().Add(left).Unix()}}
+	}
+	auth := func(name string) *runtimeAuth {
+		a, err := pool.AuthFor(byName[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	pool.KeepPass("g", auth("main"), pass(time.Hour))
+	if _, p, ok := pool.TakePass("g", 10*time.Minute); !ok || p.RawToken != "pass" {
+		t.Fatalf("the kept pass was not given: ok=%v", ok)
+	}
+	if _, _, ok := pool.TakePass("g", 10*time.Minute); ok {
+		t.Fatal("the kept pass was given twice")
+	}
+	for name, keep := range map[string]func(){
+		"another Guardian":     func() { pool.KeepPass("other", auth("main"), pass(time.Hour)) },
+		"too little time left": func() { pool.KeepPass("g", auth("main"), pass(time.Minute)) },
+		"another account":      func() { pool.KeepPass("g", auth("other"), pass(time.Hour)) },
+	} {
+		keep()
+		if _, _, ok := pool.TakePass("g", 10*time.Minute); ok {
+			t.Errorf("%s: the kept pass was given", name)
+		}
+	}
+}

@@ -1929,16 +1929,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get warpPath => 'WARP path';
 
   @override
-  String get warpOnlyWarnTitle => 'Use WARP only?';
-
-  @override
-  String get warpOnlyWarn =>
-      'Mozilla won\'t be used, and all connections will go through WARP. Are you sure?';
-
-  @override
-  String get warpOnlyConfirm => 'Turn on';
-
-  @override
   String get failWarp => 'WARP is finding a way through. Please wait.';
 
   @override

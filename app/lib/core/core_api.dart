@@ -351,16 +351,27 @@ class CoreApi {
 
   /// The core's config.json as raw JSON, so a save keeps every field the
   /// app does not know.
-  Future<Map<String, Object?>> settings() async {
+  Future<Map<String, Object?>> settings() async => (await settingsAt()).config;
+
+  /// [settings] with the revision they were read at, for [saveSettings]: a
+  /// save on an older revision is refused (409), so it cannot put back what
+  /// a change made meanwhile (a way picked in the panel) changed.
+  Future<({Map<String, Object?> config, int? revision})> settingsAt() async {
     final view = await _json('GET', '/api/settings');
     return switch (view['config']) {
-      final Map<String, Object?> c => c,
+      final Map<String, Object?> c => (
+        config: c,
+        revision: switch (view['revision']) {
+          final int r => r,
+          _ => null,
+        },
+      ),
       _ => throw const CoreApiException(500, 'settings without config'),
     };
   }
 
-  Future<void> saveSettings(Map<String, Object?> config) =>
-      _json('PUT', '/api/settings', {'config': config});
+  Future<void> saveSettings(Map<String, Object?> config, {int? revision}) =>
+      _json('PUT', '/api/settings', {'config': config, 'revision': ?revision});
 
   /// Puts the connection's settings back at their defaults; the location,
   /// the routing, and the accounts stay.

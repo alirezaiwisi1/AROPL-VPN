@@ -15,15 +15,18 @@ String? routeToPreselect(CoreStatus s) {
   return remembered;
 }
 
-/// Names the network a preselection was for, with the route remembered on
-/// it.
+/// Names the network a preselection was for: the network alone, not the
+/// route remembered on it, which changes each time another route connects
+/// there. Keyed on that too, a change made anywhere but the panel (the
+/// Telegram call switch, Settings) after a route connected found a new key,
+/// and the remembered route was put back over it.
 String preselectionKey(CoreStatus s) =>
-    '${s.networkChangedAt?.toIso8601String()}|${s.networkMethod}';
+    '${s.networkChangedAt?.toIso8601String()}';
 
 /// Puts the remembered route on once per network, and never over a pick by
-/// hand: after a pick the remembered route stays the old one until the new
-/// one connects, and the status in between (another route, not confirmed
-/// yet) must not take the pick back.
+/// hand or any later change: after a change the remembered route stays the
+/// old one until the new one connects, and the status in between (another
+/// route, not confirmed yet) must not take the change back.
 class MethodPreselection {
   String? _done;
 

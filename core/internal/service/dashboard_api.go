@@ -483,9 +483,12 @@ func (s *dashboardServer) handleSignInCancel(w http.ResponseWriter, r *http.Requ
 }
 
 type settingsView struct {
-	Config        config.Config `json:"config"`
-	LoginRequired bool          `json:"dashboard_login_required"`
-	DataDir       string        `json:"data_dir"`
+	Config config.Config `json:"config"`
+	// Revision is the settings' save count (Daemon.settingsRev), for PUT to
+	// send back: a PUT on an older one is refused with 409.
+	Revision      uint64 `json:"revision"`
+	LoginRequired bool   `json:"dashboard_login_required"`
+	DataDir       string `json:"data_dir"`
 	// ProgramDir is the program's folder (the desktop app's, when the core
 	// belongs to it).
 	ProgramDir string `json:"program_dir,omitempty"`
@@ -510,22 +513,31 @@ func (s *dashboardServer) handleTunPrograms(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *dashboardServer) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
-	cfg := s.d.config()
+	s.d.mu.Lock()
+	cfg, rev := s.d.cfg, s.d.settingsRev
+	s.d.mu.Unlock()
 	required := cfg.Dashboard.Username != "" || s.d.tokenOnly.Load()
 	cfg.Dashboard.PasswordHash = ""
 	cfg.Accounts.Order = nil
-	writeJSON(w, http.StatusOK, settingsView{Config: cfg, LoginRequired: required, DataDir: s.d.paths.Dir, ProgramDir: config.ProgramDir()})
+	writeJSON(w, http.StatusOK, settingsView{Config: cfg, Revision: rev, LoginRequired: required, DataDir: s.d.paths.Dir, ProgramDir: config.ProgramDir()})
 }
 
 func (s *dashboardServer) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Config            config.Config `json:"config"`
 		DashboardPassword *string       `json:"dashboard_password"`
+		// Revision is the one GET gave with the settings sent back; without
+		// it (an older app) the save is taken as before.
+		Revision *uint64 `json:"revision"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	change, err := s.d.updateSettings(in.Config, in.DashboardPassword)
+	change, err := s.d.updateSettings(in.Config, in.DashboardPassword, in.Revision)
+	if errors.Is(err, errSettingsStale) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

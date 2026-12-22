@@ -1931,16 +1931,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get warpPath => 'مسار الاتصال';
 
   @override
-  String get warpOnlyWarnTitle => 'استخدام WARP فقط؟';
-
-  @override
-  String get warpOnlyWarn =>
-      'لن يُستخدم Mozilla، وستمر كل الاتصالات عبر WARP. هل أنت متأكد؟';
-
-  @override
-  String get warpOnlyConfirm => 'تشغيل';
-
-  @override
   String get failWarp => 'يبحث WARP عن طريق للاتصال. يرجى الانتظار.';
 
   @override

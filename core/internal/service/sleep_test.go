@@ -27,7 +27,7 @@ func sleepyEngine(t *testing.T, idleSleep time.Duration) (*Daemon, *proxyEngine,
 	d := newTestDaemon(t)
 	cfg := d.config()
 	cfg.Proxy.IdleSleep = config.Duration(idleSleep)
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -127,7 +127,7 @@ func TestIdleSleepSettingChangeRestartsEngine(t *testing.T) {
 	d := newTestDaemon(t)
 	cfg := d.config()
 	cfg.Proxy.IdleSleep = 0
-	change, err := d.updateSettings(cfg, nil)
+	change, err := d.updateSettings(cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3405,24 +3405,6 @@ abstract class AppLocalizations {
   /// **'WARP path'**
   String get warpPath;
 
-  /// Warning dialog title before turning WARP-only on.
-  ///
-  /// In en, this message translates to:
-  /// **'Use WARP only?'**
-  String get warpOnlyWarnTitle;
-
-  /// Warning dialog text before turning WARP-only on.
-  ///
-  /// In en, this message translates to:
-  /// **'Mozilla won\'t be used, and all connections will go through WARP. Are you sure?'**
-  String get warpOnlyWarn;
-
-  /// Warning dialog button that turns WARP-only on.
-  ///
-  /// In en, this message translates to:
-  /// **'Turn on'**
-  String get warpOnlyConfirm;
-
   /// A connection through WARP failed: WARP is not up yet, or refused it.
   ///
   /// In en, this message translates to:

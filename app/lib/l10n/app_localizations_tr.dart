@@ -1925,16 +1925,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get warpPath => 'Bağlantı yolu';
 
   @override
-  String get warpOnlyWarnTitle => 'Yalnızca WARP kullanılsın mı?';
-
-  @override
-  String get warpOnlyWarn =>
-      'Mozilla kullanılmayacak ve tüm bağlantılar WARP üzerinden gidecek. Emin misiniz?';
-
-  @override
-  String get warpOnlyConfirm => 'Aç';
-
-  @override
   String get failWarp => 'WARP bağlanmak için bir yol arıyor. Lütfen bekleyin.';
 
   @override

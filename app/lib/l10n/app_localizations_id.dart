@@ -1923,16 +1923,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get warpPath => 'Jalur koneksi';
 
   @override
-  String get warpOnlyWarnTitle => 'Pakai WARP saja?';
-
-  @override
-  String get warpOnlyWarn =>
-      'Mozilla tidak akan dipakai, dan semua koneksi lewat WARP. Anda yakin?';
-
-  @override
-  String get warpOnlyConfirm => 'Nyalakan';
-
-  @override
   String get failWarp => 'WARP sedang mencari jalur koneksi. Harap tunggu.';
 
   @override

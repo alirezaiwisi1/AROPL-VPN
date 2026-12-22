@@ -1849,15 +1849,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get warpPath => '连接路径';
 
   @override
-  String get warpOnlyWarnTitle => '仅使用 WARP？';
-
-  @override
-  String get warpOnlyWarn => '将不使用 Mozilla，所有连接都经过 WARP。确定吗？';
-
-  @override
-  String get warpOnlyConfirm => '开启';
-
-  @override
   String get failWarp => 'WARP 正在寻找连接途径。请稍候。';
 
   @override
@@ -3836,15 +3827,6 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get warpPath => '連線路徑';
-
-  @override
-  String get warpOnlyWarnTitle => '僅使用 WARP？';
-
-  @override
-  String get warpOnlyWarn => '將不使用 Mozilla，所有連線都經過 WARP。確定嗎？';
-
-  @override
-  String get warpOnlyConfirm => '開啟';
 
   @override
   String get failWarp => 'WARP 正在尋找連線途徑。請稍候。';

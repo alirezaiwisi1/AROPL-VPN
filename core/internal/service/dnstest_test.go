@@ -53,7 +53,7 @@ func TestSettingsApplyDNS(t *testing.T) {
 	d := newTestDaemon(t)
 	cfg := d.config()
 	cfg.DNS.Servers = []string{"https://1.1.1.1/dns-query", "tls://9.9.9.9"}
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := resolver.Current().String(); !strings.Contains(got, "https://1.1.1.1/dns-query") || !strings.Contains(got, "tls://9.9.9.9:853") {
@@ -63,11 +63,11 @@ func TestSettingsApplyDNS(t *testing.T) {
 		t.Fatalf("status DNS = %q", view.DNS)
 	}
 	cfg.DNS.Servers = []string{"dns.google"}
-	if _, err := d.updateSettings(cfg, nil); err == nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err == nil {
 		t.Fatal("a host name without a scheme must be rejected")
 	}
 	cfg.DNS.Servers = []string{}
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !resolver.Current().System() {

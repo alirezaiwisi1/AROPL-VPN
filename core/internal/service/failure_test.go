@@ -136,7 +136,7 @@ func TestStatusNamesTheUpstreamProxyWhileOn(t *testing.T) {
 	}
 	next := d.config()
 	next.Network.UpstreamProxy = address
-	if _, err := d.updateSettings(next, nil); err != nil {
+	if _, err := d.updateSettings(next, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := inStatus(); got != address {
@@ -144,7 +144,7 @@ func TestStatusNamesTheUpstreamProxyWhileOn(t *testing.T) {
 	}
 	next = d.config()
 	next.Network.UpstreamProxyEnabled = false
-	if _, err := d.updateSettings(next, nil); err != nil {
+	if _, err := d.updateSettings(next, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := inStatus(); got != "" {

@@ -218,6 +218,10 @@ type Daemon struct {
 	settingsMu sync.Mutex
 	mu         sync.Mutex
 	cfg        config.Config
+	// settingsRev counts the saves of the settings GET /api/settings shows
+	// (applySettings), under mu: a full save made on an older read is
+	// refused (errSettingsStale) instead of putting back what it read.
+	settingsRev uint64
 	// off keeps the proxy engine stopped (SetOn); Off sets it before Run.
 	off bool
 	// autoConnect is set while the system proxy waits for auto-connect's
@@ -479,6 +483,7 @@ func (d *Daemon) superviseEngine() {
 			d.mu.Unlock()
 			close(engineStopped)
 			engine.stop()
+			d.keepPass(engine)
 			d.noteEngineUsage(engine)
 			if stopping {
 				return
@@ -1082,14 +1087,18 @@ func (d *Daemon) accountsChanged() error {
 	}
 	// The reconcile and the save are one settings write: another change
 	// landing between them would be saved over by the older copy here.
+	// The settings in memory change only once they are saved, so a failed
+	// save leaves memory and disk alike.
 	d.settingsMu.Lock()
-	d.mu.Lock()
-	enabled, changed := ReconcileAccountOrder(&d.cfg, list)
-	cfg := d.cfg
-	d.mu.Unlock()
+	cfg := d.config()
+	enabled, changed := ReconcileAccountOrder(&cfg, list)
 	var saveErr error
 	if changed {
-		saveErr = config.Save(d.paths.Config, cfg)
+		if saveErr = config.Save(d.paths.Config, cfg); saveErr == nil {
+			d.mu.Lock()
+			d.cfg = cfg
+			d.mu.Unlock()
+		}
 	}
 	d.settingsMu.Unlock()
 	if saveErr != nil {
@@ -1284,21 +1293,27 @@ func (d *Daemon) refreshAccountUsage(id string, manual bool) error {
 }
 
 // editSettings changes the settings and saves them as one write: fn is given
-// the settings as they are with the settings lock held (and mu inside it, as
-// applySettings takes them), and what it leaves is saved. Another settings
-// change waits for it, so an edit cannot be lost to a change landing under it
-// and a change cannot be saved over by the older copy the edit read before
-// it. An error from fn leaves the settings as they were.
+// a copy of the settings as they are, with the settings lock held, and what
+// it leaves is saved, then kept. Another settings change waits for it, so an
+// edit cannot be lost to a change landing under it and a change cannot be
+// saved over by the older copy the edit read before it. An error from fn, or
+// from the save, leaves the settings as they were, in memory as on disk.
+// It changes the account order only, which GET /api/settings does not show:
+// settingsRev stays.
 func (d *Daemon) editSettings(fn func(*config.Config) error) error {
 	d.settingsMu.Lock()
 	defer d.settingsMu.Unlock()
-	d.mu.Lock()
-	err := fn(&d.cfg)
-	d.mu.Unlock()
-	if err != nil {
+	next := d.config()
+	if err := fn(&next); err != nil {
 		return err
 	}
-	return config.Save(d.paths.Config, d.config())
+	if err := config.Save(d.paths.Config, next); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.cfg = next
+	d.mu.Unlock()
+	return nil
 }
 
 // settingsChange describes what an accepted settings update requires.
@@ -1307,13 +1322,28 @@ type settingsChange struct {
 	restartDashboard bool
 }
 
+// errSettingsStale refuses a full save made on settings read before
+// another save: it would put back what that save changed (a method picked
+// on the phone while the dashboard's form was open).
+var errSettingsStale = errors.New("the settings changed since they were read; read them again and make the change once more")
+
 // updateSettings validates and saves a new configuration, applies what can
 // change live, and reports what needs a restart. The account order is not
-// changed here.
-func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settingsChange, error) {
+// changed here. rev, when given, is the settingsRev next was read at.
+func (d *Daemon) updateSettings(next config.Config, newPassword *string, rev *uint64) (settingsChange, error) {
 	d.settingsMu.Lock()
 	defer d.settingsMu.Unlock()
+	if rev != nil && *rev != d.settingsRevision() {
+		return settingsChange{}, errSettingsStale
+	}
 	return d.applySettings(next, newPassword)
+}
+
+// settingsRevision is settingsRev.
+func (d *Daemon) settingsRevision() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.settingsRev
 }
 
 // changeSettings edits the settings in one step: fn is given the settings as
@@ -1400,8 +1430,15 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 	if dnsChanged || networkChanged {
 		guardian.ClearTokenRouteCache()
 	}
+	if networkChanged {
+		// The way saved now is tried as it is: WARP alone standing in for
+		// the one before (warpOnlyFallback) would otherwise carry it too,
+		// until the next connect, network change, or warpFallbackRetry.
+		clearWarpFallback(next.Network)
+	}
 	d.mu.Lock()
 	d.cfg = next
+	d.settingsRev++
 	d.mu.Unlock()
 	// Before the engine restarts on it; the location pings take it too.
 	proxy.SetUpstreamIPVersion(next.Proxy.IPVersion)

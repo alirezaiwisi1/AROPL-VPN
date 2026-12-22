@@ -66,7 +66,7 @@ void main() {
     expect(routeToPreselect(s), isNull);
   });
 
-  test('one preselection per network and remembered route', () {
+  test('one preselection per network', () {
     final p = MethodPreselection();
     final a = status(
       networkMethod: 'wg-only',
@@ -122,6 +122,47 @@ void main() {
       isNull,
     );
   });
+
+  // The bug: a route picked in the panel connected (the network now
+  // remembers it), then the Telegram call switch changed the settings; while
+  // the new route was not confirmed yet the panel put the picked one back,
+  // and the switch had to be pressed again.
+  test(
+    'a change outside the panel is not taken back by the remembered route',
+    () {
+      const at = '2026-12-21T10:00:00Z';
+      final p = MethodPreselection();
+      final beforePick = status(
+        networkMethod: 'auto+h2',
+        confirmed: true,
+        changedAt: at,
+      );
+      expect(p.next(beforePick), isNull);
+      p.pickedByHand(beforePick);
+      // The pick connected and is the one remembered now.
+      final picked = status(
+        route: 'auto+h3',
+        networkMethod: 'auto+h3',
+        confirmed: true,
+        changedAt: at,
+      );
+      expect(p.next(picked), isNull);
+      // The Telegram call switch: Mozilla through WARP, not confirmed yet.
+      final afterSwitch = status(
+        route: 'mozilla+warp-chain',
+        networkMethod: 'auto+h3',
+        changedAt: at,
+      );
+      expect(p.next(afterSwitch), isNull);
+      // Another network still gets its remembered route once.
+      final next = status(
+        route: 'mozilla+warp-chain',
+        networkMethod: 'auto+h3',
+        changedAt: '2026-12-21T11:00:00Z',
+      );
+      expect(p.next(next), 'auto+h3');
+    },
+  );
 
   test('the status reads the ways, the switches and both routes', () {
     final s = status(route: 'auto+h2', networkMethod: 'wg-only');

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -558,5 +559,98 @@ func TestSetLocationDecidesOnTheSettingsItSaves(t *testing.T) {
 	d.mu.Unlock()
 	if note != "" {
 		t.Fatalf("the note of the location before this change was kept: %q", note)
+	}
+}
+
+// A full settings save made on settings read before a method pick is
+// refused, so the pick stays; the page reads them again. A save without a
+// revision (an older app) is taken as before.
+func TestStaleSettingsSaveIsRefused(t *testing.T) {
+	d := newTestDaemon(t)
+	s := &dashboardServer{d: d}
+	call := func(method string, handle http.HandlerFunc, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handle(rec, httptest.NewRequest(method, "/api/x", strings.NewReader(body)))
+		return rec
+	}
+	read := func() settingsView {
+		var view settingsView
+		if err := json.Unmarshal(call(http.MethodGet, s.handleSettingsGet, "").Body.Bytes(), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	put := func(view settingsView, rev *uint64) int {
+		body, _ := json.Marshal(map[string]any{"config": view.Config, "revision": rev})
+		return call(http.MethodPut, s.handleSettingsPut, string(body)).Code
+	}
+	page := read()
+	if rec := call(http.MethodPost, s.handleMethod, `{"option":"h3","on":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("the pick answered %d", rec.Code)
+	}
+	if code := put(page, &page.Revision); code != http.StatusConflict {
+		t.Fatalf("a save on settings read before the pick answered %d, want 409", code)
+	}
+	if got := d.config().Proxy.Transport; got != "h3" {
+		t.Fatalf("the stale save put the transport back to %q", got)
+	}
+	fresh := read()
+	if fresh.Revision == page.Revision || fresh.Config.Proxy.Transport != "h3" {
+		t.Fatalf("read again: revision %d (was %d), transport %q", fresh.Revision, page.Revision, fresh.Config.Proxy.Transport)
+	}
+	fresh.Config.Proxy.Country = "de"
+	if code := put(fresh, &fresh.Revision); code != http.StatusOK || d.config().Proxy.Country != "de" || d.config().Proxy.Transport != "h3" {
+		t.Fatalf("a save on fresh settings answered %d", code)
+	}
+	if code := put(read(), nil); code != http.StatusOK {
+		t.Fatalf("a save without a revision answered %d", code)
+	}
+}
+
+// A settings write whose save fails changes nothing in memory either: the
+// running settings stay the ones on disk.
+func TestFailedSettingsSaveChangesNothing(t *testing.T) {
+	d := newTestDaemon(t)
+	id := addTestAccount(t, d, "Main")
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.paths.Config = filepath.Join(blocker, "config.json") // under a file: no save
+	if err := d.setAccountEnabled(id, false); err == nil {
+		t.Fatal("the save did not fail")
+	}
+	if order := d.config().Accounts.Order; len(order) != 1 || !order[0].Enabled {
+		t.Fatalf("a failed save changed the settings in memory: %+v", order)
+	}
+	if _, _, err := d.store.Add("new@example.com", &fxa.SavedTokens{AccessToken: "a", RefreshToken: "r", ObtainedAt: time.Now(), ExpiresIn: 3600}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.accountsChanged(); err == nil {
+		t.Fatal("the account order save did not fail")
+	}
+	if order := d.config().Accounts.Order; len(order) != 1 {
+		t.Fatalf("a failed account save changed the order in memory: %+v", order)
+	}
+}
+
+// WARP alone standing in for "always through WARP" or Automatic
+// (warpOnlyFallback) ends when another way is saved: Mozilla through WARP,
+// picked in the panel, must not run on WARP alone.
+func TestPickedWayEndsWarpAloneStandIn(t *testing.T) {
+	withWarp(t)
+	d := newTestDaemon(t)
+	s := &dashboardServer{d: d}
+	warpOnlyFallback.Store(true)
+	t.Cleanup(func() { warpOnlyFallback.Store(false) })
+	for _, body := range []string{`{"method":"mozilla"}`, `{"option":"warp-chain","on":true}`} {
+		rec := httptest.NewRecorder()
+		s.handleMethod(rec, httptest.NewRequest(http.MethodPost, "/api/method", strings.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s answered %d", body, rec.Code)
+		}
+	}
+	if n := d.config().Network; routeOf(d.config()) != "mozilla+warp-chain" || warpOnly(n) {
+		t.Fatalf("route %q runs on WARP alone=%v", routeOf(d.config()), warpOnly(n))
 	}
 }

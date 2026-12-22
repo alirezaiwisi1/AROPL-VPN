@@ -1931,16 +1931,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get warpPath => 'Caminho da conexão';
 
   @override
-  String get warpOnlyWarnTitle => 'Usar só o WARP?';
-
-  @override
-  String get warpOnlyWarn =>
-      'A Mozilla não será usada, e todas as conexões passarão pelo WARP. Tem certeza?';
-
-  @override
-  String get warpOnlyConfirm => 'Ativar';
-
-  @override
   String get failWarp =>
       'O WARP está procurando um caminho para conectar. Aguarde.';
 

@@ -68,7 +68,7 @@ func TestRoutingSettingsApplyLive(t *testing.T) {
 	}
 
 	cfg.Routing.Enabled = true
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	view := d.routingView()
@@ -81,7 +81,7 @@ func TestRoutingSettingsApplyLive(t *testing.T) {
 	writeTestGeoIP(t, d, map[string][]string{"private": {"192.168.0.0/16"}})
 	cfg.Routing.Region = ""
 	cfg.Routing.Direct = []string{"domain:shop.ir", "10.0.0.0/8"}
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	view = d.routingView()
@@ -95,7 +95,7 @@ func TestRoutingSettingsApplyLive(t *testing.T) {
 	// A region whose tags the list has applies live too.
 	writeTestGeoIP(t, d, map[string][]string{"private": {"192.168.0.0/16"}, "tr": {"78.160.0.0/11"}})
 	cfg.Routing.Region = "tr"
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if view := d.routingView(); !view.Active || view.Region != "tr" || !strings.Contains(view.Summary, "geoip:tr=") {
@@ -105,7 +105,7 @@ func TestRoutingSettingsApplyLive(t *testing.T) {
 	// China: its usual lists (Loyalsoldier's) replace the default ones;
 	// lists set by hand stay when the region changes.
 	cfg.Routing.Region = "cn"
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.config().Routing; got.GeoSiteURL != routing.RegionSource("cn").GeoSiteURL || d.routingView().Source != "loyalsoldier" {
@@ -114,7 +114,7 @@ func TestRoutingSettingsApplyLive(t *testing.T) {
 	cfg = d.config()
 	cfg.Routing.GeoSiteURL = "https://example.com/site.dat"
 	cfg.Routing.Region = "tr"
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.config().Routing.GeoSiteURL; got != "https://example.com/site.dat" || d.routingView().Source != "" {
@@ -123,13 +123,13 @@ func TestRoutingSettingsApplyLive(t *testing.T) {
 	cfg = d.config()
 
 	cfg.Routing.Region = "xx"
-	if _, err := d.updateSettings(cfg, nil); err == nil || !strings.Contains(err.Error(), "routing.region") {
+	if _, err := d.updateSettings(cfg, nil, nil); err == nil || !strings.Contains(err.Error(), "routing.region") {
 		t.Fatalf("an unknown region must be refused: %v", err)
 	}
 	cfg.Routing.Region = "tr"
 
 	cfg.Routing.Block = []string{"not a rule"}
-	if _, err := d.updateSettings(cfg, nil); err == nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err == nil {
 		t.Fatal("an invalid rule must be refused")
 	}
 
@@ -160,7 +160,7 @@ func TestDestinationTest(t *testing.T) {
 	cfg.Routing.Region = ""
 	cfg.Routing.Direct = []string{"domain:shop.ir", "10.0.0.0/8"}
 	cfg.Routing.Block = []string{"full:ads.example"}
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for target, want := range map[string]destinationTest{

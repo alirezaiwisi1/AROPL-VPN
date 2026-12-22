@@ -45,8 +45,7 @@ const (
 type routeMethod struct {
 	id        string
 	available func() bool // nil: always
-	// alone: never Mozilla, so the traffic leaves where WARP does; the
-	// app asks before a pick by hand.
+	// alone: never Mozilla, so the traffic leaves where WARP does.
 	alone bool
 	is    func(config.Network) bool
 	// set puts cfg on the method so that is holds, its own options left as
@@ -79,9 +78,11 @@ func warpViaMozilla(n config.Network) bool {
 // config.Network exactly once.
 var methods = []routeMethod{
 	{
-		id:  methodAuto,
-		is:  autoNet,
-		set: func(c *config.Config) { c.Network.WarpOnly, c.Network.WarpEnabled, c.Network.WarpAlways = false, true, false },
+		id: methodAuto,
+		is: autoNet,
+		set: func(c *config.Config) {
+			c.Network.WarpOnly, c.Network.WarpEnabled, c.Network.WarpAlways = false, true, false
+		},
 	},
 	{
 		id: methodMozilla,

@@ -1933,16 +1933,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get warpPath => 'Путь подключения';
 
   @override
-  String get warpOnlyWarnTitle => 'Использовать только WARP?';
-
-  @override
-  String get warpOnlyWarn =>
-      'Mozilla не будет использоваться, все подключения пойдут через WARP. Вы уверены?';
-
-  @override
-  String get warpOnlyConfirm => 'Включить';
-
-  @override
   String get failWarp => 'WARP ищет путь для подключения. Подождите.';
 
   @override

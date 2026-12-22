@@ -1909,16 +1909,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get warpPath => 'مسیر WARP';
 
   @override
-  String get warpOnlyWarnTitle => 'فقط WARP روشن شود؟';
-
-  @override
-  String get warpOnlyWarn =>
-      'از موزیلا استفاده نمی‌شود و همه کانکشن‌ها از WARP می‌روند. مطمئن هستید؟';
-
-  @override
-  String get warpOnlyConfirm => 'روشن شود';
-
-  @override
   String get failWarp => 'WARP در حال پیدا کردن راه اتصال است. لطفا صبر کنید.';
 
   @override

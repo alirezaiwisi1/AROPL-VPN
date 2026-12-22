@@ -72,7 +72,7 @@ func TestTheRefusedProgramShowsWhileTheTUNRuns(t *testing.T) {
 	}
 	cfg := d.config()
 	cfg.Tun.Programs = []config.TunProgram{{Name: `C:\Apps\discord.exe`, UDPOnly: true}}
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// The folder given with the name is kept as its path.
@@ -87,7 +87,7 @@ func TestTheRefusedProgramShowsWhileTheTUNRuns(t *testing.T) {
 		t.Fatalf("refused %q, want SteamWebHelper.exe", s.RefusedUDP)
 	}
 	cfg.Tun.Programs = append(cfg.Tun.Programs, config.TunProgram{Name: "steam*", UDPOnly: true})
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.updateSettings(cfg, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if s := status(t, d); s.RefusedUDP != "" {

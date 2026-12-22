@@ -1924,16 +1924,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get warpPath => 'Đường kết nối';
 
   @override
-  String get warpOnlyWarnTitle => 'Chỉ dùng WARP?';
-
-  @override
-  String get warpOnlyWarn =>
-      'Mozilla sẽ không được dùng và mọi kết nối sẽ đi qua WARP. Bạn chắc chứ?';
-
-  @override
-  String get warpOnlyConfirm => 'Bật';
-
-  @override
   String get failWarp => 'WARP đang tìm đường kết nối. Vui lòng chờ.';
 
   @override

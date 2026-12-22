@@ -365,8 +365,7 @@ type Network struct {
 	// WarpOnly sends everything through WARP alone and never connects to
 	// Mozilla: for a time when Mozilla's service does not answer at all.
 	// The traffic then leaves where WARP does (usually the user's own
-	// country), and UDP does not go through. Off by default; the app asks
-	// before turning it on.
+	// country), and UDP does not go through. Off by default.
 	WarpOnly bool `json:"warp_only,omitempty"`
 	// WarpGool sends WARP's exit through a second, WireGuard, hop inside
 	// the MASQUE tunnel (the engine's gool), so Cloudflare gives it an exit

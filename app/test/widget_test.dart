@@ -434,9 +434,24 @@ class FakeApi implements CoreApi {
   Future<Map<String, Object?>> settings() async =>
       jsonDecode(jsonEncode(config)) as Map<String, Object?>;
 
+  /// Counts the saves, as the core's revision does.
+  int revision = 0;
+
   @override
-  Future<void> saveSettings(Map<String, Object?> config) async =>
-      this.config = config;
+  Future<({Map<String, Object?> config, int? revision})> settingsAt() async =>
+      (config: await settings(), revision: revision);
+
+  @override
+  Future<void> saveSettings(
+    Map<String, Object?> config, {
+    int? revision,
+  }) async {
+    if (revision != null && revision != this.revision) {
+      throw const CoreApiException(409, 'the settings changed');
+    }
+    this.revision++;
+    this.config = config;
+  }
 
   String? relayTestAddress;
   Stream<RelayTestEvent> relayEvents = const Stream.empty();
@@ -1150,15 +1165,12 @@ void main() {
     expectBox('auto');
     expect(find.text('Connection method'), findsNothing);
 
-    // Each way in one tap, nothing put back; WARP alone after its
-    // question, asked once.
-    Future<void> pick(String name, {bool ask = false}) async {
+    // Each way in one tap, nothing put back and nothing asked first: no
+    // question stands between a tap and its way (WARP and WireGuard too).
+    Future<void> pick(String name) async {
       await tester.tap(find.text(name));
       await tester.pumpAndSettle();
-      if (ask) {
-        await tester.tap(find.text('Turn on'));
-        await tester.pumpAndSettle();
-      }
+      expect(find.byType(AlertDialog), findsNothing);
       await core.refresh();
       await tester.pumpAndSettle();
     }
@@ -1166,7 +1178,7 @@ void main() {
     await pick('Mozilla');
     expect(api.route, 'mozilla');
     expectBox('mozilla');
-    await pick('WARP', ask: true);
+    await pick('WARP');
     expect(api.route, 'warp-only');
     expectBox('warp-only');
     await pick('WireGuard');
@@ -1227,17 +1239,20 @@ void main() {
       expect(find.text(translated), findsNothing, reason: translated);
     }
     // Auto's box, its switches named in English too.
-    for (final name in ['HTTP/1.1 (TLS)', 'HTTP/2 (TCP)', 'HTTP/3 (QUIC)', 'Sni spoofing']) {
+    for (final name in [
+      'HTTP/1.1 (TLS)',
+      'HTTP/2 (TCP)',
+      'HTTP/3 (QUIC)',
+      'Sni spoofing',
+    ]) {
       expect(find.text(name), findsOneWidget, reason: name);
     }
 
-    // One tap on WARP alone: its own question, in Persian, then picked and
-    // connected in that same tap.
+    // One tap on WARP alone: picked and connected in that tap, with no
+    // question first.
     await tester.tap(find.text('WARP'));
     await tester.pumpAndSettle();
-    expect(find.text('روشن شود'), findsOneWidget);
-    await tester.tap(find.text('روشن شود'));
-    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     await core.refresh();
     await tester.pumpAndSettle();
     expect(api.methodCalls, ['warp-only']);

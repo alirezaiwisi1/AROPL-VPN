@@ -990,33 +990,3 @@ class NoAccountsPanel extends StatelessWidget {
     );
   }
 }
-
-/// Asks before WARP alone, which leaves Mozilla out (network.warp_only):
-/// the settings' WARP mode and the quick control panel's WARP ways.
-Future<bool> confirmWarpOnly(BuildContext context) async {
-  final l = AppLocalizations.of(context);
-  // A question, not a setting: not in the settings search.
-  final question = l.warpOnlyWarnTitle;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      icon: Icon(
-        Icons.warning_amber_rounded,
-        color: Theme.of(context).colorScheme.error,
-      ),
-      title: Text(question),
-      content: Text(l.warpOnlyWarn),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(l.cancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(l.warpOnlyConfirm),
-        ),
-      ],
-    ),
-  );
-  return ok == true;
-}
