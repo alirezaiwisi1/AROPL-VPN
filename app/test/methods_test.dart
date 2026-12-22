@@ -23,7 +23,6 @@ CoreStatus status({
       {
         'id': w,
         'on': w == route.split('+').first,
-        'alone': w.endsWith('-only'),
       },
   ],
   'method_options': [
@@ -171,7 +170,6 @@ void main() {
     expect(s.networkMethod, 'wg-only');
     expect([for (final m in s.methods) m.id], _ways);
     expect(s.methods.first.on, isTrue);
-    expect([for (final m in s.methods) m.alone], [false, false, true, true]);
     expect(
       [for (final o in s.methodOptions) (o.id, o.on)],
       [('h2', true), ('h3', false)],

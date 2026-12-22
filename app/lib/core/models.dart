@@ -810,14 +810,12 @@ class MethodChoice {
     this.id, {
     this.on = false,
     this.idle = false,
-    this.alone = false,
   });
 
   MethodChoice.fromJson(Map<String, Object?> j)
     : id = _str(j['id']),
       on = _bool(j['on']),
-      idle = _bool(j['idle']),
-      alone = _bool(j['alone']);
+      idle = _bool(j['idle']);
 
   static List<MethodChoice> _list(Object? v) => [
     if (v is List)
@@ -830,7 +828,4 @@ class MethodChoice {
 
   /// Saved but doing nothing now (WARP while an upstream proxy is in use).
   final bool idle;
-
-  /// A way that never reaches Mozilla (WARP alone): asked before a pick.
-  final bool alone;
 }

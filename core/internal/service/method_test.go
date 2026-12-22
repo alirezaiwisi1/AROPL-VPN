@@ -654,3 +654,26 @@ func TestPickedWayEndsWarpAloneStandIn(t *testing.T) {
 		t.Fatalf("route %q runs on WARP alone=%v", routeOf(d.config()), warpOnly(n))
 	}
 }
+
+// "WARP through Mozilla" turned off, or the WARP way picked after it, is WARP
+// alone: the engine through Mozilla does not stay up beside it (warp_always
+// is kept from before, so "always" alone did not end it).
+func TestWarpAloneEndsWarpThroughMozilla(t *testing.T) {
+	withWarp(t)
+	via, ok := withRoute(config.Default(), "warp-only+warp-via-mozilla")
+	if !ok {
+		t.Fatal("no WARP through Mozilla route")
+	}
+	alone, ok := withOption(via, optionWarpViaMozilla, false)
+	if !ok || routeOf(alone) != methodWarpOnly || !alone.Network.WarpAlways {
+		t.Fatalf("turned off: route %q warp_always=%t", routeOf(alone), alone.Network.WarpAlways)
+	}
+	warpBeside.Store(true)
+	t.Cleanup(func() { warpBeside.Store(false) })
+	if err := configureAPIRelay(alone.Network); err != nil {
+		t.Fatal(err)
+	}
+	if warpBeside.Load() {
+		t.Fatal("WARP through Mozilla stayed on beside WARP alone")
+	}
+}

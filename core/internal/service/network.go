@@ -121,9 +121,10 @@ func configureAPIRelay(n config.Network) error {
 		warpActive.Store(false)
 		warp.Default.Stop()
 	}
-	if !warpAlways(n) {
+	if !warpAlways(n) || warpOnly(n) {
 		// WARP through Mozilla is "always"'s alone, with a tunnel or still
-		// searching for one.
+		// searching for one; never beside WARP alone, which the WARP way
+		// (warp_always kept from before) or a stand-in for Mozilla is.
 		warpBeside.Store(false)
 		warp.Via.Stop()
 	}
