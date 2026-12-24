@@ -67,7 +67,7 @@ func superviseWay(t *testing.T, during func()) int32 {
 	e.ways.Store(&ways)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, ways, 0, done)
+	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, ways, 0, done, 0, 0)
 	time.Sleep(100 * time.Millisecond)
 	during()
 	time.Sleep(time.Second) // the scan fails at 300 ms; the next way would start at once
@@ -102,7 +102,7 @@ func superviseLines(t *testing.T, before func(), d time.Duration) int {
 	e.ways.Store(&ways)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, ways, 0, done)
+	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, ways, 0, done, 0, 0)
 	before()
 	time.Sleep(d)
 	cancel()
@@ -340,7 +340,7 @@ func TestRunEndsThoughAChildHoldsTheOutput(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		_, _ = (&Engine{}).run(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, evasion.Tunnel{Name: "plain"})
+		_, _ = (&Engine{}).run(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, evasion.Tunnel{Name: "plain"}, 0, 0)
 		close(done)
 	}()
 	time.Sleep(300 * time.Millisecond)

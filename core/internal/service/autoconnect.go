@@ -51,6 +51,7 @@ func (d *Daemon) AutoConnect() {
 	// proxy.
 	holds := (cfg.SystemProxy.Mode == config.SystemProxySet && d.systemProxyApplies()) ||
 		(cfg.SystemProxy.Mode == config.SystemProxyTun && d.TunSupported)
+	warpTransitionMu.Lock()
 	d.mu.Lock()
 	d.endConnectLocked()
 	d.autoConnect = nil
@@ -60,6 +61,7 @@ func (d *Daemon) AutoConnect() {
 		d.autoConnect = attempt
 	}
 	d.mu.Unlock()
+	warpTransitionMu.Unlock()
 	logx.Info("auto-connect: turning the proxy on system_proxy_waits=%t", holds)
 	d.setOn(true)
 	if holds {

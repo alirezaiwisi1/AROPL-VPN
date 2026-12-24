@@ -42,12 +42,26 @@ func beside() bool {
 // besideOn sends the WARP sites and calls through e's tunnel, Mozilla
 // staying direct; WARP through Mozilla is kept for the network.
 func (d *Daemon) besideOn(e *warp.Engine) {
+	key := ""
+	if e == warp.Via {
+		key = d.operator(context.Background()).key
+	}
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	d.besideOnLocked(e, key)
+}
+
+// besideOnLocked publishes the winner while warpTransitionMu is held.
+func (d *Daemon) besideOnLocked(e *warp.Engine, operator string) {
+	if e == nil || e.Address() == "" || !e.Ready() {
+		return
+	}
 	besideEngine.Store(e)
 	if warpBeside.Swap(true) {
 		return
 	}
 	if e == warp.Via {
-		evasion.NetworkMemory().Ready(warpDir(), d.operator(context.Background()).key, warp.ViaMozilla)
+		evasion.NetworkMemory().Ready(warpDir(), operator, warp.ViaMozilla)
 	}
 	if err := configureAPIRelay(d.config().Network); err != nil {
 		logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
@@ -69,6 +83,24 @@ var (
 // warpRacePoll is how often a race looks at the two engines. Tests change it.
 var warpRacePoll = 100 * time.Millisecond
 
+// warpRaceCurrentLocked is called with warpTransitionMu held before a race
+// publishes routing or stops an engine as a winner or timeout side effect.
+func (d *Daemon) warpRaceCurrentLocked(ctx context.Context, gen, change, revision uint64, n config.Network, directGen, viaGen uint64) bool {
+	cfg, currentRevision := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(ctx) || currentRevision != revision || cfg.Network != n || d.networkChanges.Load() != change ||
+		warpRaceGen.Load() != gen || warpActive.Load() || !warpAlways(cfg.Network) || !warpPathAuto(cfg.Network) {
+		return false
+	}
+	if directGen != 0 && warp.Default.Address() != "" &&
+		(!warp.Default.IsCurrentGeneration(directGen) || warp.Default.RouteRevision() != revision) {
+		return false
+	}
+	if viaGen != 0 && (!warp.Via.IsCurrentGeneration(viaGen) || warp.Via.RouteRevision() != revision) {
+		return false
+	}
+	return true
+}
+
 // raceWarp is "always through WARP" on network.warp_path auto: WARP's
 // gateways directly and, once Mozilla answers directly, WARP through
 // Mozilla too; the first with a tunnel carries the calls, the other stops.
@@ -77,12 +109,23 @@ var warpRacePoll = 100 * time.Millisecond
 // directly, it waits for WARP and returns nil, nil: the caller then reaches
 // Mozilla through WARP.
 func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(context.Context) (*proxy.Controller, error)) (*proxy.Controller, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, &proxy.WarpError{Err: err}
+	}
+	warpTransitionMu.Lock()
+	cfg, revision := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(ctx) || cfg.Network != n || !warpAlways(cfg.Network) || !warpPathAuto(cfg.Network) {
+		warpTransitionMu.Unlock()
+		return nil, &proxy.WarpError{Err: errors.New("WARP settings changed before race")}
+	}
+	endBesideLocked(cfg.Network)
 	change := d.networkChanges.Load()
-	endBeside(n)
+	warpTransitionMu.Unlock()
 	logx.Info("WARP: path=auto: racing WARP directly and WARP through Mozilla")
-	if _, err := d.startWarp(ctx); err != nil {
+	if _, err := d.startWarpAtRevision(ctx, revision); err != nil {
 		logx.Warn("WARP: %s", logx.Err(err))
 	}
+	directGen := warp.Default.Generation()
 	started := time.Now()
 	// WARP got a tunnel directly on this network before (the modem): it has
 	// warpBesideAfter to itself, as a direct try for Mozilla may wait out
@@ -104,20 +147,57 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 		}
 		return nil, nil
 	}
+	warpTransitionMu.Lock()
+	current, currentRevision := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(ctx) || current.Network != n || currentRevision != revision || d.networkChanges.Load() != change ||
+		!warpAlways(current.Network) || !warpPathAuto(current.Network) || warpActive.Load() ||
+		(warp.Default.Address() != "" && (!warp.Default.IsCurrentGeneration(directGen) || warp.Default.RouteRevision() != revision)) {
+		warpTransitionMu.Unlock()
+		return controller, nil
+	}
+	gen := warpRaceGen.Add(1)
+	warpRacing.Store(true)
+	warpTransitionMu.Unlock()
 	var unproven time.Time // WARP directly's last tunnel that carried nothing
 	if warp.Default.Ready() {
 		if !warpCarries(warp.Default) {
 			unproven = time.Now() // not proved again at once, while WARP through Mozilla may win
-		} else if d.networkChanges.Load() == change {
-			logx.Info("WARP race: won by WARP directly (ready before Mozilla)")
-			d.besideOn(warp.Default)
+		} else {
+			warpTransitionMu.Lock()
+			if d.warpRaceCurrentLocked(ctx, gen, change, revision, n, directGen, 0) && warp.Default.Ready() {
+				logx.Info("WARP race: won by WARP directly (ready before Mozilla)")
+				d.besideOnLocked(warp.Default, "")
+				warpRacing.Store(false)
+			}
+			warpTransitionMu.Unlock()
 			return controller, nil
 		}
 	}
-	gen := warpRaceGen.Add(1)
-	warpRacing.Store(true)
-	d.startBeside(true)
-	go d.settleRace(gen, change, unproven, warpReadyWait, warpRacePoll, warpCarries) // read here: tests change them
+	warpTransitionMu.Lock()
+	if !d.warpRaceCurrentLocked(ctx, gen, change, revision, n, directGen, 0) {
+		if warpRaceGen.Load() == gen {
+			warpRacing.Store(false)
+		}
+		warpTransitionMu.Unlock()
+		return controller, nil
+	}
+	d.startBesideAtLocked(true, revision)
+	viaGen := warp.Via.Generation()
+	if warp.Via.Address() == "" {
+		warpRacing.Store(false)
+		warpTransitionMu.Unlock()
+		return controller, nil
+	}
+	warpTransitionMu.Unlock()
+	if lifetime, ok := ctx.Value(warpRaceLifetimeKey{}).(context.Context); ok {
+		selection, stop := d.whileNetwork(lifetime, change)
+		go func() {
+			defer stop()
+			d.settleRace(selection, gen, revision, change, n, directGen, viaGen, unproven, warpReadyWait, warpRacePoll, warpCarries)
+		}() // read here: tests change them
+	} else {
+		go d.settleRace(ctx, gen, revision, change, n, directGen, viaGen, unproven, warpReadyWait, warpRacePoll, warpCarries)
+	}
 	return controller, nil
 }
 
@@ -125,16 +205,21 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 // beside Mozilla and stops the other; it ends without a choice when the
 // network, the mode, or a newer race takes over. Neither in warpReadyWait:
 // WARP through Mozilla searches on alone, as on network.warp_path mozilla.
-func (d *Daemon) settleRace(gen, change uint64, unproven time.Time, wait, poll time.Duration, carries func(*warp.Engine) bool) {
+func (d *Daemon) settleRace(ctx context.Context, gen, revision, change uint64, n config.Network, directGen, viaGen uint64, unproven time.Time, wait, poll time.Duration, carries func(*warp.Engine) bool) {
 	defer func() {
+		warpTransitionMu.Lock()
 		if warpRaceGen.Load() == gen {
 			warpRacing.Store(false)
 		}
+		warpTransitionMu.Unlock()
 	}()
 	deadline := time.Now().Add(wait)
 	over := func() bool {
-		return warpRaceGen.Load() != gen || d.networkChanges.Load() != change || warpActive.Load() ||
-			!warpAlways(d.config().Network) || warp.Via.Address() == ""
+		cfg, currentRevision := d.warpSettingsSnapshot()
+		return !d.warpWakeCurrent(ctx) || currentRevision != revision || cfg.Network != n || warpRaceGen.Load() != gen ||
+			d.networkChanges.Load() != change || warpActive.Load() || !warpAlways(cfg.Network) ||
+			!warpPathAuto(cfg.Network) || (warp.Default.Address() != "" && !warp.Default.IsCurrentGeneration(directGen)) ||
+			!warp.Via.IsCurrentGeneration(viaGen) || warp.Via.Address() == ""
 	}
 	for {
 		if over() {
@@ -142,29 +227,45 @@ func (d *Daemon) settleRace(gen, change uint64, unproven time.Time, wait, poll t
 		}
 		switch {
 		case warp.Via.Ready():
-			logx.Info("WARP race: won by WARP through Mozilla")
-			warp.Default.Stop()
-			d.besideOn(warp.Via)
+			key := d.operator(context.Background()).key
+			warpTransitionMu.Lock()
+			if d.warpRaceCurrentLocked(ctx, gen, change, revision, n, directGen, viaGen) && warp.Via.Ready() {
+				logx.Info("WARP race: won by WARP through Mozilla")
+				warp.Default.Stop()
+				d.besideOnLocked(warp.Via, key)
+			}
+			warpTransitionMu.Unlock()
 			return
 		case warp.Default.Ready() && time.Since(unproven) > warpProofAgain:
 			if !carries(warp.Default) {
 				unproven = time.Now()
 				break
 			}
-			if over() { // the proof took seconds
+			// The proof took seconds; validate ctx and current settings under
+			// warpTransitionMu immediately before publishing its winner.
+			warpTransitionMu.Lock()
+			if !d.warpRaceCurrentLocked(ctx, gen, change, revision, n, directGen, viaGen) || !warp.Default.Ready() {
+				warpTransitionMu.Unlock()
 				return
 			}
 			logx.Info("WARP race: won by WARP directly")
 			warp.Via.Stop()
-			d.besideOn(warp.Default)
+			d.besideOnLocked(warp.Default, "")
+			warpTransitionMu.Unlock()
 			return
 		case time.Now().After(deadline):
-			logx.Warn("WARP race: no tunnel either way in %s; WARP through Mozilla searches on", wait)
-			warp.Default.Stop()
+			warpTransitionMu.Lock()
+			if d.warpRaceCurrentLocked(ctx, gen, change, revision, n, directGen, viaGen) {
+				logx.Warn("WARP race: no tunnel either way in %s; WARP through Mozilla searches on", wait)
+				warp.Default.Stop()
+			}
+			warpTransitionMu.Unlock()
 			return
 		}
 		select {
 		case <-d.stop:
+			return
+		case <-ctx.Done():
 			return
 		case <-time.After(poll):
 		}
@@ -189,10 +290,17 @@ var warpRecheck struct {
 // fails WARP through Mozilla takes the WARP sites and calls (as
 // connectBeside).
 func (d *Daemon) recheckWarpDirect() {
-	n := d.config().Network
-	if !beside() || besideEngine.Load() != warp.Default || !warpAlways(n) || !warpPathAuto(n) || warpOnly(n) {
+	warpTransitionMu.Lock()
+	cfg, revision := d.warpSettingsSnapshot()
+	n := cfg.Network
+	directGen, raceGen := warp.Default.Generation(), warpRaceGen.Load()
+	if !beside() || besideEngine.Load() != warp.Default || !warpAlways(n) || !warpPathAuto(n) ||
+		warpOnly(n) || !warp.Default.IsCurrentGeneration(directGen) || warp.Default.RouteRevision() != revision {
+		warpTransitionMu.Unlock()
 		return
 	}
+	change := d.networkChanges.Load()
+	warpTransitionMu.Unlock()
 	warpRecheck.mu.Lock()
 	if !warpRecheck.at.IsZero() && time.Since(warpRecheck.at) < warpRecheckEvery {
 		warpRecheck.mu.Unlock()
@@ -200,19 +308,25 @@ func (d *Daemon) recheckWarpDirect() {
 	}
 	warpRecheck.at = time.Now()
 	warpRecheck.mu.Unlock()
-	change := d.networkChanges.Load()
 	if warpCarries(warp.Default) {
 		return
 	}
-	if d.networkChanges.Load() != change || !beside() || besideEngine.Load() != warp.Default {
-		return // the proof took seconds; something else took over
+	warpTransitionMu.Lock()
+	current, currentRevision := d.warpSettingsSnapshot()
+	if current.Network != n || currentRevision != revision || d.networkChanges.Load() != change ||
+		warpRaceGen.Load() != raceGen || warpActive.Load() || !beside() || besideEngine.Load() != warp.Default ||
+		!warp.Default.IsCurrentGeneration(directGen) || warp.Default.RouteRevision() != revision ||
+		!warpAlways(current.Network) || !warpPathAuto(current.Network) || warpOnly(current.Network) {
+		warpTransitionMu.Unlock()
+		return // the proof took seconds; settings, race, or engine changed
 	}
 	logx.Warn("WARP directly no longer carries the WARP sites; WARP through Mozilla takes them and the calls")
-	warpBeside.Store(false) // besideOn(warp.Via) routes them again once it has a tunnel
-	if err := configureAPIRelay(d.config().Network); err != nil {
+	warpBeside.Store(false) // warpReady routes them again once Via has a tunnel
+	if err := configureAPIRelay(current.Network); err != nil {
 		logx.Warn("WARP: going back to Mozilla for the WARP sites failed err=%s", logx.Err(err))
 	}
-	d.startBeside(false)
+	d.startBesideAtLocked(false, revision)
+	warpTransitionMu.Unlock()
 }
 
 // warpProofWait is how long WARP directly has to carry one request before
@@ -357,22 +471,45 @@ func (d *Daemon) viaMozillaHere(ctx context.Context) bool {
 // connectBeside connects to Mozilla directly and starts WARP through it.
 // A failure leaves the engine as it was, for the caller to wait on.
 func (d *Daemon) connectBeside(ctx context.Context, connect func(context.Context) (*proxy.Controller, error)) (*proxy.Controller, error) {
+	warpTransitionMu.Lock()
+	if !d.warpWakeCurrentLocked(ctx) {
+		err := ctx.Err()
+		warpTransitionMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("WARP wake network changed before connecting")
+	}
+	cfg, revision := d.warpSettingsSnapshot()
+	if !warpBesideAllowed(cfg.Network) {
+		warpTransitionMu.Unlock()
+		return nil, errors.New("WARP sidecar mode changed before connecting")
+	}
 	warpActive.Store(false)
 	// An older run through Mozilla goes, flag and all: else warpReady of the
 	// new run would find the flag set and not route through it. A search
 	// the direct way goes on until Mozilla connects (startBeside ends it).
 	warpBeside.Store(false)
+	warpRaceGen.Add(1)
+	warpRacing.Store(false)
 	warp.Via.Stop()
-	if err := configureAPIRelay(d.config().Network); err != nil {
+	if err := configureAPIRelay(cfg.Network); err != nil {
+		warpTransitionMu.Unlock()
 		return nil, err
 	}
+	warpTransitionMu.Unlock()
 	logx.Info("WARP: its gateways do not answer here; Mozilla directly, and WARP through Mozilla for calls")
 	controller, err := connect(proxy.OneGuardianRound(ctx))
 	if err != nil {
 		logx.Info("WARP through Mozilla: Mozilla did not connect directly err=%s", logx.Err(err))
 		return nil, err
 	}
-	d.startBeside(false)
+	warpTransitionMu.Lock()
+	current, currentRevision := d.warpSettingsSnapshot()
+	if d.warpWakeCurrentLocked(ctx) && currentRevision == revision && current.Network == cfg.Network && warpBesideAllowed(current.Network) {
+		d.startBesideAtLocked(false, revision)
+	}
+	warpTransitionMu.Unlock()
 	return controller, nil
 }
 
@@ -380,12 +517,21 @@ func (d *Daemon) connectBeside(ctx context.Context, connect func(context.Context
 // it on once it has a tunnel. The search the direct way ends, unless racing
 // keeps it on.
 func (d *Daemon) startBeside(racing bool) {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	_, revision := d.warpSettingsSnapshot()
+	d.startBesideAtLocked(racing, revision)
+}
+
+// startBesideAtLocked starts warp.Via for a route revision while the caller
+// holds warpTransitionMu and has validated the mode.
+func (d *Daemon) startBesideAtLocked(racing bool, revision uint64) {
 	if !racing {
 		warp.Default.Stop()
 	}
 	addr, err := d.mozillaProxy()
 	if err == nil {
-		_, err = warp.Via.StartVia(warpDir(), addr)
+		_, err = warp.Via.StartViaRevision(warpDir(), addr, revision)
 	}
 	if err != nil {
 		logx.Warn("WARP through Mozilla: failed to start err=%s", logx.Err(err))
@@ -395,6 +541,14 @@ func (d *Daemon) startBeside(racing bool) {
 // endBeside stops WARP through Mozilla: another network, the proxy off, or
 // the mode changed. Also a run still without a tunnel (warpBeside unset).
 func endBeside(n config.Network) {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	endBesideLocked(n)
+}
+
+// endBesideLocked stops warp.Via and invalidates any race while the caller
+// holds warpTransitionMu.
+func endBesideLocked(n config.Network) {
 	warpRaceGen.Add(1) // a race going on ends
 	warpRacing.Store(false)
 	on := warpBeside.Swap(false)
