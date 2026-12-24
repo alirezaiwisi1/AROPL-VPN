@@ -2114,6 +2114,12 @@ class _MethodPanelState extends State<_MethodPanel> {
 /// which Automatic's fallback to WARP does too: the switch shows that as on
 /// (CoreStatus.telegramCallsOn) without saving anything, so the connection
 /// is left as it is.
+@visibleForTesting
+void setTelegramCallsWarpPath(Map<String, Object?> network, bool enabled) {
+  // Calls use the WARP-through-Mozilla path confirmed to work on this network.
+  if (enabled) network['warp_path'] = 'mozilla';
+}
+
 class _TelegramCallMode extends StatefulWidget {
   const _TelegramCallMode({
     required this.core,
@@ -2167,6 +2173,7 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
           network['warp_enabled'] = true;
           network['warp_always'] = enabled;
           network['warp_only'] = false;
+          setTelegramCallsWarpPath(network, enabled);
         }
       }),
     );

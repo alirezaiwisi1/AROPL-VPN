@@ -77,6 +77,10 @@ var lastWarpOnly, lastWarpAlways atomic.Bool
 // come from one call.
 var apiRelayMu sync.Mutex
 
+// warpTransitionMu serializes WARP wake side effects with saved route changes.
+// A canceled wake cannot publish its old route after applySettings commits.
+var warpTransitionMu sync.Mutex
+
 // warpProtocol is the protocol the WARP engine runs for n: gool when
 // network.warp_gool is on, else network.warp_protocol.
 func warpProtocol(n config.Network) string {
@@ -121,11 +125,12 @@ func configureAPIRelay(n config.Network) error {
 		warpActive.Store(false)
 		warp.Default.Stop()
 	}
-	if !warpAlways(n) || warpOnly(n) {
+	if !warpAlways(n) || warpOnly(n) || n.WarpPath == config.WarpPathDirect {
 		// WARP through Mozilla is "always"'s alone, with a tunnel or still
 		// searching for one; never beside WARP alone, which the WARP way
 		// (warp_always kept from before) or a stand-in for Mozilla is.
 		warpBeside.Store(false)
+		besideEngine.Store(nil)
 		warp.Via.Stop()
 	}
 	proxyKind, proxyAddress, username, password, viaWarp := warpRoute(n)

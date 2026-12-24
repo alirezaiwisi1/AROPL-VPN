@@ -22,6 +22,7 @@ import (
 // "via" have one only directly or only through Mozilla; "wg" only with
 // WireGuard, "masque" only without it.
 const fakeWarp = "ARMAN_VPN_TEST_FAKE_WARP"
+const fakeWarpGate = "ARMAN_VPN_TEST_FAKE_WARP_GATE"
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakeWarp); mode != "" {
@@ -37,9 +38,19 @@ func TestMain(m *testing.M) {
 			}
 		}
 		// "plain": a tunnel only directly; "via": only through Mozilla.
-		if mode == "plain" && via || mode == "via" && !via || mode == "wg" && !wg || mode == "masque" && wg {
+		if mode == "plain" && via || mode == "via" && !via || mode == "via-gated" && !via || mode == "wg" && !wg || mode == "masque" && wg {
 			time.Sleep(time.Minute)
 			os.Exit(0)
+		}
+		if mode == "via-gated" {
+			if gate := os.Getenv(fakeWarpGate); gate != "" {
+				for {
+					if _, err := os.Stat(gate); err == nil {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
 		}
 		fmt.Println("[2026-12-02T12:00:00Z INFO  aether::socks] [+] socks5 server listening on " + bind)
 		if mode == "drop" {
@@ -167,7 +178,9 @@ func TestWarpWithoutTunnelStartsAgain(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled = true
+	d.mu.Unlock()
 	var throughWarp bool
 	_, err := d.connectWithWarp(context.Background(), func(context.Context) (*proxy.Controller, error) {
 		throughWarp = warpActive.Load()
@@ -235,7 +248,9 @@ func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
 	warp.Default.Stop()
 	warpActive.Store(false)
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled = true
+	d.mu.Unlock()
 	dir := t.TempDir()
 	release, finished := make(chan struct{}), make(chan struct{})
 	oldHead, oldPrewarm := warpHeadStart, prewarmWarp
@@ -272,7 +287,9 @@ func warpOff(t *testing.T) *Daemon {
 	warp.Default.Stop()
 	warpActive.Store(false)
 	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque) })
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled = true
+	d.mu.Unlock()
 	return d
 }
 
@@ -308,12 +325,16 @@ func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	here := d.operator(context.Background()).key
 	d.noteWarpNeeded(here)
 	warp.SetProtocol(warp.ProtocolMasque)
+	d.mu.Lock()
 	n := d.cfg.Network
 	n.WarpGool = true
+	d.mu.Unlock()
 	if err := configureAPIRelay(n); err != nil {
 		t.Fatal(err)
 	}
+	d.mu.Lock()
 	d.cfg.Network = n
+	d.mu.Unlock()
 	var calls int
 	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
 		calls++
@@ -374,17 +395,20 @@ func TestWarpNeededFailsOverToDirect(t *testing.T) {
 // to WARP alone, keeps WARP carrying it, and tries Mozilla again once
 // warpFallbackRetry has passed.
 func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
-	startFakeWarp(t, "ready", time.Minute)
+	d := startFakeWarp(t, "ready", time.Minute)
 	t.Cleanup(func() { warpOnlyFallback.Store(false) })
 	n := config.Network{WarpEnabled: true, WarpAlways: true}
+	d.mu.Lock()
+	d.cfg.Network = n
+	d.mu.Unlock()
 	if err := configureAPIRelay(n); err != nil {
 		t.Fatal(err)
 	}
-	if fallBackToWarpOnly(n) {
+	if d.fallBackToWarpOnly(context.Background(), n) {
 		t.Fatal("fell back while WARP did not carry the connections")
 	}
 	warpActive.Store(true) // the "always" connection went through WARP
-	if !fallBackToWarpOnly(n) || !warpOnly(n) {
+	if !d.fallBackToWarpOnly(context.Background(), n) || !warpOnly(n) {
 		t.Fatal("did not fall back to WARP alone")
 	}
 	warpActive.Store(true) // as connectWarpOnly does
@@ -394,12 +418,12 @@ func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
 	if !warpOnly(config.Network{WarpEnabled: true}) || warpOnly(config.Network{}) {
 		t.Fatal("the fallback did not apply on Automatic, or applied with WARP off")
 	}
-	expireWarpFallback(n)
+	d.expireWarpFallback(context.Background(), n)
 	if !warpOnly(n) {
 		t.Fatal("WARP alone ended before warpFallbackRetry")
 	}
 	warpOnlyFallbackAt.Store(time.Now().Add(-warpFallbackRetry - time.Second).UnixNano())
-	expireWarpFallback(n)
+	d.expireWarpFallback(context.Background(), n)
 	if warpOnly(n) || warpActive.Load() {
 		t.Fatal("still on WARP alone after warpFallbackRetry")
 	}
@@ -412,7 +436,9 @@ func TestWarpAlwaysNeverDirect(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
 	warp.Default.Stop()
 	warpActive.Store(false)
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways, d.cfg.Network.WarpPath = true, true, config.WarpPathDirect
+	d.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // WARP cannot get a tunnel
 	_, err := d.connectWithWarp(ctx, func(context.Context) (*proxy.Controller, error) {
@@ -429,8 +455,11 @@ func TestWarpAlwaysNeverDirect(t *testing.T) {
 // warpAlwaysMozillaWait so WARP alone takes over when Mozilla is slow.
 func TestWarpAlwaysTriesOnlyThroughWarp(t *testing.T) {
 	d := warpOff(t)
+	d.mu.Lock()
 	d.cfg.Network.WarpAlways, d.cfg.Network.WarpPath = true, config.WarpPathDirect
-	if err := configureAPIRelay(d.cfg.Network); err != nil { // as a save does
+	n := d.cfg.Network
+	d.mu.Unlock()
+	if err := configureAPIRelay(n); err != nil { // as a save does
 		t.Fatal(err)
 	}
 	old := warpAlwaysMozillaWait
@@ -454,7 +483,9 @@ func TestWarpAlwaysTriesOnlyThroughWarp(t *testing.T) {
 // leads nowhere still does not.
 func TestTunnelAllowsAnyPortThroughWarpAlone(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
+	d.mu.Lock()
 	d.cfg.Network.WarpOnly = true
+	d.mu.Unlock()
 	if !d.TunnelAllows("chat.example", "5222") {
 		t.Fatal("port 5222 refused through WARP alone")
 	}
@@ -471,7 +502,9 @@ func TestTunnelAllowsAnyPortThroughWarpAlone(t *testing.T) {
 // new network) is left to it: a connection does not start it again.
 func TestWarpNotResetWithinGrace(t *testing.T) {
 	d := startFakeWarp(t, "drop", time.Minute)
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
+	d.mu.Unlock()
 	time.Sleep(600 * time.Millisecond) // the tunnel is lost
 	if warp.Default.Ready() {
 		t.Fatal("the fake tunnel was not lost")
@@ -582,18 +615,21 @@ func TestConnectSplitFallsBackToChain(t *testing.T) {
 // Automatic that went to WARP, with Mozilla not answering through it, goes
 // on WARP alone too, instead of failing.
 func TestAutomaticFallsBackToWarpOnly(t *testing.T) {
-	startFakeWarp(t, "ready", time.Minute)
+	d := startFakeWarp(t, "ready", time.Minute)
 	t.Cleanup(func() { warpOnlyFallback.Store(false) })
 	n := config.Network{WarpEnabled: true}
+	d.mu.Lock()
+	d.cfg.Network = n
+	d.mu.Unlock()
 	warpActive.Store(false)
 	if err := configureAPIRelay(n); err != nil {
 		t.Fatal(err)
 	}
-	if fallBackToWarpOnly(n) {
+	if d.fallBackToWarpOnly(context.Background(), n) {
 		t.Fatal("fell back while Mozilla went directly")
 	}
 	warpActive.Store(true)
-	if !fallBackToWarpOnly(n) || !warpOnly(n) {
+	if !d.fallBackToWarpOnly(context.Background(), n) || !warpOnly(n) {
 		t.Fatal("Automatic did not fall back to WARP alone")
 	}
 }
