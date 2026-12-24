@@ -674,15 +674,14 @@ func (d *Daemon) NetworkChanged(up bool) {
 // networkChange acts on a network change, reported by the phone or seen by
 // watchNetwork.
 func (d *Daemon) networkChange(up bool) {
-	change := d.networkChanges.Add(1)
+	warpTransitionMu.Lock()
+	change := d.commitNetworkChangeLocked(up)
+	warpTransitionMu.Unlock()
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
 	d.forgetOperator() // another network: its operator is asked again
-	if !up {
-		warp.NoteNetworkLost()
-	}
 	if d.isOff() {
 		// WARP kept while the proxy is off (idleWarp) belonged to the
 		// network that is gone.
@@ -695,7 +694,7 @@ func (d *Daemon) networkChange(up bool) {
 	// transport may work again.
 	proxy.ForgetEdgeFailures()
 	resolver.Current().CloseIdle()
-	clearWarpFallback(d.config().Network)
+	d.clearWarpFallback(warpNetworkContext(context.Background(), change), d.config().Network)
 	// Another network may let Mozilla through directly again; one that
 	// needed WARP before goes through it at the next connection. Through
 	// WARP alone, WARP starts again on the new network, with the gateways
@@ -707,7 +706,7 @@ func (d *Daemon) networkChange(up bool) {
 	// to warpReadyWait before the direct try. A network that needs WARP
 	// gets it from the wake that follows a failed direct reconnect.
 	if !only && !always {
-		dropWarp(d.config().Network)
+		d.dropWarp(warpNetworkContext(context.Background(), change), d.config().Network)
 	}
 	engine := d.currentEngine()
 	if engine == nil {
@@ -741,6 +740,15 @@ func (d *Daemon) networkChange(up bool) {
 		return
 	}
 	go d.reconnectOnNewNetwork(engine, controller, change, always)
+}
+
+// commitNetworkChangeLocked invalidates wakes while warpTransitionMu is held.
+func (d *Daemon) commitNetworkChangeLocked(up bool) uint64 {
+	change := d.networkChanges.Add(1)
+	if !up {
+		warp.NoteNetworkLost()
+	}
+	return change
 }
 
 // networkWatchInterval is how often a computer's networks are read for a
@@ -800,21 +808,31 @@ var (
 // try would go to its closed port.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64, always bool) {
 	viaMozilla := false
+	wakeCtx := warpNetworkContext(context.Background(), change)
+	warpTransitionMu.Lock()
+	cfg, revision := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(wakeCtx) || always && !warpAlways(cfg.Network) {
+		warpTransitionMu.Unlock()
+		return
+	}
+	n := cfg.Network
+	if always {
+		endBesideLocked(n)
+	}
+	warpTransitionMu.Unlock()
 	if always {
 		// network.warp_path: mozilla, WARP through Mozilla at once; auto, the
 		// same where WARP got through only inside Mozilla here before (SIM),
 		// else the first connect's race from a stopped WARP (the modem):
 		// the old network's session and WARP say nothing about this one;
 		// direct, WARP starts again and Mozilla goes through it.
-		n := d.config().Network
-		endBeside(n)
 		switch {
 		case n.WarpPath == config.WarpPathMozilla:
 			viaMozilla = true
 		case warpPathAuto(n):
 			// The old network's WARP directly goes either way: kept while the
 			// session reconnects on SIM, its tunnel there was kept as SIM's way.
-			resetWarp(n, "the network changed", true)
+			d.resetWarp(warpNetworkContext(context.Background(), change), n, "the network changed", true)
 			if controller != nil && d.viaMozillaHere(context.Background()) {
 				logx.Info("network changed: WARP got through only inside Mozilla here before; reconnecting in place")
 				viaMozilla = true
@@ -827,22 +845,37 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			d.restartWarp(change)
 			if err := d.waitWarpFor(change, warpReadyWait); err != nil {
 				logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
-			} else if d.networkChanges.Load() == change {
+			} else {
 				// Mozilla through WARP now: on the network before, Mozilla
 				// may have gone directly (warpActive unset).
-				warpActive.Store(true)
-				if err := configureAPIRelay(d.config().Network); err != nil {
-					logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
+				generation := warp.Default.Generation()
+				warpTransitionMu.Lock()
+				current, currentRevision := d.warpSettingsSnapshot()
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && current.Network == n &&
+					warpAlways(current.Network) && warp.Default.IsCurrentGeneration(generation) &&
+					warp.Default.RouteRevision() == revision && warp.Default.Ready() {
+					warpActive.Store(true)
+					if err := configureAPIRelay(current.Network); err != nil {
+						logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
+					}
+					logx.Info("WARP: tunnel on the new network; Mozilla through it")
 				}
-				logx.Info("WARP: tunnel on the new network; Mozilla through it")
+				warpTransitionMu.Unlock()
 			}
 		}
 		if viaMozilla {
 			// Mozilla directly, WARP through it once it has reconnected.
+			warpTransitionMu.Lock()
+			current, currentRevision := d.warpSettingsSnapshot()
+			if !d.warpWakeCurrentLocked(wakeCtx) || currentRevision != revision || current.Network != n || !warpBesideAllowed(current.Network) {
+				warpTransitionMu.Unlock()
+				return
+			}
 			warpActive.Store(false)
-			if err := configureAPIRelay(d.config().Network); err != nil {
+			if err := configureAPIRelay(current.Network); err != nil {
 				logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
 			}
+			warpTransitionMu.Unlock()
 			always = false
 		}
 	}
@@ -861,9 +894,19 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		if err = reconnectSession(controller); err == nil {
 			logx.Info("reconnected to Mozilla on the new network")
 			if viaMozilla {
-				d.startBeside(false)
+				warpTransitionMu.Lock()
+				current, currentRevision := d.warpSettingsSnapshot()
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && current.Network == n && warpBesideAllowed(current.Network) {
+					d.startBesideAtLocked(false, revision)
+				}
+				warpTransitionMu.Unlock()
 			} else if !always {
-				d.warpNeededAt.Store(0) // this network lets Mozilla through
+				warpTransitionMu.Lock()
+				current, currentRevision := d.warpSettingsSnapshot()
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && current.Network == n {
+					d.warpNeededAt.Store(0) // this network lets Mozilla through
+				}
+				warpTransitionMu.Unlock()
 			}
 			d.autoTest(engine, "network changed")
 			return
@@ -876,7 +919,12 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		// first connect that follows goes through WARP at once, as it does
 		// on a network that needed it, not directly for a second deadline.
 		if !always && warpWanted(d.config().Network) && time.Since(started) >= networkBlockedAfter {
-			d.directBlocked.Store(change + 1)
+			warpTransitionMu.Lock()
+			current, currentRevision := d.warpSettingsSnapshot()
+			if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && current.Network == n && warpWanted(current.Network) {
+				d.directBlocked.Store(change + 1)
+			}
+			warpTransitionMu.Unlock()
 			break
 		}
 	}
@@ -924,7 +972,12 @@ func (d *Daemon) waitWarpFor(change uint64, wait time.Duration) error {
 // whileNetwork is ctx, ended also once the network changes from change or
 // the daemon stops.
 func (d *Daemon) whileNetwork(ctx context.Context, change uint64) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancelContext := context.WithCancel(warpNetworkContext(ctx, change))
+	cancel := func() {
+		warpTransitionMu.Lock()
+		cancelContext()
+		warpTransitionMu.Unlock()
+	}
 	go func() {
 		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
@@ -1413,13 +1466,22 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 		}
 	}
 	restartEngine := next.Proxy != prev.Proxy || next.Network != prev.Network
+	transitionLocked := restartEngine
+	if transitionLocked {
+		warpTransitionMu.Lock()
+	}
+	defer func() {
+		if transitionLocked {
+			warpTransitionMu.Unlock()
+		}
+	}()
 	if restartEngine {
 		// Before the WARP engine changes under it: a wake of the engine
 		// this change replaces would see it stop ("the WARP engine is not
 		// running"), or start it on the old mode with the new protocol, and
 		// route the new engine's connections through it.
 		if e := d.currentEngine(); e != nil {
-			e.endWakes()
+			e.endWakesLocked()
 		}
 	}
 	if networkChanged {
@@ -1446,16 +1508,30 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 	if dnsChanged || networkChanged {
 		guardian.ClearTokenRouteCache()
 	}
-	if networkChanged {
-		// The way saved now is tried as it is: WARP alone standing in for
-		// the one before (warpOnlyFallback) would otherwise carry it too,
-		// until the next connect, network change, or warpFallbackRetry.
-		clearWarpFallback(next.Network)
-	}
+	var renewed *connectAttempt
 	d.mu.Lock()
 	d.cfg = next
 	d.settingsRev++
+	if restartEngine {
+		warpRaceGen.Add(1)
+		warpRacing.Store(false)
+		renewed = d.renewConnectAttemptLocked(next.Network)
+	} else {
+		// These saves do not change proxy or network routing. Keep a pending
+		// WARP-ready callback current with the new global settings revision.
+		warp.Default.SetRouteRevision(d.settingsRev)
+		warp.Via.SetRouteRevision(d.settingsRev)
+	}
 	d.mu.Unlock()
+	if networkChanged {
+		// The new settings are committed; clear fallback under the same
+		// transition lock before any wake can publish the old route.
+		d.clearWarpFallbackLocked(context.Background(), next.Network)
+	}
+	if transitionLocked {
+		warpTransitionMu.Unlock()
+		transitionLocked = false
+	}
 	// Before the engine restarts on it; the location pings take it too.
 	proxy.SetUpstreamIPVersion(next.Proxy.IPVersion)
 
@@ -1480,6 +1556,9 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 			_ = removeFile(d.paths.Selection)
 		}
 		d.RequestRestart()
+	}
+	if renewed != nil {
+		d.startConnectAttempt(renewed)
 	}
 	return change, nil
 }

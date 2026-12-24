@@ -64,9 +64,10 @@ type proxyEngine struct {
 	// wakes ends when the engine is being replaced (endWakes): a wake still
 	// running on it then stops before it touches what every engine shares
 	// (the WARP engine, warpActive, the resolver's route).
-	wakesOnce sync.Once
-	wakes     context.Context
-	endWake   context.CancelFunc
+	wakesOnce          sync.Once
+	wakes              context.Context
+	endWake            context.CancelFunc
+	warpWakeGeneration atomic.Uint64
 }
 
 // wakeContext is the context every wake of e runs under.
@@ -78,7 +79,16 @@ func (e *proxyEngine) wakeContext() context.Context {
 // endWakes ends e's wakes, running or to come: a settings change replaces
 // e, and changes the WARP engine before the restart stops e.
 func (e *proxyEngine) endWakes() {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	e.endWakesLocked()
+}
+
+// endWakesLocked requires warpTransitionMu so cancellation and WARP publication
+// have one order.
+func (e *proxyEngine) endWakesLocked() {
 	e.wakeContext()
+	e.warpWakeGeneration.Add(1)
 	e.endWake()
 }
 
