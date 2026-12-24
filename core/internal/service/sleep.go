@@ -312,10 +312,8 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	return nil
 }
 
-// wakeContextFor gives connect work its attempt lifetime and WARP race
-// selection a separate lifetime that survives markConnected. Both retain the
-// same network and engine-wake generations; attempt invalidation also advances
-// its race token, except when the attempt ends because this wake succeeded.
+// wakeContextFor gives connect work its engine-wake and attempt lifetimes.
+// WARP route selection gets a separate network-scoped lifetime after connect.
 func (d *Daemon) wakeContextFor(e *proxyEngine, attempt *connectAttempt) (context.Context, context.CancelFunc, uint64, error) {
 	raceBase := e.wakeContext()
 	warpTransitionMu.Lock()
@@ -346,7 +344,6 @@ func (d *Daemon) wakeContextFor(e *proxyEngine, attempt *connectAttempt) (contex
 		ctx = context.WithValue(ctx, warpConnectAttemptKey{}, attempt)
 		stopAttempt = context.AfterFunc(attempt.ctx, cancelAttempt)
 	}
-	ctx = warpRaceLifetimeContext(ctx, raceBase)
 	cancel := func() {
 		if stopAttempt != nil {
 			stopAttempt()

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
+	"golang.org/x/sys/unix"
 )
 
 type localOverrideConn struct {
@@ -82,7 +83,7 @@ func TestWrapUsesNetworkCooldownAndResumes(t *testing.T) {
 	}
 }
 
-func TestWrapUsesRecordSplitDuringAutoCooldown(t *testing.T) {
+func TestWrapUsesRecordSplitAfterRepeatedTTLReaches(t *testing.T) {
 	oldCache, oldConfig, oldMode := ttls, configured.Load(), hellosplit.Mode()
 	now := time.Now()
 	ttls = newTTLCache()
@@ -95,7 +96,14 @@ func TestWrapUsesRecordSplitDuringAutoCooldown(t *testing.T) {
 	key := local + ">203.0.113.10:443"
 	ttls.decoyTTL(key, func() int { return 12 })
 	for range networkFailLimit {
-		ttls.failed(key, ttls.settled(key).ttl())
+		attempt := &decoyAttempt{kind: dropTTL, used: ttls.settled(key).ttl()}
+		conn := &decoyConn{key: key}
+		conn.reportReached(attempt, dropTTL)
+		// The ServerHello answering the decoy is not a working user connection.
+		conn.verdict(nil, &unix.TCPInfo{}, &unix.TCPInfo{Bytes_received: 2}, attempt)
+	}
+	if blocked, _ := ttls.networkBlocked(local); !blocked {
+		t.Fatal("repeated TTL reaches did not start the network cooldown")
 	}
 
 	real := clientHello(t, "a.example")

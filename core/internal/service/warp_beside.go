@@ -87,7 +87,7 @@ var warpRacePoll = 100 * time.Millisecond
 // publishes routing or stops an engine as a winner or timeout side effect.
 func (d *Daemon) warpRaceCurrentLocked(ctx context.Context, gen, change, revision uint64, n config.Network, directGen, viaGen uint64) bool {
 	cfg, currentRevision := d.warpSettingsSnapshot()
-	if !d.warpWakeCurrentLocked(ctx) || currentRevision != revision || cfg.Network != n || d.networkChanges.Load() != change ||
+	if !d.warpWakeCurrentLocked(ctx) || currentRevision != revision || !sameWarpRoute(cfg.Network, n) || d.networkChanges.Load() != change ||
 		warpRaceGen.Load() != gen || warpActive.Load() || !warpAlways(cfg.Network) || !warpPathAuto(cfg.Network) {
 		return false
 	}
@@ -114,7 +114,7 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 	}
 	warpTransitionMu.Lock()
 	cfg, revision := d.warpSettingsSnapshot()
-	if !d.warpWakeCurrentLocked(ctx) || cfg.Network != n || !warpAlways(cfg.Network) || !warpPathAuto(cfg.Network) {
+	if !d.warpWakeCurrentLocked(ctx) || !sameWarpRoute(cfg.Network, n) || !warpAlways(cfg.Network) || !warpPathAuto(cfg.Network) {
 		warpTransitionMu.Unlock()
 		return nil, &proxy.WarpError{Err: errors.New("WARP settings changed before race")}
 	}
@@ -149,7 +149,7 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 	}
 	warpTransitionMu.Lock()
 	current, currentRevision := d.warpSettingsSnapshot()
-	if !d.warpWakeCurrentLocked(ctx) || current.Network != n || currentRevision != revision || d.networkChanges.Load() != change ||
+	if !d.warpWakeCurrentLocked(ctx) || !sameWarpRoute(current.Network, n) || currentRevision != revision || d.networkChanges.Load() != change ||
 		!warpAlways(current.Network) || !warpPathAuto(current.Network) || warpActive.Load() ||
 		(warp.Default.Address() != "" && (!warp.Default.IsCurrentGeneration(directGen) || warp.Default.RouteRevision() != revision)) {
 		warpTransitionMu.Unlock()
@@ -189,15 +189,15 @@ func (d *Daemon) raceWarp(ctx context.Context, n config.Network, connect func(co
 		return controller, nil
 	}
 	warpTransitionMu.Unlock()
-	if lifetime, ok := ctx.Value(warpRaceLifetimeKey{}).(context.Context); ok {
-		selection, stop := d.whileNetwork(lifetime, change)
-		go func() {
-			defer stop()
-			d.settleRace(selection, gen, revision, change, n, directGen, viaGen, unproven, warpReadyWait, warpRacePoll, warpCarries)
-		}() // read here: tests change them
-	} else {
-		go d.settleRace(ctx, gen, revision, change, n, directGen, viaGen, unproven, warpReadyWait, warpRacePoll, warpCarries)
-	}
+	// The proof belongs to the WARP route, not the proxy-engine wake. A
+	// generic restart ends that wake; retain only the attempt token so an
+	// explicit timeout/cancel still invalidates publication after proof.
+	selection, stop := d.whileNetwork(warpAttemptRaceSelectionContext(ctx), change)
+	readyWait, poll, carries := warpReadyWait, warpRacePoll, warpCarries
+	go func() {
+		defer stop()
+		d.settleRace(selection, gen, revision, change, n, directGen, viaGen, unproven, readyWait, poll, carries)
+	}()
 	return controller, nil
 }
 
@@ -216,7 +216,7 @@ func (d *Daemon) settleRace(ctx context.Context, gen, revision, change uint64, n
 	deadline := time.Now().Add(wait)
 	over := func() bool {
 		cfg, currentRevision := d.warpSettingsSnapshot()
-		return !d.warpWakeCurrent(ctx) || currentRevision != revision || cfg.Network != n || warpRaceGen.Load() != gen ||
+		return !d.warpWakeCurrent(ctx) || currentRevision != revision || !sameWarpRoute(cfg.Network, n) || warpRaceGen.Load() != gen ||
 			d.networkChanges.Load() != change || warpActive.Load() || !warpAlways(cfg.Network) ||
 			!warpPathAuto(cfg.Network) || (warp.Default.Address() != "" && !warp.Default.IsCurrentGeneration(directGen)) ||
 			!warp.Via.IsCurrentGeneration(viaGen) || warp.Via.Address() == ""
@@ -313,7 +313,7 @@ func (d *Daemon) recheckWarpDirect() {
 	}
 	warpTransitionMu.Lock()
 	current, currentRevision := d.warpSettingsSnapshot()
-	if current.Network != n || currentRevision != revision || d.networkChanges.Load() != change ||
+	if !sameWarpRoute(current.Network, n) || currentRevision != revision || d.networkChanges.Load() != change ||
 		warpRaceGen.Load() != raceGen || warpActive.Load() || !beside() || besideEngine.Load() != warp.Default ||
 		!warp.Default.IsCurrentGeneration(directGen) || warp.Default.RouteRevision() != revision ||
 		!warpAlways(current.Network) || !warpPathAuto(current.Network) || warpOnly(current.Network) {

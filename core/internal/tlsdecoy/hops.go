@@ -265,13 +265,25 @@ func (c *ttlCache) markNoTTLLogged(key string) bool {
 	return true
 }
 
-// reached: TTL used got to the server, so go below it. The same TTL counts once, and the
-// TTL stays 1 or more: with no decoy nothing could lower the margin again.
-func (c *ttlCache) reached(key string, used int) {
+// reached: TTL used got to the server, so go below it. The TTL stays 1 or more: with no decoy
+// nothing could lower the margin again. It returns whether this was a live TTL reach.
+func (c *ttlCache) reached(key string, used int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e := c.settled(key); e != nil && e.ttl() > 0 {
 		e.margin = max(e.margin, min(e.hop-used+1, ttlMaxMargin, e.hop-1))
+		return true
+	}
+	return false
+}
+
+// reachedNetwork records one reached-TTL failure after the owning connection deduplicates HRR flights.
+func (c *ttlCache) reachedNetwork(key string) {
+	c.mu.Lock()
+	paused := c.failNetworkLocked(localKey(key), c.now())
+	c.mu.Unlock()
+	if paused {
+		logx.Warn("SNI spoof: repeated TTL decoys reached the server on network %s; using hello split for 10 minutes", localKey(key))
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -71,14 +72,28 @@ type decoyConn struct {
 	ctx  context.Context
 	// phase: 0 before the first write, 1 until the write after it, then 2
 	phase atomic.Int32
-	// the decoy's TTL (0: another drop), its last stream byte, its send time
-	used, end int
-	sent      time.Time
-	key       string
+	key   string
+	// reachCooldownReported lets each HRR flight update its TTL while counting this connection once.
+	reachCooldownReported atomic.Bool
+	// localClosed distinguishes caller cancellation from a peer-side failure.
+	localClosed atomic.Bool
 	// sid is the decoy ClientHello's session ID while the server's answer is unchecked;
 	// atomic because a proxy may Read on another goroutine than it Writes
-	sid      atomic.Pointer[[]byte]
-	reported atomic.Bool
+	sid atomic.Pointer[decoyAttempt]
+}
+
+// decoyAttempt's kind, used, end, and sid are immutable after send; each HRR flight has its own watcher state.
+type decoyAttempt struct {
+	kind      dropMode
+	used, end int
+	sid       []byte
+	// outcomeMu prevents a reach report from being followed by a verdict reset.
+	outcomeMu            sync.Mutex
+	reported             atomic.Bool
+	sidResolved          bool
+	sidIndeterminate     bool
+	verdictWorkedPending bool
+	sidReadBuf           []byte
 }
 
 // newDecoyConn wraps conn, whose first write is a ClientHello, so a decoy
@@ -131,6 +146,11 @@ func isIPv6(addr net.Addr) bool {
 }
 
 func (c *decoyConn) RawConn() net.Conn { return c.Conn }
+
+func (c *decoyConn) Close() error {
+	c.localClosed.Store(true)
+	return c.Conn.Close()
+}
 
 func (c *decoyConn) SyscallConn() (syscall.RawConn, error) {
 	if sc, ok := c.Conn.(syscall.Conn); ok {
@@ -202,11 +222,12 @@ func (c *decoyConn) spoof(p []byte, skip int) (int, error) {
 			return sent, err
 		}
 	}
-	c.used, c.end, c.sent = drop.ttl, len(plan.pre)+len(plan.real), time.Now()
+	attempt := &decoyAttempt{kind: drop.kind, used: drop.ttl, end: len(plan.pre) + len(plan.real)}
 	if c.opt.mode == dropAuto && drop.kind == dropTTL {
 		// set before the send: the answer can arrive before decoySend returns
 		if sid := helloSessionID(plan.decoy); sid != nil && !bytes.Equal(sid, helloSessionID(p)) {
-			c.sid.Store(&sid)
+			attempt.sid = sid
+			c.sid.Store(attempt)
 		}
 	}
 	if err := decoySend(raw, addr, plan.real, plan.decoy, drop, c.ipv6); err != nil {
@@ -216,7 +237,7 @@ func (c *decoyConn) spoof(p []byte, skip int) (int, error) {
 	}
 	sent += len(plan.real)
 	if c.opt.mode == dropAuto {
-		go c.watchDecoy(raw, start, drop, len(plan.real))
+		go c.watchDecoy(raw, start, drop, len(plan.real), attempt)
 	}
 	if fallback {
 		logx.Warn("SNI spoof: fell back to %s for %s, decoy sent with %s", plan.how, c.RemoteAddr(), drop)
@@ -411,20 +432,124 @@ func withDrop(raw syscall.RawConn, addr *net.TCPAddr, drop decoyDrop, ipv6 bool,
 func (c *decoyConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
-		if sid := c.sid.Swap(nil); sid != nil {
-			if bytes.Equal(helloSessionID(p[:n]), *sid) {
-				logx.Warn("SNI spoof: %s answered the decoy ClientHello, its TTL is too high", c.RemoteAddr())
-				c.reportReached(dropTTL)
-			}
+		if attempt := c.sid.Load(); attempt != nil {
+			c.resolveTTLRead(attempt, p[:n])
 		}
 	}
 	return n, err
 }
 
-// reportReached tells the TTL cache, once per connection, that the decoy sent with kind got
+// decoyServerHelloSID returns complete when the first response is classifiable. A different
+// ServerHello SID is not evidence of a mismatch: TLS 1.2 servers choose their own session ID.
+// A short record body is not complete; handshake payloads may continue in another TLS record.
+// Nonfatal warning Alerts are consumed so parsing can continue; fatal Alerts stay unresolved.
+func decoyServerHelloSID(b []byte) (sid []byte, complete, serverHello bool) {
+	var handshake []byte
+	for len(b) > 0 {
+		if len(b) < tlsRecordHeader {
+			return nil, false, false
+		}
+		recordLen := int(u16(b, 3))
+		recordEnd := tlsRecordHeader + recordLen
+		if len(b) < recordEnd {
+			return nil, false, false
+		}
+		switch b[0] {
+		case tlsHandshakeRecord:
+			handshake = append(handshake, b[tlsRecordHeader:recordEnd]...)
+			b = b[recordEnd:]
+			if len(handshake) == 0 {
+				continue
+			}
+			if handshake[0] != 0x02 { // not a ServerHello
+				return nil, true, false
+			}
+			if len(handshake) < tlsHandshakeHeader {
+				continue
+			}
+			handshakeLen := int(handshake[1])<<16 | int(handshake[2])<<8 | int(handshake[3])
+			messageEnd := tlsHandshakeHeader + handshakeLen
+			sessionIDLenAt := tlsHandshakeHeader + 2 + 32
+			if messageEnd < sessionIDLenAt+1 {
+				return nil, true, true
+			}
+			if len(handshake) > sessionIDLenAt {
+				sidLen := int(handshake[sessionIDLenAt])
+				need := sessionIDLenAt + 1 + sidLen
+				if need > messageEnd {
+					return nil, true, true
+				}
+				if len(handshake) >= need {
+					return handshake[sessionIDLenAt+1 : need], true, true
+				}
+			}
+			if len(handshake) >= messageEnd {
+				return nil, true, true
+			}
+		case 0x14: // TLS 1.3 compatibility ChangeCipherSpec
+			if b[1] != 0x03 || b[2] != 0x03 || recordLen != 1 || b[tlsRecordHeader] != 0x01 {
+				return nil, false, false
+			}
+			b = b[recordEnd:]
+			continue
+		case 0x15: // TLS Alert: consume warnings, but fatal alerts prove no successful handshake
+			alerts := b[tlsRecordHeader:recordEnd]
+			if len(alerts) != 2 {
+				return nil, false, false
+			}
+			if alerts[0] != 1 { // fatal or unknown level: remain indeterminate
+				return nil, false, false
+			}
+			b = b[recordEnd:]
+			continue
+		default:
+			return nil, false, false
+		}
+	}
+	return nil, false, false
+}
+
+func (c *decoyConn) resolveTTLRead(attempt *decoyAttempt, data []byte) {
+	attempt.outcomeMu.Lock()
+	defer attempt.outcomeMu.Unlock()
+	if attempt.sidResolved {
+		return
+	}
+	attempt.sidReadBuf = append(attempt.sidReadBuf, data...)
+	sid, complete, serverHello := decoyServerHelloSID(attempt.sidReadBuf)
+	if !complete {
+		return
+	}
+	attempt.sidResolved = true
+	attempt.sidReadBuf = nil
+	c.sid.CompareAndSwap(attempt, nil)
+	reached := serverHello && bytes.Equal(sid, attempt.sid)
+	attempt.sidIndeterminate = serverHello && !reached
+	if reached {
+		logx.Warn("SNI spoof: %s answered the decoy ClientHello, its TTL is too high", c.RemoteAddr())
+		c.reportReachedLocked(attempt, dropTTL)
+	}
+	if attempt.verdictWorkedPending {
+		if !attempt.reported.Load() && !attempt.sidIndeterminate {
+			ttls.worked(c.key)
+		}
+		attempt.verdictWorkedPending = false
+	}
+}
+
+// reportReached tells the TTL cache, once per decoy flight, that the decoy sent with kind got
 // to the server: a TTL is lowered, IP options are not used on this path again.
-func (c *decoyConn) reportReached(kind dropMode) {
-	if !c.reported.CompareAndSwap(false, true) {
+func (c *decoyConn) reportReached(attempt *decoyAttempt, kind dropMode) {
+	if attempt == nil {
+		return
+	}
+	attempt.outcomeMu.Lock()
+	defer attempt.outcomeMu.Unlock()
+	c.reportReachedLocked(attempt, kind)
+}
+
+func (c *decoyConn) reportReachedLocked(attempt *decoyAttempt, kind dropMode) {
+	if !attempt.reported.CompareAndSwap(false, true) {
 		return
 	}
 	if c.key == "" {
@@ -432,7 +557,10 @@ func (c *decoyConn) reportReached(kind dropMode) {
 	}
 	switch kind {
 	case dropTTL:
-		ttls.reached(c.key, c.used)
+		attempt.verdictWorkedPending = false
+		if ttls.reached(c.key, attempt.used) && c.reachCooldownReported.CompareAndSwap(false, true) {
+			ttls.reachedNetwork(c.key)
+		}
 	case dropOptions:
 		ttls.optionsReached(c.key)
 	}
@@ -669,14 +797,14 @@ func waitUnsent(raw syscall.RawConn) bool {
 	return false
 }
 
-// watchDecoy waits until the stream is acked up to c.end; no retransmit by then means the
+// watchDecoy waits until the stream is acked up to attempt.end; no retransmit by then means the
 // server acked the decoy itself. Later bytes (a client's alert) may still be unacked.
-func (c *decoyConn) watchDecoy(raw syscall.RawConn, before *unix.TCPInfo, drop decoyDrop, n int) {
+func (c *decoyConn) watchDecoy(raw syscall.RawConn, before *unix.TCPInfo, drop decoyDrop, n int, attempt *decoyAttempt) {
 	if before == nil {
 		return
 	}
 	last := before
-	defer func() { c.verdict(raw, before, last) }()
+	defer func() { c.verdict(raw, before, last, attempt) }()
 	wait := 5 * time.Millisecond
 	deadline := time.Now().Add(decoyAckWait)
 	for time.Now().Before(deadline) {
@@ -685,11 +813,11 @@ func (c *decoyConn) watchDecoy(raw syscall.RawConn, before *unix.TCPInfo, drop d
 			return
 		}
 		last = info
-		if info.Bytes_acked-before.Bytes_acked >= uint64(c.end) {
+		if info.Bytes_acked-before.Bytes_acked >= uint64(attempt.end) {
 			o := classify(before, info)
 			if o == outcomeReached {
 				logx.Warn("SNI spoof: the %d byte decoy sent with %s reached %s, this connection carried the decoy", n, drop, c.RemoteAddr())
-				c.reportReached(drop.kind)
+				c.reportReached(attempt, drop.kind)
 			} else {
 				logx.Debug("SNI spoof: the decoy sent with %s to %s: %s", drop, c.RemoteAddr(), o)
 			}
@@ -704,9 +832,9 @@ func (c *decoyConn) watchDecoy(raw syscall.RawConn, before *unix.TCPInfo, drop d
 }
 
 // verdict tells the TTL cache whether the connection lived after the decoy, starting from
-// info, the last TCP_INFO seen: server data means the TTL worked; a reset, a close or
-// decoyVerdictWait without any data means it failed (a middlebox may drop and not reset).
-func (c *decoyConn) verdict(raw syscall.RawConn, before, info *unix.TCPInfo) {
+// info, the last TCP_INFO seen. Data from a TTL decoy that reached the server is not a successful
+// connection: the TLS client aborts on that answer, so it must not clear the network failure streak.
+func (c *decoyConn) verdict(raw syscall.RawConn, before, info *unix.TCPInfo, attempt *decoyAttempt) {
 	wait := decoyPoll
 	deadline := time.Now().Add(decoyVerdictWait)
 	for {
@@ -718,15 +846,30 @@ func (c *decoyConn) verdict(raw syscall.RawConn, before, info *unix.TCPInfo) {
 		switch {
 		// a FIN counts as one byte received, unless we closed first
 		case got > 1 || got == 1 && !closed:
-			ttls.worked(c.key)
+			attempt.outcomeMu.Lock()
+			if attempt.kind != dropTTL {
+				ttls.worked(c.key)
+			} else if !attempt.reported.Load() {
+				if len(attempt.sid) > 0 && !attempt.sidResolved {
+					attempt.verdictWorkedPending = true
+				} else if !attempt.sidIndeterminate {
+					ttls.worked(c.key)
+				}
+			}
+			attempt.outcomeMu.Unlock()
+			return
+		case c.localClosed.Load():
 			return
 		case closed, !time.Now().Before(deadline):
-			if c.reported.Load() {
+			attempt.outcomeMu.Lock()
+			if attempt.reported.Load() {
+				attempt.outcomeMu.Unlock()
 				// the decoy reached the server: the margin already took it
 				return
 			}
 			logx.Info("SNI spoof: %s sent no data after the decoy, closed: %v", c.RemoteAddr(), closed)
-			ttls.failed(c.key, c.used)
+			ttls.failed(c.key, attempt.used)
+			attempt.outcomeMu.Unlock()
 			return
 		}
 		time.Sleep(wait)

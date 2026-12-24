@@ -122,47 +122,144 @@ func TestConnectBesideDoesNotStartViaAfterSettingsReplacement(t *testing.T) {
 	}
 }
 
-func TestSettleRaceDoesNotPublishAfterSettingsReplacementDuringProof(t *testing.T) {
-	d := raceEngine(t, "plain", "")
-	_, revision := d.warpSettingsSnapshot()
-	if _, err := d.startWarpAtRevision(context.Background(), revision); err != nil {
-		t.Fatal(err)
+func TestSettleRaceDoesNotPublishAfterWARPRouteChangeDuringProof(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*config.Config)
+	}{
+		{"path", func(c *config.Config) { c.Network.WarpPath = config.WarpPathDirect }},
+		{"protocol", func(c *config.Config) { c.Network.WarpProtocol = config.WarpProtocolWG }},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := warp.Default.WaitReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	warpTransitionMu.Lock()
-	gen := warpRaceGen.Add(1)
-	warpRacing.Store(true)
-	d.startBesideAtLocked(true, revision)
-	directGen, viaGen := warp.Default.Generation(), warp.Via.Generation()
-	change := d.networkChanges.Load()
-	warpTransitionMu.Unlock()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := raceEngine(t, "plain", "")
+			_, revision := d.warpSettingsSnapshot()
+			if _, err := d.startWarpAtRevision(context.Background(), revision); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := warp.Default.WaitReady(ctx); err != nil {
+				t.Fatal(err)
+			}
+			warpTransitionMu.Lock()
+			gen := warpRaceGen.Add(1)
+			warpRacing.Store(true)
+			d.startBesideAtLocked(true, revision)
+			directGen, viaGen := warp.Default.Generation(), warp.Via.Generation()
+			change := d.networkChanges.Load()
+			warpTransitionMu.Unlock()
 
-	proofEntered, releaseProof, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	go func() {
-		d.settleRace(ctx, gen, revision, change, d.config().Network, directGen, viaGen, time.Time{}, time.Second, time.Hour,
-			func(*warp.Engine) bool { close(proofEntered); <-releaseProof; return true })
-		close(done)
-	}()
-	<-proofEntered
-	if _, err := d.changeSettings(func(c *config.Config) error {
-		c.Network.WarpPath = config.WarpPathDirect
-		return nil
-	}, nil); err != nil {
-		close(releaseProof)
-		t.Fatal(err)
+			proofEntered, releaseProof, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			go func() {
+				d.settleRace(ctx, gen, revision, change, d.config().Network, directGen, viaGen, time.Time{}, time.Second, time.Hour,
+					func(*warp.Engine) bool { close(proofEntered); <-releaseProof; return true })
+				close(done)
+			}()
+			<-proofEntered
+			if _, err := d.changeSettings(func(c *config.Config) error {
+				tc.change(c)
+				return nil
+			}, nil); err != nil {
+				close(releaseProof)
+				t.Fatal(err)
+			}
+			if _, current := d.warpSettingsSnapshot(); current == revision {
+				close(releaseProof)
+				t.Fatal("WARP route change did not advance the route revision")
+			}
+			close(releaseProof)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("stale race did not finish")
+			}
+			if warpBeside.Load() || beside() {
+				t.Fatal("stale direct proof published a WARP sidecar")
+			}
+			if warpRacing.Load() {
+				t.Fatal("settings replacement during proof left warpRacing set")
+			}
+		})
 	}
-	close(releaseProof)
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stale race did not finish")
+}
+
+func TestSettleRacePublishesAfterNonRouteSettingsSaveDuringProof(t *testing.T) {
+	cases := []struct {
+		name        string
+		restartWake bool
+		change      func(*config.Config)
+	}{
+		{"logging", false, func(c *config.Config) { c.Logging.Verbose = !c.Logging.Verbose }},
+		{"shared relay", true, func(c *config.Config) { c.Network.SharedRelayEnabled = !c.Network.SharedRelayEnabled }},
+		{"API relay", true, func(c *config.Config) {
+			c.Network.APIRelay = "https://relay.example"
+			c.Network.APIRelayEnabled = true
+		}},
+		{"proxy preferences", true, func(c *config.Config) {
+			c.Proxy.Country = "US"
+			c.Proxy.Transport = "h1"
+		}},
 	}
-	if warpBeside.Load() || beside() {
-		t.Fatal("stale direct proof published a WARP sidecar")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d, gen, revision, change, directGen, viaGen := startSettleRaceFixture(t)
+			wakeCtx, cancelWake, _ := raceWakeContext(t, d)
+			defer cancelWake()
+			selection, stopSelection := d.whileNetwork(context.Background(), change)
+			defer stopSelection()
+			settingsRevision, raceGeneration := d.settingsRevision(), warpRaceGen.Load()
+			proofEntered, releaseProof, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			go func() {
+				d.settleRace(selection, gen, revision, change, d.config().Network, directGen, viaGen, time.Time{}, time.Second, time.Hour,
+					func(*warp.Engine) bool { close(proofEntered); <-releaseProof; return true })
+				close(done)
+			}()
+			<-proofEntered
+			if _, err := d.changeSettings(func(c *config.Config) error {
+				tc.change(c)
+				return nil
+			}, nil); err != nil {
+				close(releaseProof)
+				t.Fatal(err)
+			}
+			if d.settingsRevision() == settingsRevision {
+				close(releaseProof)
+				t.Fatal("settings save did not advance the dashboard revision")
+			}
+			if tc.restartWake {
+				select {
+				case <-wakeCtx.Done():
+				default:
+					close(releaseProof)
+					t.Fatal("generic engine restart did not cancel the old wake context")
+				}
+			} else if err := wakeCtx.Err(); err != nil {
+				close(releaseProof)
+				t.Fatalf("logging-only save unexpectedly canceled the wake context: %v", err)
+			}
+			if err := selection.Err(); err != nil {
+				close(releaseProof)
+				t.Fatalf("non-route settings save canceled route-scoped proof: %v", err)
+			}
+			if _, current := d.warpSettingsSnapshot(); current != revision {
+				close(releaseProof)
+				t.Fatalf("non-route save changed WARP route revision from %d to %d", revision, current)
+			}
+			if warpRaceGen.Load() != raceGeneration || !warpRacing.Load() {
+				close(releaseProof)
+				t.Fatal("non-route save invalidated the in-flight WARP race")
+			}
+			close(releaseProof)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("current race did not finish after the non-route save")
+			}
+			if !beside() || besideEngine.Load() != warp.Default || warp.Via.Address() != "" || warpRacing.Load() {
+				t.Fatal("non-route save invalidated or stranded the current WARP race")
+			}
+		})
 	}
 }
 
@@ -243,6 +340,69 @@ func TestSettleRaceCanceledDuringProofDoesNotPublishWinner(t *testing.T) {
 		warp.Default.Generation() != directGeneration || warp.Via.Address() != viaAddress ||
 		warp.Via.Generation() != viaGeneration || warpActive.Load() != active || proxy.WarpCarriesUDP() != udp {
 		t.Fatal("network-canceled proof published a WARP winner or changed route/engine state")
+	}
+}
+
+func TestSettleRaceAttemptInvalidationDuringProofDoesNotPublishWinner(t *testing.T) {
+	cases := []struct {
+		name       string
+		invalidate func(*Daemon, *connectAttempt)
+	}{
+		{"timeout", func(d *Daemon, attempt *connectAttempt) { d.expireConnectAttempt(attempt) }},
+		{"cancel", func(d *Daemon, attempt *connectAttempt) { d.cancelConnectAttempt(attempt) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d, gen, revision, change, directGen, viaGen := startSettleRaceFixture(t)
+			attempt := newRaceConnectAttempt(t, d)
+			wakeCtx, cancelWake, _, err := d.wakeContextFor(d.currentEngine(), attempt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cancelWake()
+			selection, stopSelection := d.whileNetwork(warpAttemptRaceSelectionContext(wakeCtx), change)
+			defer stopSelection()
+
+			proofEntered, releaseProof, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			defer func() {
+				select {
+				case <-releaseProof:
+				default:
+					close(releaseProof)
+				}
+			}()
+			go func() {
+				d.settleRace(selection, gen, revision, change, d.config().Network, directGen, viaGen, time.Time{}, time.Second, time.Hour,
+					func(*warp.Engine) bool { close(proofEntered); <-releaseProof; return true })
+				close(done)
+			}()
+			select {
+			case <-proofEntered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("race proof did not reach the publication barrier")
+			}
+			directAddress, directGeneration := warp.Default.Address(), warp.Default.Generation()
+			viaAddress, viaGeneration := warp.Via.Address(), warp.Via.Generation()
+			active, udp := warpActive.Load(), proxy.WarpCarriesUDP()
+			tc.invalidate(d, attempt)
+			if attempt.ctx.Err() == nil {
+				t.Fatal("connect attempt was not invalidated")
+			}
+			if err := selection.Err(); err != nil {
+				t.Fatalf("detached settlement context was canceled instead of retaining its attempt token: %v", err)
+			}
+			close(releaseProof)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("invalidated proof did not finish")
+			}
+			if warpBeside.Load() || beside() || warpRacing.Load() || warp.Default.Address() != directAddress ||
+				warp.Default.Generation() != directGeneration || warp.Via.Address() != viaAddress ||
+				warp.Via.Generation() != viaGeneration || warpActive.Load() != active || proxy.WarpCarriesUDP() != udp {
+				t.Fatal("timeout/cancel-invalidated proof published a WARP winner or changed route/engine state")
+			}
+		})
 	}
 }
 
@@ -640,8 +800,8 @@ func TestRaceWarpRejectsModeChangedBeforeEndingSidecar(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if d.settingsRevision() == revision {
-		t.Fatal("settings replacement did not advance the revision")
+	if _, currentRevision := d.warpSettingsSnapshot(); currentRevision == revision {
+		t.Fatal("settings replacement did not advance the WARP route revision")
 	}
 	if warp.Via.Address() != "" || warpBeside.Load() || besideEngine.Load() != nil {
 		t.Fatal("Auto-to-Direct settings commit did not retire the active sidecar")

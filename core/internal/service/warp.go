@@ -31,7 +31,6 @@ type warpNetworkChangeKey struct{}
 type warpWakeGenerationKey struct{}
 type warpConnectAttemptKey struct{}
 type warpAttemptRaceGenerationKey struct{}
-type warpRaceLifetimeKey struct{}
 type warpPublicationBarrierKey struct{}
 
 type warpWakeGeneration struct {
@@ -62,15 +61,14 @@ func warpAttemptRaceContext(ctx context.Context, attempt *connectAttempt) contex
 	})
 }
 
-func warpRaceLifetimeContext(ctx, lifetime context.Context) context.Context {
-	return context.WithValue(ctx, warpRaceLifetimeKey{}, lifetime)
-}
-
-func warpRaceLifetime(ctx context.Context) context.Context {
-	if lifetime, ok := ctx.Value(warpRaceLifetimeKey{}).(context.Context); ok {
-		return lifetime
+// warpAttemptRaceSelectionContext detaches the route-scoped proof from the
+// wake while retaining the attempt token: success preserves it, timeout/cancel invalidates it.
+func warpAttemptRaceSelectionContext(ctx context.Context) context.Context {
+	selection := context.Background()
+	if race, ok := ctx.Value(warpAttemptRaceGenerationKey{}).(warpAttemptRaceGeneration); ok {
+		selection = context.WithValue(selection, warpAttemptRaceGenerationKey{}, race)
 	}
-	return ctx
+	return selection
 }
 
 func warpPublicationBarrier(ctx context.Context) {
@@ -207,7 +205,22 @@ func warpBesideAllowed(n config.Network) bool {
 func (d *Daemon) warpSettingsSnapshot() (config.Config, uint64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.cfg, d.settingsRev
+	return d.cfg, d.warpRouteRev
+}
+
+// sameWarpRoute compares settings that can change how WARP carries traffic.
+// API and shared relays affect control-plane requests, not the WARP route.
+func sameWarpRoute(a, b config.Network) bool {
+	if a.WarpEnabled != b.WarpEnabled || a.WarpOnly != b.WarpOnly || a.WarpAlways != b.WarpAlways ||
+		a.WarpPath != b.WarpPath || a.WarpProtocol != b.WarpProtocol || a.WarpGool != b.WarpGool ||
+		a.WarpSNI != b.WarpSNI || a.Edge != b.Edge || a.UpstreamProxyInUse() != b.UpstreamProxyInUse() {
+		return false
+	}
+	if a.UpstreamProxyInUse() == "" {
+		return true
+	}
+	return a.UpstreamProxyKind() == b.UpstreamProxyKind() &&
+		a.UpstreamProxyUsername == b.UpstreamProxyUsername && a.UpstreamProxyPassword == b.UpstreamProxyPassword
 }
 
 // warpRunCurrentLocked is called with warpTransitionMu held at publication.
@@ -258,7 +271,7 @@ func (d *Daemon) expireWarpFallbackLocked(ctx context.Context, n config.Network)
 		return
 	}
 	cfg, _ := d.warpSettingsSnapshot()
-	if cfg.Network == n && warpOnlyFallback.Load() && time.Since(time.Unix(0, warpOnlyFallbackAt.Load())) > warpFallbackRetry {
+	if sameWarpRoute(cfg.Network, n) && warpOnlyFallback.Load() && time.Since(time.Unix(0, warpOnlyFallbackAt.Load())) > warpFallbackRetry {
 		d.clearWarpFallbackLocked(ctx, n)
 	}
 }
@@ -281,7 +294,7 @@ func (d *Daemon) clearWarpFallbackLocked(ctx context.Context, n config.Network) 
 		return
 	}
 	cfg, _ := d.warpSettingsSnapshot()
-	if cfg.Network != n || !warpOnlyFallback.Swap(false) {
+	if !sameWarpRoute(cfg.Network, n) || !warpOnlyFallback.Swap(false) {
 		return
 	}
 	if !d.warpWakeCurrentLocked(ctx) {
@@ -289,7 +302,7 @@ func (d *Daemon) clearWarpFallbackLocked(ctx context.Context, n config.Network) 
 		return
 	}
 	current, _ := d.warpSettingsSnapshot()
-	if current.Network != n {
+	if !sameWarpRoute(current.Network, n) {
 		warpOnlyFallback.Store(true)
 		return
 	}
@@ -314,7 +327,7 @@ func (d *Daemon) fallBackToWarpOnlyLocked(ctx context.Context, n config.Network)
 		return false
 	}
 	cfg, _ := d.warpSettingsSnapshot()
-	if cfg.Network != n || !warpWanted(cfg.Network) || !warpActive.Load() || warpOnlyFallback.Load() {
+	if !sameWarpRoute(cfg.Network, n) || !warpWanted(cfg.Network) || !warpActive.Load() || warpOnlyFallback.Load() {
 		return false
 	}
 	warpPublicationBarrier(ctx)
@@ -323,7 +336,7 @@ func (d *Daemon) fallBackToWarpOnlyLocked(ctx context.Context, n config.Network)
 	}
 	warpOnlyFallbackAt.Store(time.Now().UnixNano())
 	current, _ := d.warpSettingsSnapshot()
-	if !d.warpWakeCurrentLocked(ctx) || current.Network != n {
+	if !d.warpWakeCurrentLocked(ctx) || !sameWarpRoute(current.Network, n) {
 		warpOnlyFallback.Store(false)
 		return false
 	}
@@ -539,7 +552,7 @@ func (d *Daemon) useWarp(ctx context.Context, n config.Network, wait time.Durati
 		return false
 	}
 	cfg, revision := d.warpSettingsSnapshot()
-	if cfg.Network != n || !warpWanted(cfg.Network) {
+	if !sameWarpRoute(cfg.Network, n) || !warpWanted(cfg.Network) {
 		warpTransitionMu.Unlock()
 		return false
 	}
@@ -579,7 +592,7 @@ func (d *Daemon) activateWarpForWake(ctx context.Context, n config.Network, revi
 		return errors.New("WARP wake network changed before activation")
 	}
 	cfg, currentRevision := d.warpSettingsSnapshot()
-	if cfg.Network != n || currentRevision != revision || !warpWanted(cfg.Network) ||
+	if !sameWarpRoute(cfg.Network, n) || currentRevision != revision || !warpWanted(cfg.Network) ||
 		!warp.Default.IsCurrentGeneration(generation) || warp.Default.RouteRevision() != revision {
 		return errors.New("WARP settings or engine changed before activation")
 	}
@@ -604,7 +617,7 @@ func (d *Daemon) dropWarpLocked(ctx context.Context, n config.Network) {
 		return
 	}
 	cfg, _ := d.warpSettingsSnapshot()
-	if cfg.Network != n {
+	if !sameWarpRoute(cfg.Network, n) {
 		return
 	}
 	if !warpActive.Swap(false) {
@@ -616,7 +629,7 @@ func (d *Daemon) dropWarpLocked(ctx context.Context, n config.Network) {
 	}
 	warp.Default.Stop()
 	current, _ := d.warpSettingsSnapshot()
-	if !d.warpWakeCurrentLocked(ctx) || current.Network != n {
+	if !d.warpWakeCurrentLocked(ctx) || !sameWarpRoute(current.Network, n) {
 		return
 	}
 	if err := configureAPIRelay(current.Network); err != nil {
@@ -640,7 +653,7 @@ func (d *Daemon) resetWarpLocked(ctx context.Context, n config.Network, why stri
 		return
 	}
 	cfg, _ := d.warpSettingsSnapshot()
-	if cfg.Network != n || (warp.Default.Address() == "" && !warpActive.Load()) {
+	if !sameWarpRoute(cfg.Network, n) || (warp.Default.Address() == "" && !warpActive.Load()) {
 		return
 	}
 	logx.Info("WARP: stopping it; %s", why)
@@ -650,7 +663,7 @@ func (d *Daemon) resetWarpLocked(ctx context.Context, n config.Network, why stri
 		return
 	}
 	current, _ := d.warpSettingsSnapshot()
-	if !d.warpWakeCurrentLocked(ctx) || current.Network != n {
+	if !d.warpWakeCurrentLocked(ctx) || !sameWarpRoute(current.Network, n) {
 		return
 	}
 	if err := configureAPIRelay(current.Network); err != nil {
@@ -667,7 +680,7 @@ func (d *Daemon) resetWarpForWake(ctx context.Context, n config.Network, why str
 		}
 		return errors.New("WARP wake network changed before reset")
 	}
-	if cfg, _ := d.warpSettingsSnapshot(); cfg.Network != n {
+	if cfg, _ := d.warpSettingsSnapshot(); !sameWarpRoute(cfg.Network, n) {
 		return errors.New("WARP settings changed before reset")
 	}
 	d.resetWarpLocked(ctx, n, why, direct)
@@ -689,7 +702,7 @@ func (d *Daemon) dropWarpForWake(ctx context.Context, n config.Network) error {
 		}
 		return errors.New("WARP wake network changed before drop")
 	}
-	if cfg, _ := d.warpSettingsSnapshot(); cfg.Network != n {
+	if cfg, _ := d.warpSettingsSnapshot(); !sameWarpRoute(cfg.Network, n) {
 		return errors.New("WARP settings changed before drop")
 	}
 	d.dropWarpLocked(ctx, n)
@@ -1192,7 +1205,7 @@ func waitWarpTunnel(ctx context.Context, engine *warp.Engine, hold time.Duration
 
 // warpTestLinger is how long the engine a test started stays for the next
 // test: starting it again takes several seconds.
-const warpTestLinger = 2 * time.Minute
+var warpTestLinger = 2 * time.Minute
 
 var warpIdle struct {
 	mu         sync.Mutex

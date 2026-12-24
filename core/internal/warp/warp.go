@@ -205,12 +205,8 @@ func (e *Engine) IsCurrentGeneration(generation uint64) bool {
 	return generation != 0 && e.generation.Load() == generation
 }
 
-// RouteRevision is the settings revision associated with the current run.
+// RouteRevision is the route revision associated with the current run.
 func (e *Engine) RouteRevision() uint64 { return e.routeRevision.Load() }
-
-// SetRouteRevision retags an unchanged live route after settings unrelated
-// to WARP are saved; run generation remains unchanged.
-func (e *Engine) SetRouteRevision(revision uint64) { e.routeRevision.Store(revision) }
 
 // Info is what the engine's log said of its tunnel, for the app's WARP
 // page: the gateway, where WARP's own exit is, and the last lines.
@@ -313,7 +309,7 @@ var networkLost atomic.Uint64
 func NoteNetworkLost() { networkLost.Add(1) }
 
 // SetOnReady sets what runs each time an engine has a tunnel, with the engine,
-// the run generation, and the settings revision associated with that run.
+// the run generation, and the route revision associated with that run.
 func SetOnReady(f func(*Engine, uint64, uint64)) { onReady.Store(&f) }
 
 // Way is the name of the way the engine reaches WARP's gateways now
@@ -340,7 +336,7 @@ func (e *Engine) StartWith(dir, first string) (string, error) {
 }
 
 // StartWithRevision starts the engine as StartWith, tagging ready callbacks
-// with revision so the service can reject publication after settings change.
+// with revision so the service can reject publication after a route change.
 func (e *Engine) StartWithRevision(dir, first string, revision uint64) (string, error) {
 	return e.start(dir, first, "", Protocol(), revision)
 }

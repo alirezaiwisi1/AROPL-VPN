@@ -222,6 +222,8 @@ type Daemon struct {
 	// (applySettings), under mu: a full save made on an older read is
 	// refused (errSettingsStale) instead of putting back what it read.
 	settingsRev uint64
+	// warpRouteRev changes when settings can change a WARP route; settingsRev also counts unrelated saves.
+	warpRouteRev uint64
 	// off keeps the proxy engine stopped (SetOn); Off sets it before Run.
 	off bool
 	// autoConnect is set while the system proxy waits for auto-connect's
@@ -851,7 +853,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 				generation := warp.Default.Generation()
 				warpTransitionMu.Lock()
 				current, currentRevision := d.warpSettingsSnapshot()
-				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && current.Network == n &&
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && sameWarpRoute(current.Network, n) &&
 					warpAlways(current.Network) && warp.Default.IsCurrentGeneration(generation) &&
 					warp.Default.RouteRevision() == revision && warp.Default.Ready() {
 					warpActive.Store(true)
@@ -867,7 +869,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			// Mozilla directly, WARP through it once it has reconnected.
 			warpTransitionMu.Lock()
 			current, currentRevision := d.warpSettingsSnapshot()
-			if !d.warpWakeCurrentLocked(wakeCtx) || currentRevision != revision || current.Network != n || !warpBesideAllowed(current.Network) {
+			if !d.warpWakeCurrentLocked(wakeCtx) || currentRevision != revision || !sameWarpRoute(current.Network, n) || !warpBesideAllowed(current.Network) {
 				warpTransitionMu.Unlock()
 				return
 			}
@@ -896,14 +898,14 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			if viaMozilla {
 				warpTransitionMu.Lock()
 				current, currentRevision := d.warpSettingsSnapshot()
-				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && current.Network == n && warpBesideAllowed(current.Network) {
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && sameWarpRoute(current.Network, n) && warpBesideAllowed(current.Network) {
 					d.startBesideAtLocked(false, revision)
 				}
 				warpTransitionMu.Unlock()
 			} else if !always {
 				warpTransitionMu.Lock()
 				current, currentRevision := d.warpSettingsSnapshot()
-				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && current.Network == n {
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && sameWarpRoute(current.Network, n) {
 					d.warpNeededAt.Store(0) // this network lets Mozilla through
 				}
 				warpTransitionMu.Unlock()
@@ -921,7 +923,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		if !always && warpWanted(d.config().Network) && time.Since(started) >= networkBlockedAfter {
 			warpTransitionMu.Lock()
 			current, currentRevision := d.warpSettingsSnapshot()
-			if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && current.Network == n && warpWanted(current.Network) {
+			if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && sameWarpRoute(current.Network, n) && warpWanted(current.Network) {
 				d.directBlocked.Store(change + 1)
 			}
 			warpTransitionMu.Unlock()
@@ -1414,6 +1416,10 @@ func (d *Daemon) changeSettings(fn func(*config.Config) error, newPassword *stri
 	return d.applySettings(next, newPassword)
 }
 
+func proxyListenerChanged(a, b config.Proxy) bool {
+	return a.Listen != b.Listen || a.Username != b.Username || a.Password != b.Password || a.MaxConnections != b.MaxConnections || a.IdleSleep != b.IdleSleep
+}
+
 // applySettings is updateSettings's work, with the settings lock already held.
 func (d *Daemon) applySettings(next config.Config, newPassword *string) (settingsChange, error) {
 	d.mu.Lock()
@@ -1460,12 +1466,16 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 	}
 	dnsChanged := !slices.Equal(next.DNS.Servers, prev.DNS.Servers) || next.DNS.FallbackToSystem != prev.DNS.FallbackToSystem
 	networkChanged := next.Network != prev.Network
+	warpRouteChanged := !sameWarpRoute(next.Network, prev.Network)
+	explicitWarpOnly := next.Network.WarpOnly && warp.Available()
 	if dnsChanged {
 		if err := configureDNS(next.DNS); err != nil {
 			return settingsChange{}, fmt.Errorf("invalid dns.servers: %w", err)
 		}
 	}
-	restartEngine := next.Proxy != prev.Proxy || next.Network != prev.Network
+	// Only an explicitly selected WarpOnly route makes upstream preferences
+	// dormant. A temporary fallback expires, so restart with the saved settings.
+	restartEngine := networkChanged || (next.Proxy != prev.Proxy && (!explicitWarpOnly || proxyListenerChanged(next.Proxy, prev.Proxy)))
 	transitionLocked := restartEngine
 	if transitionLocked {
 		warpTransitionMu.Lock()
@@ -1513,17 +1523,15 @@ func (d *Daemon) applySettings(next config.Config, newPassword *string) (setting
 	d.cfg = next
 	d.settingsRev++
 	if restartEngine {
+		renewed = d.renewConnectAttemptLocked(next.Network)
+	}
+	if warpRouteChanged {
+		d.warpRouteRev++
 		warpRaceGen.Add(1)
 		warpRacing.Store(false)
-		renewed = d.renewConnectAttemptLocked(next.Network)
-	} else {
-		// These saves do not change proxy or network routing. Keep a pending
-		// WARP-ready callback current with the new global settings revision.
-		warp.Default.SetRouteRevision(d.settingsRev)
-		warp.Via.SetRouteRevision(d.settingsRev)
 	}
 	d.mu.Unlock()
-	if networkChanged {
+	if warpRouteChanged {
 		// The new settings are committed; clear fallback under the same
 		// transition lock before any wake can publish the old route.
 		d.clearWarpFallbackLocked(context.Background(), next.Network)
