@@ -754,3 +754,20 @@ func TestValidateSNISpoofName(t *testing.T) {
 		t.Fatalf("defaults: sni_spoof=%t warp_protocol=%q", d.SNISpoof, d.WarpProtocol)
 	}
 }
+
+func TestValidateSNISpoofTTL(t *testing.T) {
+	for _, ttl := range []int{0, 1, 255} {
+		cfg := Default()
+		cfg.Network.SNISpoofTTL = ttl
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("TTL %d: %v", ttl, err)
+		}
+	}
+	for _, ttl := range []int{-1, 256} {
+		cfg := Default()
+		cfg.Network.SNISpoofTTL = ttl
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "network.sni_spoof_ttl") {
+			t.Errorf("TTL %d: got %v, want a network.sni_spoof_ttl error", ttl, err)
+		}
+	}
+}

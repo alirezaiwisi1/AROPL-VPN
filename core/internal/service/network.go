@@ -93,7 +93,7 @@ func configureAPIRelay(n config.Network) error {
 	apiRelayMu.Lock()
 	defer apiRelayMu.Unlock()
 	hellosplit.Set(n.HelloSplit)
-	tlsdecoy.Set(tlsdecoy.Config{On: n.SNISpoof, Name: n.SNISpoofName, Control: egress.Control})
+	tlsdecoy.Set(tlsDecoyConfig(n))
 	if err := proxy.SetEdge(n.Edge); err != nil {
 		return fmt.Errorf("network.edge: %w", err)
 	}
@@ -230,6 +230,10 @@ func configureAPIRelay(n config.Network) error {
 	apiRelayTransport = transport
 	logx.Info("control plane API requests sent directly, and through relay=%s ech=%s when that fails", relay.Host, ech)
 	return nil
+}
+
+func tlsDecoyConfig(n config.Network) tlsdecoy.Config {
+	return tlsdecoy.Config{On: n.SNISpoof, Name: n.SNISpoofName, TTL: n.SNISpoofTTL, Control: egress.Control}
 }
 
 const (
