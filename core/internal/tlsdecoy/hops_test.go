@@ -79,6 +79,18 @@ func TestANearServerGetsNoTTL(t *testing.T) {
 	}
 }
 
+func TestNoTTLLogIsOncePerCachedServer(t *testing.T) {
+	c := newTTLCache()
+	key := "192.0.2.7>203.0.113.9:443"
+	c.decoyTTL(key, func() int { return 0 })
+	if !c.markNoTTLLogged(key) {
+		t.Fatal("the first no-TTL log was suppressed")
+	}
+	if c.markNoTTLLogged(key) {
+		t.Fatal("the no-TTL log was allowed more than once for the cached server")
+	}
+}
+
 // A second server of a network the cache knows starts from that hop.
 func TestANeighbourSavesTheProbe(t *testing.T) {
 	c := newTTLCache()

@@ -3,10 +3,14 @@
 package tlsdecoy
 
 import (
+	"bytes"
+	"io"
 	"net"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 )
 
 type localOverrideConn struct {
@@ -57,8 +61,10 @@ func TestWrapUsesNetworkCooldownAndResumes(t *testing.T) {
 	for range networkFailLimit {
 		ttls.failed(key, ttls.settled(key).ttl())
 	}
-	if got := Wrap(failedNetwork, "example.com"); got != nil {
-		t.Fatalf("Wrap on a cooling-down network returned %T", got)
+	if got := Wrap(failedNetwork, "example.com"); got == nil {
+		t.Fatal("Wrap on a cooling-down network returned nil instead of a hello-split wrapper")
+	} else {
+		_ = got.Close()
 	}
 
 	otherNetwork := networkTestConn(t, "192.0.2.8")
@@ -73,5 +79,53 @@ func TestWrapUsesNetworkCooldownAndResumes(t *testing.T) {
 		t.Fatal("Wrap did not resume decoys after the cooldown")
 	} else {
 		_ = got.Close()
+	}
+}
+
+func TestWrapUsesRecordSplitDuringAutoCooldown(t *testing.T) {
+	oldCache, oldConfig, oldMode := ttls, configured.Load(), hellosplit.Mode()
+	now := time.Now()
+	ttls = newTTLCache()
+	ttls.now = func() time.Time { return now }
+	Set(Config{On: true})
+	hellosplit.Set(hellosplit.Auto)
+	t.Cleanup(func() { ttls = oldCache; configured.Store(oldConfig); hellosplit.Set(oldMode) })
+
+	const local = "192.0.2.9"
+	key := local + ">203.0.113.10:443"
+	ttls.decoyTTL(key, func() int { return 12 })
+	for range networkFailLimit {
+		ttls.failed(key, ttls.settled(key).ttl())
+	}
+
+	real := clientHello(t, "a.example")
+	want := helloSplitWire(t, real, hellosplit.Record)
+	client, peer := net.Pipe()
+	defer peer.Close()
+	_ = peer.SetReadDeadline(time.Now().Add(5 * time.Second))
+	conn := &localOverrideConn{Conn: client, local: &net.TCPAddr{IP: net.ParseIP(local)}}
+	wrapped := Wrap(conn, "example.com")
+	if wrapped == nil {
+		t.Fatal("Wrap returned nil during the cooldown")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		n, err := wrapped.Write(real)
+		if err == nil && n != len(real) {
+			err = io.ErrShortWrite
+		}
+		_ = wrapped.Close()
+		done <- err
+	}()
+	got, err := io.ReadAll(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("cooldown wire bytes differ from record framing: got %d bytes, want %d", len(got), len(want))
 	}
 }

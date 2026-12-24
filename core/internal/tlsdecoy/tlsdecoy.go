@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 )
 
@@ -59,6 +60,14 @@ func On() bool {
 // Android with it).
 func Available() bool { return available }
 
+func fallbackSplit() string {
+	mode := hellosplit.Mode()
+	if mode == hellosplit.Auto || mode == hellosplit.Off {
+		return hellosplit.Record
+	}
+	return mode
+}
+
 // Wrap returns c wrapped so its first write, the ClientHello for name, goes
 // out after a decoy; nil when the layer is off, the platform cannot, name is
 // an IP (TLS sends no server name for one), or c is not a TCP socket the
@@ -77,7 +86,7 @@ func Wrap(c net.Conn, name string) net.Conn {
 		if blocked, resumed := ttls.networkBlocked(network); resumed {
 			logx.Info("SNI spoof: hello split cooldown ended on network %s, resuming decoys", network)
 		} else if blocked {
-			return nil
+			return hellosplit.WrapMode(c, fallbackSplit())
 		}
 	}
 	opt := &decoyOption{method: decoySNI, decoy: cfg.Name, mode: dropAuto}

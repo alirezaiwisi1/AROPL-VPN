@@ -208,33 +208,18 @@ func TestStrictClosesInsteadOfSendingUnchanged(t *testing.T) {
 	}
 }
 
-// TestNotStrictSendsUnchanged: without strict, the same connection sends the
-// ClientHello as it is.
-func TestNotStrictSendsUnchanged(t *testing.T) {
-	real := clientHello(t, "a.example")
-	srv := newRecorder(t)
-	raw, err := net.DialTimeout("tcp", srv.ln.Addr().String(), 5*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	conn, err := newDecoyConn(raw, &decoyOption{method: decoySNI, decoy: "chatgpt.com", mode: dropAuto})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, err := conn.Write(real); err != nil || n != len(real) {
-		t.Fatalf("Write = %d, %v", n, err)
-	}
-	data := srv.wait(t, len(real))
-	if !bytes.Equal(data, real) {
-		t.Fatalf("the server received %d bytes, want the %d of the ClientHello", len(data), len(real))
-	}
+func TestNoTTLUsesHelloSplitWhenSplitIsOff(t *testing.T) {
+	testNoTTLUsesHelloSplit(t, hellosplit.Off)
 }
 
-func TestNoTTLUsesHelloSplitWhenSplitIsOff(t *testing.T) {
+func TestNoTTLUsesHelloSplitWhenSplitIsAuto(t *testing.T) {
+	testNoTTLUsesHelloSplit(t, hellosplit.Auto)
+}
+
+func testNoTTLUsesHelloSplit(t *testing.T, mode string) {
 	oldCache, oldMode := ttls, hellosplit.Mode()
 	ttls = newTTLCache()
-	hellosplit.Set(hellosplit.Off)
+	hellosplit.Set(mode)
 	t.Cleanup(func() { ttls = oldCache; hellosplit.Set(oldMode) })
 
 	real := clientHello(t, "a.example")

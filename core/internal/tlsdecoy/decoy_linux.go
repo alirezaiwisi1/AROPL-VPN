@@ -19,7 +19,6 @@ import (
 	"io"
 	"net"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -33,8 +32,6 @@ import (
 
 // decoyVerdictWait: a server that sent nothing this long after the decoy counts as failed.
 var decoyVerdictWait = 3 * time.Second
-
-var noTTLLogged sync.Map
 
 // decoyQueueWait bounds how long the decoy may wait in the socket's queue
 // before the swap gives up and the connection is closed.
@@ -240,11 +237,8 @@ func (c *decoyConn) splitWithoutDecoy(p []byte, skip int) (int, error) {
 	if c.opt.strict {
 		return c.unchanged(p, "no way to drop the decoy is known")
 	}
-	mode := hellosplit.Mode()
-	if mode == hellosplit.Off {
-		mode = hellosplit.Record
-	}
-	if _, logged := noTTLLogged.LoadOrStore(c.RemoteAddr().String(), struct{}{}); !logged {
+	mode := fallbackSplit()
+	if ttls.markNoTTLLogged(c.key) {
 		logx.Info("SNI spoof: no TTL for %s, using hello split %s", c.RemoteAddr(), mode)
 	}
 	end := skip + tlsRecordEnd(p[skip:])

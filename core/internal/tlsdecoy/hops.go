@@ -40,9 +40,10 @@ type ttlEntry struct {
 	// guessed: hop is a neighbour's, not measured for this server
 	guessed bool
 	// optionsBad: a decoy with IP options reached the server
-	optionsBad bool
-	at, until  time.Time
-	busy       chan struct{}
+	optionsBad  bool
+	noTTLLogged bool
+	at, until   time.Time
+	busy        chan struct{}
 }
 
 func (e *ttlEntry) ttl() int {
@@ -249,6 +250,19 @@ func (c *ttlCache) settled(key string) *ttlEntry {
 		return e
 	}
 	return nil
+}
+
+// markNoTTLLogged returns true once per cached server path; the marker expires with its entry.
+func (c *ttlCache) markNoTTLLogged(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.settled(key); e != nil {
+		if e.noTTLLogged {
+			return false
+		}
+		e.noTTLLogged = true
+	}
+	return true
 }
 
 // reached: TTL used got to the server, so go below it. The same TTL counts once, and the
