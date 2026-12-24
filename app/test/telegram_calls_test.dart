@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:arman_vpn/core/models.dart';
+import 'package:arman_vpn/ui/overview_page.dart' show setTelegramCallsWarpPath;
 
 void main() {
   CoreStatus status({
@@ -10,6 +11,14 @@ void main() {
     'state': {'phase': on ? 'running' : 'off'},
     'upstream_proxy': upstream,
     'warp': {'available': true, 'on': true, ...warp},
+  });
+
+  test('enabling Telegram calls replaces a stored direct WARP path', () {
+    final network = <String, Object?>{'warp_path': 'direct'};
+
+    setTelegramCallsWarpPath(network, true);
+
+    expect(network['warp_path'], 'mozilla');
   });
 
   test('the Telegram calls switch follows "always" and WARP carrying', () {
