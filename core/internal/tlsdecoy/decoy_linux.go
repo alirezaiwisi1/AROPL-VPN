@@ -439,20 +439,18 @@ func (c *decoyConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// decoyServerHelloSID returns complete when the first response is classifiable. A different
-// ServerHello SID is not evidence of a mismatch: TLS 1.2 servers choose their own session ID.
-// A short record body is not complete; handshake payloads may continue in another TLS record.
-// Nonfatal warning Alerts are consumed so parsing can continue; fatal Alerts stay unresolved.
-func decoyServerHelloSID(b []byte) (sid []byte, complete, serverHello bool) {
+// decoyServerHelloSID returns the echoed session ID and the negotiated TLS version when known.
+// A different TLS 1.2 ServerHello SID proves nothing; TLS 1.3 must echo the ClientHello SID.
+func decoyServerHelloSID(b []byte) (sid []byte, complete, serverHello, tls13 bool) {
 	var handshake []byte
 	for len(b) > 0 {
 		if len(b) < tlsRecordHeader {
-			return nil, false, false
+			return nil, false, false, false
 		}
 		recordLen := int(u16(b, 3))
 		recordEnd := tlsRecordHeader + recordLen
 		if len(b) < recordEnd {
-			return nil, false, false
+			return nil, false, false, false
 		}
 		switch b[0] {
 		case tlsHandshakeRecord:
@@ -462,7 +460,7 @@ func decoyServerHelloSID(b []byte) (sid []byte, complete, serverHello bool) {
 				continue
 			}
 			if handshake[0] != 0x02 { // not a ServerHello
-				return nil, true, false
+				return nil, true, false, false
 			}
 			if len(handshake) < tlsHandshakeHeader {
 				continue
@@ -471,42 +469,86 @@ func decoyServerHelloSID(b []byte) (sid []byte, complete, serverHello bool) {
 			messageEnd := tlsHandshakeHeader + handshakeLen
 			sessionIDLenAt := tlsHandshakeHeader + 2 + 32
 			if messageEnd < sessionIDLenAt+1 {
-				return nil, true, true
+				return nil, true, true, false
 			}
-			if len(handshake) > sessionIDLenAt {
-				sidLen := int(handshake[sessionIDLenAt])
-				need := sessionIDLenAt + 1 + sidLen
-				if need > messageEnd {
-					return nil, true, true
-				}
-				if len(handshake) >= need {
-					return handshake[sessionIDLenAt+1 : need], true, true
-				}
+			if len(handshake) < sessionIDLenAt+1 {
+				continue
 			}
-			if len(handshake) >= messageEnd {
-				return nil, true, true
+			sidLen := int(handshake[sessionIDLenAt])
+			sidEnd := sessionIDLenAt + 1 + sidLen
+			if sidEnd > messageEnd {
+				return nil, true, true, false
 			}
+			if len(handshake) < messageEnd {
+				continue
+			}
+			message := handshake[:messageEnd]
+			return message[sessionIDLenAt+1 : sidEnd], true, true, decoyTLS13ServerHello(message)
 		case 0x14: // TLS 1.3 compatibility ChangeCipherSpec
 			if b[1] != 0x03 || b[2] != 0x03 || recordLen != 1 || b[tlsRecordHeader] != 0x01 {
-				return nil, false, false
+				return nil, false, false, false
 			}
 			b = b[recordEnd:]
 			continue
 		case 0x15: // TLS Alert: consume warnings, but fatal alerts prove no successful handshake
 			alerts := b[tlsRecordHeader:recordEnd]
 			if len(alerts) != 2 {
-				return nil, false, false
+				return nil, false, false, false
 			}
 			if alerts[0] != 1 { // fatal or unknown level: remain indeterminate
-				return nil, false, false
+				return nil, false, false, false
 			}
 			b = b[recordEnd:]
 			continue
 		default:
-			return nil, false, false
+			return nil, false, false, false
 		}
 	}
-	return nil, false, false
+	return nil, false, false, false
+}
+
+func decoyTLS13ServerHello(message []byte) bool {
+	messageEnd := tlsHandshakeHeader + int(message[1])<<16 + int(message[2])<<8 + int(message[3])
+	if len(message) != messageEnd {
+		return false
+	}
+	sidLenAt := tlsHandshakeHeader + 2 + 32
+	if messageEnd <= sidLenAt {
+		return false
+	}
+	pos := sidLenAt + 1 + int(message[sidLenAt])
+	if pos+3 > messageEnd {
+		return false
+	}
+	pos += 3 // cipher suite and compression method
+	if pos+2 > messageEnd {
+		return false
+	}
+	extensionsEnd := pos + 2 + int(u16(message, pos))
+	if extensionsEnd != messageEnd {
+		return false
+	}
+	pos += 2
+	foundVersion, isTLS13 := false, false
+	for pos < extensionsEnd {
+		if pos+4 > extensionsEnd {
+			return false
+		}
+		extensionType, extensionLen := u16(message, pos), int(u16(message, pos+2))
+		pos += 4
+		if extensionLen > extensionsEnd-pos {
+			return false
+		}
+		if extensionType == 0x002b {
+			if foundVersion || extensionLen != 2 {
+				return false
+			}
+			foundVersion = true
+			isTLS13 = u16(message, pos) == 0x0304
+		}
+		pos += extensionLen
+	}
+	return foundVersion && isTLS13
 }
 
 func (c *decoyConn) resolveTTLRead(attempt *decoyAttempt, data []byte) {
@@ -516,7 +558,7 @@ func (c *decoyConn) resolveTTLRead(attempt *decoyAttempt, data []byte) {
 		return
 	}
 	attempt.sidReadBuf = append(attempt.sidReadBuf, data...)
-	sid, complete, serverHello := decoyServerHelloSID(attempt.sidReadBuf)
+	sid, complete, serverHello, tls13 := decoyServerHelloSID(attempt.sidReadBuf)
 	if !complete {
 		return
 	}
@@ -524,7 +566,7 @@ func (c *decoyConn) resolveTTLRead(attempt *decoyAttempt, data []byte) {
 	attempt.sidReadBuf = nil
 	c.sid.CompareAndSwap(attempt, nil)
 	reached := serverHello && bytes.Equal(sid, attempt.sid)
-	attempt.sidIndeterminate = serverHello && !reached
+	attempt.sidIndeterminate = serverHello && !reached && !tls13
 	if reached {
 		logx.Warn("SNI spoof: %s answered the decoy ClientHello, its TTL is too high", c.RemoteAddr())
 		c.reportReachedLocked(attempt, dropTTL)

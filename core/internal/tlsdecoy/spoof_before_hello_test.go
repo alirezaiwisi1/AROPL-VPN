@@ -130,19 +130,12 @@ func readSplitTTLResponse(t *testing.T, conn *decoyConn, sid []byte, afterHeader
 	defer local.Close()
 	defer peer.Close()
 	conn.Conn = local
-	body := make([]byte, tlsHandshakeHeader+2+32+1+len(sid))
-	body[0] = 0x02 // ServerHello
-	bodyLen := len(body) - tlsHandshakeHeader
-	body[1], body[2], body[3] = byte(bodyLen>>16), byte(bodyLen>>8), byte(bodyLen)
-	body[4], body[5] = 0x03, 0x03
-	body[4+2+32] = byte(len(sid))
-	copy(body[4+2+32+1:], sid)
-	header := []byte{tlsHandshakeRecord, 0x03, 0x03, byte(len(body) >> 8), byte(len(body))}
-	readTTLResponseChunk(t, conn, peer, header)
+	response := tls13ServerHelloRecord(sid)
+	readTTLResponseChunk(t, conn, peer, response[:tlsRecordHeader])
 	if afterHeader != nil {
 		afterHeader()
 	}
-	readTTLResponseChunk(t, conn, peer, body)
+	readTTLResponseChunk(t, conn, peer, response[tlsRecordHeader:])
 }
 
 func tlsResponseRecord(kind byte, payload []byte) []byte {
@@ -199,6 +192,7 @@ func TestTTLReachAndVerdictPreserveNetworkCooldownInEitherOrder(t *testing.T) {
 				t.Fatalf("initial TTL is %d, want 10", got)
 			}
 			cache.mu.Lock()
+			cache.settled(key).fails = 1
 			for range networkFailLimit - 1 {
 				cache.failNetworkLocked(localKey(key), cache.now())
 			}
@@ -246,6 +240,9 @@ func TestTTLReachAndVerdictPreserveNetworkCooldownInEitherOrder(t *testing.T) {
 			if blocked, _ := cache.networkBlocked(localKey(key)); !blocked {
 				t.Fatal("the actual TTL reach did not preserve the near-threshold streak through verdict")
 			}
+			if got := cache.settled(key).fails; got != 1 {
+				t.Fatalf("TTL reach cleared the per-server failure streak: fails=%d", got)
+			}
 		})
 	}
 }
@@ -274,13 +271,8 @@ func TestTTLReachSIDSplitAcrossTLSRecordsPreservesPendingVerdict(t *testing.T) {
 	conn.sid.Store(attempt)
 	conn.verdict(nil, &unix.TCPInfo{}, &unix.TCPInfo{Bytes_received: 2}, attempt)
 
-	handshake := make([]byte, tlsHandshakeHeader+2+32+1+len(sid))
-	handshake[0] = 0x02 // ServerHello
-	handshakeLen := len(handshake) - tlsHandshakeHeader
-	handshake[1], handshake[2], handshake[3] = byte(handshakeLen>>16), byte(handshakeLen>>8), byte(handshakeLen)
-	handshake[4], handshake[5] = 0x03, 0x03
-	handshake[4+2+32] = byte(len(sid))
-	copy(handshake[4+2+32+1:], sid)
+	response := tls13ServerHelloRecord(sid)
+	handshake := response[tlsRecordHeader:]
 	split := tlsHandshakeHeader + 2 + 32 // the SID length and bytes are in the second record
 	readTTLResponseChunk(t, conn, peer, tlsResponseRecord(tlsHandshakeRecord, handshake[:split]))
 	attempt.outcomeMu.Lock()
@@ -442,7 +434,7 @@ func TestMalformedCCSAndUnknownRecordRemainIndeterminate(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, complete, serverHello := decoyServerHelloSID(tc.record)
+			_, complete, serverHello, _ := decoyServerHelloSID(tc.record)
 			if complete || serverHello {
 				t.Fatalf("record was classifiable: complete=%v serverHello=%v", complete, serverHello)
 			}
@@ -462,6 +454,7 @@ func TestTLS12ServerHelloWithDistinctSIDKeepsTTLOutcomeIndeterminate(t *testing.
 				t.Fatalf("initial TTL is %d, want 10", got)
 			}
 			cache.mu.Lock()
+			cache.settled(key).fails = 1
 			for range networkFailLimit - 1 {
 				cache.failNetworkLocked(localKey(key), cache.now())
 			}
@@ -497,6 +490,9 @@ func TestTLS12ServerHelloWithDistinctSIDKeepsTTLOutcomeIndeterminate(t *testing.
 			cache.mu.Unlock()
 			if fails != networkFailLimit-1 {
 				t.Fatalf("distinct TLS 1.2 ServerHello SID cleared the TTL failure streak: fails=%d", fails)
+			}
+			if got := cache.settled(key).fails; got != 1 {
+				t.Fatalf("TLS 1.2 distinct SID cleared the per-server failure streak: fails=%d", got)
 			}
 		})
 	}
@@ -751,5 +747,59 @@ func TestPlainWriteIsUntouched(t *testing.T) {
 	}
 	if data := srv.wait(t, len(plain)); string(data) != plain {
 		t.Fatalf("the server received %q", data)
+	}
+}
+
+func TestTLS13ServerHelloDistinctSIDResetsSuccessfulFailureStreaks(t *testing.T) {
+	for _, order := range []string{"response first", "verdict first"} {
+		t.Run(order, func(t *testing.T) {
+			oldCache := ttls
+			cache := newTTLCache()
+			ttls = cache
+			t.Cleanup(func() { ttls = oldCache })
+			key := "192.0.2.7>203.0.113.9:443"
+			if got := cache.decoyTTL(key, func() int { return 12 }); got != 10 {
+				t.Fatalf("initial TTL is %d, want 10", got)
+			}
+			cache.mu.Lock()
+			cache.settled(key).fails = 1
+			for range networkFailLimit - 1 {
+				cache.failNetworkLocked(localKey(key), cache.now())
+			}
+			cache.mu.Unlock()
+
+			local, peer := net.Pipe()
+			defer local.Close()
+			defer peer.Close()
+			conn := &decoyConn{Conn: local, key: key}
+			decoySID := []byte{0x11, 0x22, 0x33, 0x44}
+			serverSID := []byte{0xaa, 0xbb, 0xcc, 0xdd}
+			attempt := &decoyAttempt{kind: dropTTL, used: cache.settled(key).ttl(), sid: decoySID}
+			conn.sid.Store(attempt)
+			response := tls13ServerHelloRecord(serverSID)
+			verdict := func() {
+				conn.verdict(nil, &unix.TCPInfo{}, &unix.TCPInfo{Bytes_received: 2}, attempt)
+			}
+			if order == "verdict first" {
+				verdict()
+			}
+			readTTLResponseChunk(t, conn, peer, response)
+			if order == "response first" {
+				verdict()
+			}
+
+			attempt.outcomeMu.Lock()
+			resolved, indeterminate, reported, pending := attempt.sidResolved, attempt.sidIndeterminate, attempt.reported.Load(), attempt.verdictWorkedPending
+			attempt.outcomeMu.Unlock()
+			if !resolved || indeterminate || reported || pending {
+				t.Fatalf("TLS 1.3 real-ClientHello ServerHello result: resolved=%v indeterminate=%v reached=%v pending=%v", resolved, indeterminate, reported, pending)
+			}
+			if got := cache.settled(key).fails; got != 0 {
+				t.Fatalf("successful TLS 1.3 response left per-server failure streak at %d, want 0", got)
+			}
+			if _, ok := cache.networks[localKey(key)]; ok {
+				t.Fatal("successful TLS 1.3 response left the non-cooling network failure streak")
+			}
+		})
 	}
 }
