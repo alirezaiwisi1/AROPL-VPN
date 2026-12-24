@@ -11,10 +11,13 @@ package tlsdecoy
 import (
 	"bytes"
 	"crypto/tls"
+	"io"
 	"net"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 )
 
 // recorder is a server that keeps every byte it receives.
@@ -226,6 +229,59 @@ func TestNotStrictSendsUnchanged(t *testing.T) {
 	if !bytes.Equal(data, real) {
 		t.Fatalf("the server received %d bytes, want the %d of the ClientHello", len(data), len(real))
 	}
+}
+
+func TestNoTTLUsesHelloSplitWhenSplitIsOff(t *testing.T) {
+	oldCache, oldMode := ttls, hellosplit.Mode()
+	ttls = newTTLCache()
+	hellosplit.Set(hellosplit.Off)
+	t.Cleanup(func() { ttls = oldCache; hellosplit.Set(oldMode) })
+
+	real := clientHello(t, "a.example")
+	expected := helloSplitWire(t, real, hellosplit.Record)
+	if bytes.Equal(expected, real) {
+		t.Fatal("record fallback did not change the ClientHello framing")
+	}
+	srv := newRecorder(t)
+	raw, err := net.DialTimeout("tcp", srv.ln.Addr().String(), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	conn, err := newDecoyConn(raw, &decoyOption{method: decoySNI, decoy: "chatgpt.com", mode: dropAuto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ttls.decoyTTL(conn.(*decoyConn).key, func() int { return 3 })
+	if n, err := conn.Write(real); err != nil || n != len(real) {
+		t.Fatalf("Write = %d, %v", n, err)
+	}
+	if got := srv.wait(t, len(expected)); !bytes.Equal(got, expected) {
+		t.Fatalf("wire bytes differ from hello_split record framing: got %d bytes, want %d", len(got), len(expected))
+	}
+}
+
+func helloSplitWire(t *testing.T, hello []byte, mode string) []byte {
+	t.Helper()
+	client, server := net.Pipe()
+	if err := server.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := hellosplit.WrapMode(client, mode).Write(hello)
+		_ = client.Close()
+		done <- err
+	}()
+	wire, err := io.ReadAll(server)
+	_ = server.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return wire
 }
 
 // TestPlainWriteIsUntouched: a write that is not a ClientHello goes out as

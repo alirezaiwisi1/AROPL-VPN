@@ -338,9 +338,11 @@ type Network struct {
 	// tlsdecoy.DefaultName), before the real one on each TCP connection to
 	// Mozilla's servers, for a network that filters by server name and
 	// lets that name through (internal/tlsdecoy). It goes before the Hello
-	// split, which a connection with a decoy does not use. Off by default.
-	SNISpoof     bool   `json:"sni_spoof,omitempty"`
-	SNISpoofName string `json:"sni_spoof_name,omitempty"`
+		// split, which a connection with a decoy does not use. Off by default.
+		SNISpoof     bool   `json:"sni_spoof,omitempty"`
+		SNISpoofName string `json:"sni_spoof_name,omitempty"`
+		// SNISpoofTTL is the fixed decoy TTL; 0 uses the measured automatic TTL.
+		SNISpoofTTL  int    `json:"sni_spoof_ttl,omitempty"`
 	// Edge, when set, is the address Mozilla's servers are reached at in
 	// place of the ones their names resolve to: an IP, or a range (CIDR)
 	// from which each connection picks one. The server's name stays the TLS
@@ -923,6 +925,9 @@ func (c Config) Validate() error {
 	}
 	if s := c.Network.SNISpoofName; s != "" && (!evasion.ValidSNI(s) || net.ParseIP(s) != nil) {
 		return fmt.Errorf("network.sni_spoof_name: %q is not a host name such as chatgpt.com", s)
+	}
+	if ttl := c.Network.SNISpoofTTL; ttl < 0 || ttl > 255 {
+		return fmt.Errorf("network.sni_spoof_ttl: %d is outside 0..255", ttl)
 	}
 	switch c.Network.WarpPath {
 	case "", WarpPathAuto, WarpPathDirect, WarpPathMozilla:

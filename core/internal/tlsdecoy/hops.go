@@ -22,12 +22,15 @@ const (
 	ttlLifetime = 6 * time.Hour
 	// a path is measured again after this long at the earliest: when the measurement found
 	// no hop, or after ttlFailLimit failed connections
-	ttlRetry     = 30 * time.Second
-	ttlNearest   = 4
-	ttlMargin    = 2
-	ttlMaxMargin = 8
-	ttlFailLimit = 2
-	ttlWait      = 4 * time.Second
+	ttlRetry         = 30 * time.Second
+	ttlNearest       = 4
+	ttlMargin        = 2
+	ttlMaxMargin     = 8
+	ttlFailLimit     = 2
+	ttlWait          = 4 * time.Second
+	networkFailLimit = 3
+	networkPause     = 10 * time.Minute
+	networkCacheMax  = 256
 )
 
 // ttlEntry is one server path: hop is the measured server hop (0 = not measurable), at the
@@ -53,14 +56,21 @@ type ttlCache struct {
 	mu sync.Mutex
 	m  map[string]*ttlEntry
 	// nets: the last measured hop per server network, the first guess for its other addresses
-	nets map[string]netHop
-	now  func() time.Time
-	wait time.Duration
+	nets     map[string]netHop
+	networks map[string]networkFailure
+	now      func() time.Time
+	wait     time.Duration
 }
 
 type netHop struct {
 	hop int
 	at  time.Time
+}
+
+type networkFailure struct {
+	fails   int
+	until   time.Time
+	expires time.Time
 }
 
 // netOf returns the network part of a key: the local IP and the server's /24 (IPv6: /48).
@@ -81,7 +91,7 @@ func netOf(key string) string {
 var ttls = newTTLCache()
 
 func newTTLCache() *ttlCache {
-	return &ttlCache{nets: map[string]netHop{}, m: map[string]*ttlEntry{}, now: time.Now, wait: ttlWait}
+	return &ttlCache{nets: map[string]netHop{}, networks: map[string]networkFailure{}, m: map[string]*ttlEntry{}, now: time.Now, wait: ttlWait}
 }
 
 // ttlKey names a path by the local IP (a new network is a new key) and the server IP:port.
@@ -91,6 +101,79 @@ func ttlKey(local, remote net.Addr) string {
 		ip = a.IP.String()
 	}
 	return ip + ">" + remote.String()
+}
+
+func localKey(key string) string {
+	local, _, ok := strings.Cut(key, ">")
+	if !ok {
+		return ""
+	}
+	return local
+}
+
+func (c *ttlCache) failNetworkLocked(local string, now time.Time) bool {
+	if local == "" {
+		return false
+	}
+	for key, state := range c.networks {
+		if !now.Before(state.expires) && (state.until.IsZero() || !now.Before(state.until)) {
+			delete(c.networks, key)
+		}
+	}
+	state := c.networks[local]
+	if state.until.After(now) {
+		return false
+	}
+	if !state.until.IsZero() || !now.Before(state.expires) {
+		state = networkFailure{}
+	}
+	if _, ok := c.networks[local]; !ok && len(c.networks) >= networkCacheMax {
+		oldest, oldestAt := "", time.Time{}
+		for key, candidate := range c.networks {
+			if candidate.until.After(now) {
+				continue
+			}
+			if oldest == "" || candidate.expires.Before(oldestAt) {
+				oldest, oldestAt = key, candidate.expires
+			}
+		}
+		if oldest == "" {
+			return false
+		}
+		delete(c.networks, oldest)
+	}
+	state.fails++
+	state.expires = now.Add(networkPause)
+	if state.fails >= networkFailLimit {
+		state.fails = 0
+		state.until = now.Add(networkPause)
+		state.expires = state.until
+		c.networks[local] = state
+		return true
+	}
+	c.networks[local] = state
+	return false
+}
+
+func (c *ttlCache) networkBlocked(local string) (blocked, resumed bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	state, ok := c.networks[local]
+	if !ok {
+		return false, false
+	}
+	now := c.now()
+	if state.until.After(now) {
+		return true, false
+	}
+	if !state.until.IsZero() {
+		delete(c.networks, local)
+		return false, true
+	}
+	if !now.Before(state.expires) {
+		delete(c.networks, local)
+	}
+	return false, false
 }
 
 // decoyTTL returns the TTL for a decoy to key's server, 0 when none can work. A miss runs
@@ -184,9 +267,10 @@ func (c *ttlCache) reached(key string, used int) {
 // A connection that used another TTL than the current one is ignored.
 func (c *ttlCache) failed(key string, used int) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	paused := false
 	if e := c.settled(key); e != nil && used == e.ttl() {
 		e.fails++
+		paused = c.failNetworkLocked(localKey(key), c.now())
 		if e.fails >= ttlFailLimit {
 			e.fails, e.margin = 0, max(e.margin-1, ttlMargin)
 			if retry := e.at.Add(ttlRetry); e.guessed {
@@ -196,6 +280,10 @@ func (c *ttlCache) failed(key string, used int) {
 				e.until = retry
 			}
 		}
+	}
+	c.mu.Unlock()
+	if paused {
+		logx.Warn("SNI spoof: repeated decoy failures on network %s; using hello split for 10 minutes", localKey(key))
 	}
 }
 
@@ -217,8 +305,11 @@ func (c *ttlCache) optionsWork(key string) bool {
 
 func (c *ttlCache) worked(key string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if e := c.settled(key); e != nil {
 		e.fails = 0
+		if state, ok := c.networks[localKey(key)]; ok && state.until.IsZero() {
+			delete(c.networks, localKey(key))
+		}
 	}
+	c.mu.Unlock()
 }

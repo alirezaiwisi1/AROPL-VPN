@@ -92,6 +92,49 @@ func TestANeighbourSavesTheProbe(t *testing.T) {
 	}
 }
 
+func TestNetworkFailureCooldownExpiresAndIsIsolated(t *testing.T) {
+	now := time.Now()
+	c := newTTLCache()
+	c.now = func() time.Time { return now }
+	key := "192.0.2.7>203.0.113.9:443"
+	c.decoyTTL(key, func() int { return 12 })
+	for range networkFailLimit {
+		c.failed(key, c.settled(key).ttl())
+	}
+	if blocked, resumed := c.networkBlocked("192.0.2.7"); !blocked || resumed {
+		t.Fatalf("failed network state = blocked %t, resumed %t", blocked, resumed)
+	}
+	if blocked, _ := c.networkBlocked("192.0.2.8"); blocked {
+		t.Fatal("a different local IP inherited the cooldown")
+	}
+	now = now.Add(networkPause)
+	if blocked, resumed := c.networkBlocked("192.0.2.7"); blocked || !resumed {
+		t.Fatalf("expired network state = blocked %t, resumed %t", blocked, resumed)
+	}
+	if blocked, resumed := c.networkBlocked("192.0.2.7"); blocked || resumed {
+		t.Fatalf("cooldown recovery was reported more than once: blocked %t, resumed %t", blocked, resumed)
+	}
+}
+
+func TestWorkedResetsNetworkFailureStreak(t *testing.T) {
+	c := newTTLCache()
+	key := "192.0.2.7>203.0.113.9:443"
+	c.decoyTTL(key, func() int { return 12 })
+	fail := func() { c.failed(key, c.settled(key).ttl()) }
+	fail()
+	fail()
+	c.worked(key)
+	fail()
+	if blocked, _ := c.networkBlocked("192.0.2.7"); blocked {
+		t.Fatal("one failure after worked() completed the previous streak")
+	}
+	fail()
+	fail()
+	if blocked, _ := c.networkBlocked("192.0.2.7"); !blocked {
+		t.Fatal("three failures after worked() did not start the cooldown")
+	}
+}
+
 func TestNetOfGroupsOneSubnet(t *testing.T) {
 	for key, want := range map[string]string{
 		"192.0.2.7>203.0.113.9:443":   "192.0.2.7>203.0.113.0",

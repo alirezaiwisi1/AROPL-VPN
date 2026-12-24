@@ -68,6 +68,18 @@ func Wrap(c net.Conn, name string) net.Conn {
 	if cfg == nil || !cfg.On || !available || c == nil || !ValidName(name) {
 		return nil
 	}
+	local := c.LocalAddr()
+	if local != nil {
+		network := local.String()
+		if a, ok := local.(*net.TCPAddr); ok {
+			network = a.IP.String()
+		}
+		if blocked, resumed := ttls.networkBlocked(network); resumed {
+			logx.Info("SNI spoof: hello split cooldown ended on network %s, resuming decoys", network)
+		} else if blocked {
+			return nil
+		}
+	}
 	opt := &decoyOption{method: decoySNI, decoy: cfg.Name, mode: dropAuto}
 	if cfg.TTL >= 1 && cfg.TTL <= 255 {
 		opt.mode, opt.ttl = dropTTL, cfg.TTL

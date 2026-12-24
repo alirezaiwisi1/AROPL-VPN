@@ -16,8 +16,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -25,11 +27,14 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 )
 
 // decoyVerdictWait: a server that sent nothing this long after the decoy counts as failed.
 var decoyVerdictWait = 3 * time.Second
+
+var noTTLLogged sync.Map
 
 // decoyQueueWait bounds how long the decoy may wait in the socket's queue
 // before the swap gives up and the connection is closed.
@@ -189,7 +194,7 @@ func (c *decoyConn) spoof(p []byte, skip int) (int, error) {
 	addr, _ := c.RemoteAddr().(*net.TCPAddr)
 	drop := c.pickDrop()
 	if !drop.usable(c.ipv6) {
-		return c.unchanged(p, "no way to drop the decoy is known")
+		return c.splitWithoutDecoy(p, skip)
 	}
 	start := tcpInfo(raw)
 	sent := 0
@@ -226,6 +231,53 @@ func (c *decoyConn) spoof(p []byte, skip int) (int, error) {
 		sent += n
 		if err != nil {
 			return min(sent, len(p)), err
+		}
+	}
+	return len(p), nil
+}
+
+func (c *decoyConn) splitWithoutDecoy(p []byte, skip int) (int, error) {
+	if c.opt.strict {
+		return c.unchanged(p, "no way to drop the decoy is known")
+	}
+	mode := hellosplit.Mode()
+	if mode == hellosplit.Off {
+		mode = hellosplit.Record
+	}
+	if _, logged := noTTLLogged.LoadOrStore(c.RemoteAddr().String(), struct{}{}); !logged {
+		logx.Info("SNI spoof: no TTL for %s, using hello split %s", c.RemoteAddr(), mode)
+	}
+	end := skip + tlsRecordEnd(p[skip:])
+	if end > len(p) {
+		return c.unchanged(p, "no whole ClientHello is available for hello split")
+	}
+	total := 0
+	if skip > 0 {
+		n, err := c.Conn.Write(p[:skip])
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n != skip {
+			return total, io.ErrShortWrite
+		}
+	}
+	n, err := hellosplit.WrapMode(c.Conn, mode).Write(p[skip:end])
+	total += n
+	if err != nil {
+		return total, err
+	}
+	if n != end-skip {
+		return total, io.ErrShortWrite
+	}
+	if end < len(p) {
+		n, err = c.Conn.Write(p[end:])
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n != len(p)-end {
+			return total, io.ErrShortWrite
 		}
 	}
 	return len(p), nil
