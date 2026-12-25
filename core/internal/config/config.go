@@ -334,6 +334,15 @@ type Network struct {
 	// "off" (or empty: whole), "first-byte", "sni" (cut inside the name), or
 	// "record" (two TLS records, cut inside the name).
 	HelloSplit string `json:"hello_split"`
+	// SNISpoof sends a fake ClientHello, named SNISpoofName (empty:
+	// tlsdecoy.DefaultName), before the real one on each TCP connection to
+	// Mozilla's servers, for a network that filters by server name and
+	// lets that name through (internal/tlsdecoy). It goes before the Hello
+	// split, which a connection with a decoy does not use. Off by default.
+	SNISpoof     bool   `json:"sni_spoof,omitempty"`
+	SNISpoofName string `json:"sni_spoof_name,omitempty"`
+	// SNISpoofTTL is the fixed decoy TTL; 0 uses the measured automatic TTL.
+	SNISpoofTTL int `json:"sni_spoof_ttl,omitempty"`
 	// Edge, when set, is the address Mozilla's servers are reached at in
 	// place of the ones their names resolve to: an IP, or a range (CIDR)
 	// from which each connection picks one. The server's name stays the TLS
@@ -358,13 +367,16 @@ type Network struct {
 	// WarpOnly sends everything through WARP alone and never connects to
 	// Mozilla: for a time when Mozilla's service does not answer at all.
 	// The traffic then leaves where WARP does (usually the user's own
-	// country), and UDP does not go through. Off by default; the app asks
-	// before turning it on.
+	// country), and UDP does not go through. Off by default.
 	WarpOnly bool `json:"warp_only,omitempty"`
 	// WarpGool sends WARP's exit through a second, WireGuard, hop inside
 	// the MASQUE tunnel (the engine's gool), so Cloudflare gives it an exit
 	// outside the user's country. Slower; off by default.
 	WarpGool bool `json:"warp_gool,omitempty"`
+	// WarpProtocol is how the WARP engine reaches WARP: WarpProtocolMasque
+	// (empty too) or WarpProtocolWG (WireGuard, UDP). Gool is WarpGool, and
+	// goes with MASQUE only.
+	WarpProtocol string `json:"warp_protocol,omitempty"`
 	// WarpSNI, when set, is a server name the WARP engine's MASQUE
 	// handshake puts in its ClientHello, tried before its own ways
 	// (evasion.SetCustomSNI): one the network lets through, such as
@@ -784,6 +796,10 @@ const (
 	WarpPathAuto    = "auto"
 	WarpPathDirect  = "direct"
 	WarpPathMozilla = "mozilla"
+
+	// The network.warp_protocol choices.
+	WarpProtocolMasque = "masque"
+	WarpProtocolWG     = "wg"
 )
 
 // The network.api_relay_ech choices.
@@ -898,6 +914,20 @@ func (c Config) Validate() error {
 	}
 	if s := c.Network.WarpSNI; s != "" && !evasion.ValidSNI(s) {
 		return fmt.Errorf("network.warp_sni: %q is not a host name such as chatgpt.com (letters, digits, dots and hyphens; no scheme, port or space)", s)
+	}
+	switch c.Network.WarpProtocol {
+	case "", WarpProtocolMasque, WarpProtocolWG:
+	default:
+		return fmt.Errorf("network.warp_protocol: %q is not masque or wg", c.Network.WarpProtocol)
+	}
+	if c.Network.WarpProtocol == WarpProtocolWG && c.Network.WarpGool {
+		return errors.New("network.warp_gool goes with MASQUE: it cannot be on with network.warp_protocol wg")
+	}
+	if s := c.Network.SNISpoofName; s != "" && (!evasion.ValidSNI(s) || net.ParseIP(s) != nil) {
+		return fmt.Errorf("network.sni_spoof_name: %q is not a host name such as chatgpt.com", s)
+	}
+	if ttl := c.Network.SNISpoofTTL; ttl < 0 || ttl > 255 {
+		return fmt.Errorf("network.sni_spoof_ttl: %d is outside 0..255", ttl)
 	}
 	switch c.Network.WarpPath {
 	case "", WarpPathAuto, WarpPathDirect, WarpPathMozilla:

@@ -262,7 +262,7 @@ Settings, **WARP mode** (one choice; `config.json` keeps it as three switches):
 | --- | --- | --- |
 | Automatic (default) | `true` / `false` / `false` | A connection to Mozilla goes directly first. When it has not got through within 5 s, the engine starts beside it; when the direct one fails, the connection is made again through WARP, which then carries everything until the network changes. |
 | Always through WARP | `true` / `true` / `false` | Mozilla is reached through WARP from the start, never directly. When WARP does not connect, nothing falls back to a direct connection. |
-| WARP only | any / any / `true` | Mozilla is not used: every connection goes through WARP alone. Sites see WARP's exit, which Cloudflare places in the user's own country; UDP goes through WARP too; no account quota is used. The app asks before turning it on. |
+| WARP only | any / any / `true` | Mozilla is not used: every connection goes through WARP alone. Sites see WARP's exit, which Cloudflare places in the user's own country; UDP goes through WARP too; no account quota is used. |
 | Off | `false` / any / `false` | WARP is not used. |
 
 An upstream proxy the user turned on (above) takes precedence: WARP stays off while it is on.

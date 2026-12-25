@@ -222,24 +222,22 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	d.mu.Lock()
 	current, attempt := d.engine == e && !d.off, d.connectAttempt
 	d.mu.Unlock()
-	if !current {
+	if !current || e.wakeContext().Err() != nil {
 		return errProxyNotRunning
 	}
-	ctx := context.Background()
-	if attempt != nil {
-		ctx = attempt.ctx
+	ctx, cancel, change, contextErr := d.wakeContextFor(e, attempt)
+	if contextErr != nil {
+		return contextErr
 	}
+	defer cancel()
 	started := time.Now()
 	// A wake begun on a network that is gone ends with it: the wake that
 	// follows connects on the new one, instead of waiting behind it.
-	change := d.networkChanges.Load()
-	ctx, cancel := d.whileNetwork(ctx, change)
-	defer cancel()
 	first := !e.connected
 	server, _ := e.selection()
 	var controller *proxy.Controller
 	var err error
-	expireWarpFallback(d.config().Network)
+	d.expireWarpFallback(ctx, d.config().Network)
 	if netstate.ReportedDown() {
 		err = proxy.ErrNoNetwork
 	} else if warpOnly(d.config().Network) {
@@ -251,7 +249,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 			}
 			return d.reconnectEngine(ctx, e)
 		})
-		if err != nil && ctx.Err() == nil && fallBackToWarpOnly(d.config().Network) {
+		if err != nil && ctx.Err() == nil && d.fallBackToWarpOnly(ctx, d.config().Network) {
 			logx.Warn("WARP: Mozilla did not connect through WARP; going on WARP alone err=%s", logx.Err(err))
 			controller, err = d.connectWarpOnly(ctx, e)
 		}
@@ -312,6 +310,50 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	logx.Debug("proxy connected for its first use account=%s took=%s", logx.Email(d.pool.ActiveName()), time.Since(started).Round(time.Millisecond))
 	d.registerDevices()
 	return nil
+}
+
+// wakeContextFor gives connect work its engine-wake and attempt lifetimes.
+// WARP route selection gets a separate network-scoped lifetime after connect.
+func (d *Daemon) wakeContextFor(e *proxyEngine, attempt *connectAttempt) (context.Context, context.CancelFunc, uint64, error) {
+	raceBase := e.wakeContext()
+	warpTransitionMu.Lock()
+	if err := raceBase.Err(); err != nil {
+		warpTransitionMu.Unlock()
+		return nil, nil, 0, err
+	}
+	if attempt != nil {
+		d.mu.Lock()
+		current := d.connectAttempt == attempt && attempt.ctx.Err() == nil
+		d.mu.Unlock()
+		if !current {
+			warpTransitionMu.Unlock()
+			return nil, nil, 0, context.Canceled
+		}
+	}
+	change := d.networkChanges.Load()
+	raceBase = warpNetworkContext(warpWakeGenerationContext(raceBase, &e.warpWakeGeneration), change)
+	raceBase = warpAttemptRaceContext(raceBase, attempt)
+	warpTransitionMu.Unlock()
+
+	connectBase, cancelNetwork := d.whileNetwork(raceBase, change)
+	ctx := connectBase
+	var cancelAttempt context.CancelFunc
+	var stopAttempt func() bool
+	if attempt != nil {
+		ctx, cancelAttempt = context.WithCancel(connectBase)
+		ctx = context.WithValue(ctx, warpConnectAttemptKey{}, attempt)
+		stopAttempt = context.AfterFunc(attempt.ctx, cancelAttempt)
+	}
+	cancel := func() {
+		if stopAttempt != nil {
+			stopAttempt()
+		}
+		if cancelAttempt != nil {
+			cancelAttempt()
+		}
+		cancelNetwork()
+	}
+	return ctx, cancel, change, nil
 }
 
 // registerDevices shows every account as "Firefox's built-in VPN" in its

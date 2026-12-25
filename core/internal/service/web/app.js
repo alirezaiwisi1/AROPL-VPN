@@ -2029,7 +2029,7 @@ $("#settings-form").addEventListener("submit", async (event) => {
     return;
   }
   try {
-    const result = await api("PUT", "/api/settings", { config, dashboard_password: password ? password : null });
+    const result = await api("PUT", "/api/settings", { config, dashboard_password: password ? password : null, revision: state.settings.revision });
     toast(result.proxy_restarted ? "Saved. The proxy restarts with the new settings." : "Settings saved");
     if (result.dashboard_moved) {
       const [host, port] = splitHostPort(config.dashboard.listen);
@@ -2041,6 +2041,9 @@ $("#settings-form").addEventListener("submit", async (event) => {
     await loadSettings();
     await loadStatus();
   } catch (error) {
+    // Changed meanwhile (on the phone, another page): shown again as they
+    // are now, and the change is made once more.
+    if (error.status === 409) await loadSettings().catch(() => {});
     $("#settings-error").textContent = error.message;
   }
 });

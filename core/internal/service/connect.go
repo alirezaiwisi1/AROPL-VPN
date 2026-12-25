@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
@@ -33,48 +35,105 @@ const (
 )
 
 type connectAttempt struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	failures int // guarded by Daemon.mu
+	ctx            context.Context
+	cancel         context.CancelFunc
+	timeout        *time.Timer
+	timedOut       atomic.Bool
+	raceGeneration atomic.Uint64
+	failures       int // guarded by Daemon.mu
+}
+
+type connectAttemptContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c connectAttemptContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func connectWindowFor(n config.Network) time.Duration {
+	switch {
+	case warpOnly(n), warpAlways(n):
+		return connectWindowWarpOnly
+	case warpWanted(n):
+		return connectWindowWarp
+	default:
+		return connectWindow
+	}
+}
+
+// replaceConnectAttemptLocked renews a pending attempt for the route being
+// saved. warpTransitionMu and d.mu must be held, in that order.
+func (d *Daemon) replaceConnectAttemptLocked(n config.Network) *connectAttempt {
+	d.endConnectLocked()
+	base, cancel := context.WithCancel(context.Background())
+	ctx := connectAttemptContext{Context: base, deadline: time.Now().Add(connectWindowFor(n))}
+	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
+	d.connectAttempt, d.connectFailure = attempt, ""
+	attempt.timeout = time.AfterFunc(time.Until(ctx.deadline), func() { d.expireConnectAttempt(attempt) })
+	return attempt
+}
+
+// expireConnectAttempt serializes the attempt deadline with WARP publication.
+func (d *Daemon) expireConnectAttempt(attempt *connectAttempt) {
+	warpTransitionMu.Lock()
+	d.mu.Lock()
+	d.expireConnectAttemptLocked(attempt)
+	d.mu.Unlock()
+	warpTransitionMu.Unlock()
+}
+
+// expireConnectAttemptLocked requires warpTransitionMu followed by d.mu.
+func (d *Daemon) expireConnectAttemptLocked(attempt *connectAttempt) {
+	if d.connectAttempt == attempt && attempt.ctx.Err() == nil {
+		attempt.timedOut.Store(true)
+		attempt.raceGeneration.Add(1)
+		attempt.cancel()
+	}
+}
+
+func (d *Daemon) renewConnectAttemptLocked(n config.Network) *connectAttempt {
+	if d.connectAttempt == nil || d.off {
+		return nil
+	}
+	return d.replaceConnectAttemptLocked(n)
+}
+
+func (d *Daemon) startConnectAttempt(attempt *connectAttempt) {
+	go d.retryConnect(attempt)
+	go d.watchConnect(attempt)
 }
 
 // Connect turns the proxy on for the user of an app, and gives the connect
 // up after connectWindow (connectWindowWarp with WARP allowed) unless it
 // reaches Mozilla.
 func (d *Daemon) Connect() {
-	clearWarpFallback(d.config().Network)
-	window := connectWindow
-	switch n := d.config().Network; {
-	case warpOnly(n), warpAlways(n):
-		window = connectWindowWarpOnly
-	case warpWanted(n):
-		window = connectWindowWarp
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), window)
-	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
+	warpTransitionMu.Lock()
 	d.mu.Lock()
-	d.endConnectLocked()
+	network := d.cfg.Network
+	attempt := d.replaceConnectAttemptLocked(network)
 	d.autoConnect = nil
-	d.connectAttempt, d.connectFailure = attempt, ""
 	d.lastTest = nil
 	wasOff := d.off
 	d.off = false
 	d.mu.Unlock()
+	warpTransitionMu.Unlock()
+	d.clearWarpFallback(context.Background(), d.config().Network)
 	if wasOff {
 		logx.Info("proxy turned on=true")
 		d.RequestRestart()
 	}
-	go d.retryConnect(attempt)
-	go d.watchConnect(attempt)
+	d.startConnectAttempt(attempt)
 }
 
 // markConnected completes an explicit connect only for the current engine.
 func (d *Daemon) markConnected(engine *proxyEngine, attempt *connectAttempt) {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
 	d.mu.Lock()
-	if d.connectAttempt == attempt && d.engine == engine && !d.off {
-		d.endConnectLocked()
+	defer d.mu.Unlock()
+	if attempt != nil && d.connectAttempt == attempt && d.engine == engine && !d.off && attempt.ctx.Err() == nil {
+		d.endConnectSucceededLocked(attempt)
 	}
-	d.mu.Unlock()
 }
 
 // ConnectPending reports that the explicit connection can still retry.
@@ -86,16 +145,45 @@ func (d *Daemon) ConnectPending() bool {
 
 // endConnect ends a connect attempt: the user acted.
 func (d *Daemon) endConnect() {
+	warpTransitionMu.Lock()
 	d.mu.Lock()
 	d.endConnectLocked()
 	d.mu.Unlock()
+	warpTransitionMu.Unlock()
 }
 
+// endConnectLocked requires warpTransitionMu followed by d.mu.
 func (d *Daemon) endConnectLocked() {
-	if d.connectAttempt != nil {
-		d.connectAttempt.cancel()
+	if attempt := d.connectAttempt; attempt != nil {
+		attempt.raceGeneration.Add(1)
+		if attempt.timeout != nil {
+			attempt.timeout.Stop()
+		}
+		attempt.cancel()
 		d.connectAttempt = nil
 	}
+}
+
+// endConnectSucceededLocked ends only the retry context: the WARP race that
+// this successful wake started may finish selecting its tunnel.
+func (d *Daemon) endConnectSucceededLocked(attempt *connectAttempt) {
+	if d.connectAttempt == attempt {
+		if attempt.timeout != nil {
+			attempt.timeout.Stop()
+		}
+		attempt.cancel()
+		d.connectAttempt = nil
+	}
+}
+
+func (d *Daemon) cancelConnectAttempt(attempt *connectAttempt) {
+	warpTransitionMu.Lock()
+	d.mu.Lock()
+	if d.connectAttempt == attempt {
+		d.endConnectLocked()
+	}
+	d.mu.Unlock()
+	warpTransitionMu.Unlock()
 }
 
 // retryConnect drives the same wake path as client traffic. It respects
@@ -124,11 +212,11 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 func (d *Daemon) watchConnect(attempt *connectAttempt) {
 	select {
 	case <-d.stop:
-		attempt.cancel()
+		d.cancelConnectAttempt(attempt)
 		return
 	case <-attempt.ctx.Done():
 	}
-	if attempt.ctx.Err() != context.DeadlineExceeded {
+	if !attempt.timedOut.Load() {
 		return
 	}
 	// A still-running call has no confirmed cause. Use a neutral final
@@ -172,14 +260,17 @@ func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt
 }
 
 func (d *Daemon) failConnect(attempt *connectAttempt, reason string) {
+	warpTransitionMu.Lock()
 	d.mu.Lock()
 	if d.connectAttempt != attempt || d.off {
 		d.mu.Unlock()
+		warpTransitionMu.Unlock()
 		return
 	}
 	d.endConnectLocked()
 	d.connectFailure, d.off = reason, true
 	d.mu.Unlock()
+	warpTransitionMu.Unlock()
 	logx.Warn("connection attempts ended; the proxy is off again reason=%s", reason)
 	d.idleWarp() // as setOn(false) does: an engine with no tunnel stops, not searches on
 	d.RequestRestart()

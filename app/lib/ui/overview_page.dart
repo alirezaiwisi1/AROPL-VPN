@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../app_settings.dart';
 import '../core/android_core.dart';
 import '../core/core_controller.dart';
+import '../core/methods.dart';
 import '../core/updates.dart';
 import '../core/models.dart';
 import '../core/ports.dart';
@@ -424,6 +425,15 @@ class _DesktopHome extends StatelessWidget {
         compact: true,
       ),
     ];
+    final methods = settings.smartPanel
+        ? _MethodPanel(
+            core: core,
+            status: status,
+            palette: p,
+            accent: accent,
+            compact: true,
+          )
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -638,21 +648,40 @@ class _DesktopHome extends StatelessWidget {
           palette: p,
         ),
         // Side by side when there is room.
+        // The quick control panel goes under the location: below the
+        // row when the cards are side by side.
         LayoutBuilder(
           builder: (context, box) => box.maxWidth >= 560
-              ? IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(child: cards[0]),
-                      const SizedBox(width: 12),
-                      Expanded(child: cards[1]),
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: cards[0]),
+                          const SizedBox(width: 12),
+                          Expanded(child: cards[1]),
+                        ],
+                      ),
+                    ),
+                    if (methods != null) ...[
+                      const SizedBox(height: 12),
+                      methods,
                     ],
-                  ),
+                  ],
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [cards[0], const SizedBox(height: 12), cards[1]],
+                  children: [
+                    cards[0],
+                    if (methods != null) ...[
+                      const SizedBox(height: 12),
+                      methods,
+                    ],
+                    const SizedBox(height: 12),
+                    cards[1],
+                  ],
                 ),
         ),
       ],
@@ -723,15 +752,29 @@ class _UpstreamProxyPill extends StatelessWidget {
 /// A connection mode in [_ModeSwitch]; an empty tooltip shows none.
 typedef _Mode = ({String value, IconData icon, String label, String tooltip});
 
-/// The connection modes as one rounded track with no lines between them:
-/// the chosen mode sits on a pill that slides to the one tapped. The modes
-/// are equally wide (the widest one's width), and the whole track shrinks
-/// to fit a narrow window. A tap on the chosen mode changes nothing.
-class _ModeSwitch extends StatelessWidget {
-  const _ModeSwitch({
+/// One cell of a track ([_SwitchTrack]): its value, the icon beside its name
+/// (the panel's ways have none), the name itself, the tooltip that explains
+/// it, and whether it is on (the pill's colour).
+typedef _TrackCell = ({
+  String value,
+  IconData? icon,
+  String label,
+  String tooltip,
+  bool on,
+});
+
+/// The one rounded track the app's mode switch and its method panel share:
+/// no lines between the cells, the chosen one on a pill that slides to the
+/// one tapped. The cells are equally wide (the widest one's width), and the
+/// whole track shrinks to fit a narrow window, so no name is cut and none is
+/// wrapped over a second line. A tap on the chosen cell runs [onTapSelected]
+/// (e.g. to open its settings); a tap on another one runs [onSelected] with
+/// its value.
+class _SwitchTrack extends StatelessWidget {
+  const _SwitchTrack({
     required this.palette,
     required this.accent,
-    required this.modes,
+    required this.cells,
     required this.selected,
     required this.onSelected,
     this.onTapSelected,
@@ -739,43 +782,47 @@ class _ModeSwitch extends StatelessWidget {
 
   final _HomePalette palette;
   final Color accent;
-  final List<_Mode> modes;
+  final List<_TrackCell> cells;
+
+  /// The value of the cell the pill is on; none matches: no pill.
   final String selected;
 
   /// Null while a change is under way.
   final ValueChanged<String>? onSelected;
 
-  /// Called when the already-chosen mode is tapped (e.g. to open its settings).
+  /// Called when the already-chosen cell is tapped (e.g. to open its settings).
   final ValueChanged<String>? onTapSelected;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     final theme = Theme.of(context);
-    final n = modes.length;
-    final index = modes.indexWhere((m) => m.value == selected);
+    final n = cells.length;
+    final index = cells.indexWhere((c) => c.value == selected);
     final still = MediaQuery.of(context).disableAnimations;
     final onSelected = this.onSelected;
-    Widget option(_Mode m) {
-      final chosen = m.value == selected;
+    Widget option(_TrackCell c) {
+      final chosen = c.on;
       final color = chosen ? p.text : p.muted;
       Widget child = InkWell(
         customBorder: const StadiumBorder(),
         onTap: onSelected == null
             ? null
             : chosen
-            ? (onTapSelected != null ? () => onTapSelected!(m.value) : null)
-            : () => onSelected(m.value),
+            ? (onTapSelected != null ? () => onTapSelected!(c.value) : null)
+            : () => onSelected(c.value),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(m.icon, size: 18, color: color),
-              const SizedBox(width: 8),
+              if (c.icon != null) ...[
+                Icon(c.icon, size: 18, color: color),
+                const SizedBox(width: 8),
+              ],
               Text(
-                m.label,
+                c.label,
                 maxLines: 1,
                 softWrap: false,
                 style: theme.textTheme.labelLarge?.copyWith(
@@ -787,8 +834,8 @@ class _ModeSwitch extends StatelessWidget {
           ),
         ),
       );
-      if (m.tooltip.isNotEmpty) {
-        child = Tooltip(message: m.tooltip, child: child);
+      if (c.tooltip.isNotEmpty) {
+        child = Tooltip(message: c.tooltip, child: child);
       }
       return Semantics(
         button: true,
@@ -810,9 +857,9 @@ class _ModeSwitch extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.all(4),
-            // The row is as wide as its widest mode times their number
-            // (each mode Expanded under IntrinsicWidth), so the pill is one
-            // mode wide wherever it is.
+            // The row is as wide as its widest cell times their number
+            // (each cell Expanded under IntrinsicWidth), so the pill is one
+            // cell wide wherever it is.
             child: IntrinsicWidth(
               child: Stack(
                 children: [
@@ -843,8 +890,8 @@ class _ModeSwitch extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // A line between two modes, so each reads as a button of
-                  // its own; none beside the pill, which marks its mode.
+                  // A line between two cells, so each reads as a button of
+                  // its own; none beside the pill, which marks its cell.
                   Positioned.fill(
                     child: IgnorePointer(
                       child: Row(
@@ -885,7 +932,7 @@ class _ModeSwitch extends StatelessWidget {
                     type: MaterialType.transparency,
                     child: Row(
                       children: [
-                        for (final m in modes) Expanded(child: option(m)),
+                        for (final c in cells) Expanded(child: option(c)),
                       ],
                     ),
                   ),
@@ -897,6 +944,49 @@ class _ModeSwitch extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The app's modes in the shared [_SwitchTrack]: the chosen mode on the pill,
+/// a tap on another one choosing it.
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({
+    required this.palette,
+    required this.accent,
+    required this.modes,
+    required this.selected,
+    required this.onSelected,
+    this.onTapSelected,
+  });
+
+  final _HomePalette palette;
+  final Color accent;
+  final List<_Mode> modes;
+  final String selected;
+
+  /// Null while a change is under way.
+  final ValueChanged<String>? onSelected;
+
+  /// Called when the already-chosen mode is tapped (e.g. to open its settings).
+  final ValueChanged<String>? onTapSelected;
+
+  @override
+  Widget build(BuildContext context) => _SwitchTrack(
+    palette: palette,
+    accent: accent,
+    selected: selected,
+    onSelected: onSelected,
+    onTapSelected: onTapSelected,
+    cells: [
+      for (final m in modes)
+        (
+          value: m.value,
+          icon: m.icon,
+          label: m.label,
+          tooltip: m.tooltip,
+          on: m.value == selected,
+        ),
+    ],
+  );
 }
 
 /// Where the traffic goes: the flag and the country, under how the
@@ -1760,14 +1850,35 @@ class _PhoneHome extends StatelessWidget {
                       ),
                     ],
                   ),
-                )
-              else ...[
+                ),
+              // The quick control panel, under the location (under the row
+              // of both cards when they are side by side).
+              if (sideBySide && settings.smartPanel) ...[
+                const SizedBox(height: 12),
+                _MethodPanel(
+                  core: core,
+                  status: status,
+                  palette: p,
+                  accent: accent,
+                  compact: true,
+                ),
+              ],
+              if (!sideBySide) ...[
                 _PlaceCard(
                   palette: p,
                   place: place,
                   accent: accent,
                   onTap: onOpenServers,
                 ),
+                if (settings.smartPanel) ...[
+                  const SizedBox(height: 12),
+                  _MethodPanel(
+                    core: core,
+                    status: status,
+                    palette: p,
+                    accent: accent,
+                  ),
+                ],
                 const SizedBox(height: 12),
                 _HomeData(status: status, palette: p, onTap: onOpenAccounts),
               ],
@@ -1779,12 +1890,236 @@ class _PhoneHome extends StatelessWidget {
   }
 }
 
+/// The quick control panel (Settings, General): the connection's ways in one
+/// row of cells, the one the settings are on in the pill _ModeSwitch has,
+/// and right under it a box of switches for that way (its transport, what
+/// goes through WARP). Both show what the status lists (CoreStatus.methods,
+/// methodOptions), in the core's order, so a way or a switch the core adds
+/// appears here by itself. A tap sets it
+/// at once (POST /api/method). On a network where another route connected
+/// last and the connection does not work now, that one is put on by itself,
+/// once and never over a pick by hand (MethodPreselection).
+class _MethodPanel extends StatefulWidget {
+  const _MethodPanel({
+    required this.core,
+    required this.status,
+    required this.palette,
+    required this.accent,
+    this.compact = false,
+  });
+
+  final CoreController core;
+  final CoreStatus status;
+  final _HomePalette palette;
+  final Color accent;
+  final bool compact;
+
+  @override
+  State<_MethodPanel> createState() => _MethodPanelState();
+}
+
+class _MethodPanelState extends State<_MethodPanel> {
+  /// For as long as the app runs: a panel built again (the home page opened
+  /// again) does not take a pick by hand back.
+  static final _preselection = MethodPreselection();
+
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _preselect();
+  }
+
+  @override
+  void didUpdateWidget(_MethodPanel old) {
+    super.didUpdateWidget(old);
+    _preselect();
+  }
+
+  void _preselect() {
+    if (_busy) return;
+    final route = _preselection.next(widget.status);
+    if (route == null) return;
+    // After this frame: a pick rebuilds the page that is being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _run(() => widget.core.setMethod(route));
+    });
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() => _busy = true);
+    await runShowingErrors(context, action);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  /// A pick by hand: the network's remembered route is not put back over
+  /// it.
+  Future<void> _pickWay(MethodChoice way) async {
+    _preselection.pickedByHand(widget.status);
+    await _run(() => widget.core.setMethod(way.id));
+  }
+
+  Future<void> _setOption(String id, bool on) async {
+    _preselection.pickedByHand(widget.status);
+    await _run(() => widget.core.setMethodOption(id, on));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final p = widget.palette;
+    final ways = widget.status.methods;
+    final options = widget.status.methodOptions;
+    final enabled = !_busy && !widget.core.switchingProxy;
+    // The panel's own names, English in every language as the mode switch's
+    // are; a way the core adds later shows its own id, so it appears here by
+    // itself. "direct" is gone: Mozilla, WARP and WireGuard say what they are.
+    const wayLabels = {
+      'auto': 'Auto',
+      'mozilla': 'Mozilla',
+      'warp-only': 'WARP',
+      'wg-only': 'WireGuard',
+    };
+    // The switches of the way the settings are on, in the core's own list
+    // (method.go): the same names Settings gives them, English everywhere.
+    const optionLabels = {
+      'h1': 'HTTP/1.1 (TLS)',
+      'h2': 'HTTP/2 (TCP)',
+      'h3': 'HTTP/3 (QUIC)',
+      'sni': 'Sni spoofing',
+      'warp-chain': 'Mozilla through WARP',
+      'warp-chain-wg': 'Mozilla through WireGuard',
+      'warp-via-mozilla': 'WARP through Mozilla',
+      'gool': 'Foreign WARP exit (gool)',
+    };
+    // What the other pages tell about the same setting, as a tooltip.
+    String wayHint(String id) => switch (id) {
+      'auto' => l.warpModeAutoHint,
+      'mozilla' => l.methodMozillaDirectHint,
+      'warp-only' => l.warpModeOnlyHint,
+      'wg-only' => l.methodWgOnlyHint,
+      _ => '',
+    };
+    String optionHint(String id) => switch (id) {
+      'sni' => l.sniSpoofHint,
+      'warp-chain' => l.warpPathDirectHint,
+      'warp-chain-wg' => l.wireGuardHint,
+      'warp-via-mozilla' => l.warpPathMozillaHint,
+      'gool' => l.warpGoolHint,
+      _ => '',
+    };
+    Widget option(MethodChoice o) {
+      final hint = optionHint(o.id);
+      final row = Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(2, 1, 0, 1),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    optionLabels[o.id] ?? o.id,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(color: p.text),
+                  ),
+                  if (o.idle)
+                    Text(
+                      l.optionIdle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: p.muted,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Switch(
+              value: o.on,
+              onChanged: enabled ? (on) => _setOption(o.id, on) : null,
+            ),
+          ],
+        ),
+      );
+      return hint.isEmpty ? row : Tooltip(message: hint, child: row);
+    }
+
+    // The ways in the same track the mode switch uses, in the core's order:
+    // one tap picks the way and connects it (POST /api/method). A tap on the
+    // way already on changes nothing: it is connected already.
+    final track = _SwitchTrack(
+      palette: p,
+      accent: widget.accent,
+      selected: widget.status.method,
+      cells: [
+        for (final w in ways)
+          (
+            value: w.id,
+            icon: null,
+            label: wayLabels[w.id] ?? w.id,
+            tooltip: wayHint(w.id),
+            on: w.on,
+          ),
+      ],
+      onSelected: enabled
+          ? (id) => _pickWay(ways.firstWhere((w) => w.id == id))
+          : null,
+    );
+    // The box under the row: the same surface as the track, no room wasted
+    // around it, and no box at all for the way whose list is empty
+    // (WireGuard).
+    Widget box(Widget child) => Material(
+      color: p.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: p.cardBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: AnimatedOpacity(
+        opacity: enabled ? 1 : 0.6,
+        duration: const Duration(milliseconds: 150),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 2, 4, 2),
+          child: child,
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        track,
+        if (options.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          box(
+            Material(
+              type: MaterialType.transparency,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [for (final o in options) option(o)],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// The home screen's Telegram call switch: on is "always through WARP"
 /// (WARP alone when Mozilla does not answer through it), off is Automatic.
 /// Telegram's WARP rules and its call UDP apply only while WARP carries,
 /// which Automatic's fallback to WARP does too: the switch shows that as on
 /// (CoreStatus.telegramCallsOn) without saving anything, so the connection
 /// is left as it is.
+@visibleForTesting
+void setTelegramCallsWarpPath(Map<String, Object?> network, bool enabled) {
+  // Calls use the WARP-through-Mozilla path confirmed to work on this network.
+  if (enabled) network['warp_path'] = 'mozilla';
+}
+
 class _TelegramCallMode extends StatefulWidget {
   const _TelegramCallMode({
     required this.core,
@@ -1838,6 +2173,7 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
           network['warp_enabled'] = true;
           network['warp_always'] = enabled;
           network['warp_only'] = false;
+          setTelegramCallsWarpPath(network, enabled);
         }
       }),
     );
@@ -1907,16 +2243,19 @@ class _TelegramCallModeState extends State<_TelegramCallMode> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    explanation,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: p.muted.withValues(alpha: 0.82),
-                      fontSize: 10,
+                  // On, the line above says it all: one description.
+                  if (!enabled) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      explanation,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: p.muted.withValues(alpha: 0.82),
+                        fontSize: 10,
+                      ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -3174,16 +3513,19 @@ class _BatteryNoticeState extends State<_BatteryNotice> {
       return;
     }
     _opened = true;
-    AndroidCore.batteryPrompt(action).then((opened) {
-      // A phone with neither of Android's screens (screen=none) keeps the
-      // card: nothing was asked, and its close button still hides it.
-      _opened = opened;
-      if (!opened) return;
-      widget.settings.update(batteryPromptDone: true);
-      if (mounted) setState(() {});
-    }, onError: (_) {
-      _opened = false;
-    });
+    AndroidCore.batteryPrompt(action).then(
+      (opened) {
+        // A phone with neither of Android's screens (screen=none) keeps the
+        // card: nothing was asked, and its close button still hides it.
+        _opened = opened;
+        if (!opened) return;
+        widget.settings.update(batteryPromptDone: true);
+        if (mounted) setState(() {});
+      },
+      onError: (_) {
+        _opened = false;
+      },
+    );
   }
 
   @override

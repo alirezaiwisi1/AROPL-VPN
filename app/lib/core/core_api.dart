@@ -249,10 +249,24 @@ class CoreApi {
 
   Future<void> clearWarpLog() => _json('POST', '/api/warp/clear', const {});
 
-  /// Sends one request through WARP, starting it for the test if needed.
-  Future<WarpTest> warpTest() async => WarpTest.fromJson(
-    await _json('POST', '/api/warp/test', const {}, _slowest),
+  /// Sends one request through WARP, starting it for the test if needed;
+  /// [protocol] `wg` tests WireGuard, however WARP runs now.
+  Future<WarpTest> warpTest({String protocol = ''}) async => WarpTest.fromJson(
+    await _json('POST', '/api/warp/test', {
+      if (protocol.isNotEmpty) 'protocol': protocol,
+    }, _slowest),
   );
+
+  /// Sets the quick control panel's way, or a whole route
+  /// (`auto+h3`), (`POST /api/method`); the core restarts the
+  /// proxy on it.
+  Future<void> setMethod(String method) =>
+      _json('POST', '/api/method', {'method': method}, _slow);
+
+  /// Turns one of the box's switches under the panel on or off, for the
+  /// way the settings are on (`POST /api/method`).
+  Future<void> setMethodOption(String option, bool on) =>
+      _json('POST', '/api/method', {'option': option, 'on': on}, _slow);
 
   /// Measures the delay again; [status] shows it.
   Future<void> delay() => _json('POST', '/api/delay', const {}, _slow);
@@ -337,16 +351,27 @@ class CoreApi {
 
   /// The core's config.json as raw JSON, so a save keeps every field the
   /// app does not know.
-  Future<Map<String, Object?>> settings() async {
+  Future<Map<String, Object?>> settings() async => (await settingsAt()).config;
+
+  /// [settings] with the revision they were read at, for [saveSettings]: a
+  /// save on an older revision is refused (409), so it cannot put back what
+  /// a change made meanwhile (a way picked in the panel) changed.
+  Future<({Map<String, Object?> config, int? revision})> settingsAt() async {
     final view = await _json('GET', '/api/settings');
     return switch (view['config']) {
-      final Map<String, Object?> c => c,
+      final Map<String, Object?> c => (
+        config: c,
+        revision: switch (view['revision']) {
+          final int r => r,
+          _ => null,
+        },
+      ),
       _ => throw const CoreApiException(500, 'settings without config'),
     };
   }
 
-  Future<void> saveSettings(Map<String, Object?> config) =>
-      _json('PUT', '/api/settings', {'config': config});
+  Future<void> saveSettings(Map<String, Object?> config, {int? revision}) =>
+      _json('PUT', '/api/settings', {'config': config, 'revision': ?revision});
 
   /// Puts the connection's settings back at their defaults; the location,
   /// the routing, and the accounts stay.

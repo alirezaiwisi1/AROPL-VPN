@@ -20,6 +20,13 @@ func (fixtureTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, http.ErrNotSupported
 }
 
+func TestTLSDecoyConfigCarriesManualTTL(t *testing.T) {
+	got := tlsDecoyConfig(config.Network{SNISpoof: true, SNISpoofTTL: 64})
+	if !got.On || got.TTL != 64 {
+		t.Fatalf("tlsdecoy config = %+v, want On and TTL 64", got)
+	}
+}
+
 // The relay setting installs its transport and takes away only that one:
 // a transport set by someone else (a test's fixture) stays when no relay
 // is configured.

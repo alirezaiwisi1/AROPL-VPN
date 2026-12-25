@@ -15,6 +15,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
+	"github.com/armanlife/arman-vpn-client/core/internal/tlsdecoy"
 )
 
 var (
@@ -149,7 +150,7 @@ func handshakeAt(ctx context.Context, proxyHost, at, name string, shake func(con
 	if err != nil {
 		return nil, nil, err
 	}
-	raw := newWatchedConn(hellosplit.Wrap(dialed))
+	raw := newWatchedConn(helloWrap(ctx, dialed, name))
 	raw.throughUpstream = resolver.ThroughUpstream(ctx)
 	conn, err := shake(ctx, raw, name)
 	if err != nil {
@@ -160,6 +161,20 @@ func handshakeAt(ctx context.Context, proxyHost, at, name string, shake func(con
 		return nil, nil, &upstreamHandshakeError{err}
 	}
 	return conn, raw, nil
+}
+
+// helloWrap is dialed set to send its ClientHello for name: after a decoy
+// when SNI spoofing is on, else split as network.hello_split says. The
+// decoy needs the hello whole in one write, so the two never go together.
+// Through an upstream proxy the network sees the connection to the proxy,
+// not this one, so no decoy goes out on it.
+func helloWrap(ctx context.Context, dialed net.Conn, name string) net.Conn {
+	if !resolver.ThroughUpstream(ctx) {
+		if c := tlsdecoy.Wrap(dialed, name); c != nil {
+			return c
+		}
+	}
+	return hellosplit.Wrap(dialed)
 }
 
 // dialUpstreamTLS connects to proxyHost and completes TLS with proxyURL's name,

@@ -261,6 +261,21 @@ func NetworkChanged(connected bool) {
 	netstate.Report(connected)
 }
 
+// SetNetworkIdentity names the network Android reported last
+// (NetworkChanged) by its kind ("wifi", "cellular", "ethernet") and, on a
+// mobile network, its operator's MCC and MNC ("43235"): the core keeps the
+// connection method that worked there by it. Empty when Android gives none.
+func SetNetworkIdentity(kind, operator string) {
+	switch {
+	case kind == "":
+		netstate.SetIdentity("")
+	case operator == "":
+		netstate.SetIdentity(kind)
+	default:
+		netstate.SetIdentity(kind + ":" + operator)
+	}
+}
+
 // LastError is why the core last stopped by itself, or "".
 func LastError() string {
 	mu.Lock()

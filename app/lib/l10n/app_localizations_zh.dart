@@ -1033,6 +1033,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sectionBypass => '如果 Mozilla 被封锁';
 
   @override
+  String get warpWireGuard => 'WARP 和 WireGuard';
+
+  @override
   String get sharedRelay => '共享中继';
 
   @override
@@ -1846,15 +1849,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get warpPath => '连接路径';
 
   @override
-  String get warpOnlyWarnTitle => '仅使用 WARP？';
-
-  @override
-  String get warpOnlyWarn => '将不使用 Mozilla，所有连接都经过 WARP。确定吗？';
-
-  @override
-  String get warpOnlyConfirm => '开启';
-
-  @override
   String get failWarp => 'WARP 正在寻找连接途径。请稍候。';
 
   @override
@@ -1897,10 +1891,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get warpPathAuto => 'Automatic (race)';
 
   @override
-  String get warpPathDirect => 'Direct';
+  String get warpPathDirect => 'Mozilla through WARP';
 
   @override
-  String get warpPathMozilla => 'Through Mozilla';
+  String get warpPathMozilla => 'WARP through Mozilla';
 
   @override
   String get warpPathAutoHint =>
@@ -1942,6 +1936,65 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get batteryNoticeAllow => 'Allow';
+
+  @override
+  String get sniSpoof => 'Sni spoofing';
+
+  @override
+  String get sniSpoofHint =>
+      'Before each connection to Mozilla, a fake hello with a name your network lets through goes out first and is dropped on the way; Mozilla gets the real one. For HTTP/2 and HTTP/1.1, not through WARP.';
+
+  @override
+  String get sniSpoofName => 'Fake server name';
+
+  @override
+  String get sniSpoofNameHint => 'e.g. chatgpt.com — empty = chatgpt.com';
+
+  @override
+  String get sniSpoofNameInvalid =>
+      'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, not an IP address, without https://, a port or spaces.';
+
+  @override
+  String get wireGuard => 'WireGuard';
+
+  @override
+  String get wireGuardHint =>
+      'WARP over WireGuard (UDP) instead of MASQUE: some networks let it through where they block MASQUE. Not with the foreign WARP exit (gool).';
+
+  @override
+  String get wireGuardUse => 'Use WireGuard for WARP';
+
+  @override
+  String get wireGuardTest => 'Test WireGuard';
+
+  @override
+  String get smartPanel => 'Quick control panel';
+
+  @override
+  String get methodAuto => 'Auto';
+
+  @override
+  String get methodMozillaDirect => 'Mozilla direct';
+
+  @override
+  String get methodMozillaDirectHint =>
+      'Connects to Mozilla directly. The switches below can chain it through WARP.';
+
+  @override
+  String get methodWarpOnly => 'WARP direct';
+
+  @override
+  String get methodWgOnly => 'WireGuard direct';
+
+  @override
+  String get methodWgOnlyHint =>
+      'Mozilla is skipped and everything goes through WARP over WireGuard.';
+
+  @override
+  String get optionWarpChainWg => 'Mozilla through WireGuard';
+
+  @override
+  String get optionIdle => 'Not used while the upstream proxy is on.';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -2957,6 +3010,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get sectionBypass => '如果 Mozilla 被封鎖';
 
   @override
+  String get warpWireGuard => 'WARP 和 WireGuard';
+
+  @override
   String get sharedRelay => '共用中繼';
 
   @override
@@ -3771,15 +3827,6 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get warpPath => '連線路徑';
-
-  @override
-  String get warpOnlyWarnTitle => '僅使用 WARP？';
-
-  @override
-  String get warpOnlyWarn => '將不使用 Mozilla，所有連線都經過 WARP。確定嗎？';
-
-  @override
-  String get warpOnlyConfirm => '開啟';
 
   @override
   String get failWarp => 'WARP 正在尋找連線途徑。請稍候。';

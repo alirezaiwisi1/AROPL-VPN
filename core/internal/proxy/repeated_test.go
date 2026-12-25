@@ -171,6 +171,7 @@ func TestWaitingConnectionsAreNotLogged(t *testing.T) {
 		fmt.Errorf("waiting: %w", context.Canceled),
 		fmt.Errorf("rebuilding upstream proxy session: %w for 9s: timeout", errRebuildCoolingDown),
 		ErrNoUsableSession,
+		ErrPortNotCarried, // the WARP engine's scan through Mozilla, refused by design
 	} {
 		s.upstream = opener{err: err}
 		if _, got := s.openTarget(client, "a.com:443", fmt.Sprintf("127.0.0.1:%d", 5000+i), "socks5"); !errors.Is(got, err) {

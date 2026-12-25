@@ -116,10 +116,13 @@ class CoreController extends ChangeNotifier {
   // hold _polling forever; one that answers too late is closed.
   Future<CoreApi> _connectOnce() {
     final pending = _connect();
-    return pending.timeout(connectTimeout, onTimeout: () {
-      pending.then((api) => api.close(), onError: (Object _) {});
-      throw const CoreUnavailable(CoreProblem.starting, 'connect timed out');
-    });
+    return pending.timeout(
+      connectTimeout,
+      onTimeout: () {
+        pending.then((api) => api.close(), onError: (Object _) {});
+        throw const CoreUnavailable(CoreProblem.starting, 'connect timed out');
+      },
+    );
   }
 
   void start() {
@@ -276,13 +279,22 @@ class CoreController extends ChangeNotifier {
   /// The core's config.json as raw JSON.
   Future<Map<String, Object?>> settings() => _require().settings();
 
-  /// Changes the core's config: [edit] changes the raw JSON in place.
+  /// Changes the core's config: [edit] changes the raw JSON in place. A
+  /// change saved between the read and the save (409) is read again and
+  /// [edit] made on it, instead of saving over it.
   Future<void> editSettings(void Function(Map<String, Object?> config) edit) =>
       _act(() async {
         final api = _require();
-        final config = await api.settings();
-        edit(config);
-        await api.saveSettings(config);
+        for (var tries = 1; ; tries++) {
+          final (:config, :revision) = await api.settingsAt();
+          edit(config);
+          try {
+            await api.saveSettings(config, revision: revision);
+            return;
+          } on CoreApiException catch (e) {
+            if (e.statusCode != 409 || tries >= 3) rethrow;
+          }
+        }
       });
 
   Future<void> openFolder() => _act(() => _require().openFolder());
@@ -335,6 +347,16 @@ class CoreController extends ChangeNotifier {
       rethrow;
     }
   }
+
+  /// Chooses the connection method (CoreStatus.method); the proxy restarts
+  /// on it.
+  Future<void> setMethod(String method) =>
+      _act(() => _require().setMethod(method));
+
+  /// Turns a switch of the box under the panel on or off
+  /// (CoreStatus.methodOptions); the proxy restarts on it.
+  Future<void> setMethodOption(String option, bool on) =>
+      _act(() => _require().setMethodOption(option, on));
 
   /// Chooses the location (a country code, `fastest`, or empty for the
   /// recommended one); the proxy restarts on it.

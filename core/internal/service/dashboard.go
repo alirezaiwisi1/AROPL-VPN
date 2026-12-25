@@ -246,6 +246,7 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/locations/ping", s.handleLocationPing)
 	mux.HandleFunc("GET /api/warp", s.handleWarp)
 	mux.HandleFunc("POST /api/warp/test", s.handleWarpTest)
+	mux.HandleFunc("POST /api/method", s.handleMethod)
 	mux.HandleFunc("POST /api/warp/clear", s.handleWarpClear)
 	mux.HandleFunc("GET /api/edges", s.handleEdges)
 	mux.HandleFunc("POST /api/location", s.handleSetLocation)
@@ -521,9 +522,10 @@ func (d *Daemon) SetDashboardLogin(username, password string) (string, string, e
 	if err != nil {
 		return "", "", err
 	}
-	cfg := d.config()
-	cfg.Dashboard.Username = username
-	if _, err := d.updateSettings(cfg, &password); err != nil {
+	if _, err := d.changeSettings(func(cfg *config.Config) error {
+		cfg.Dashboard.Username = username
+		return nil
+	}, &password); err != nil {
 		return "", "", err
 	}
 	logx.Info("panel login set on this computer username=%s", username)

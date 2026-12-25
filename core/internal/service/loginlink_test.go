@@ -17,7 +17,7 @@ func TestLoginLink(t *testing.T) {
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	password := "a long password"
-	if _, err := d.updateSettings(cfg, &password); err != nil {
+	if _, err := d.updateSettings(cfg, &password, nil); err != nil {
 		t.Fatal(err)
 	}
 	srv := newDashboardServer(d)
@@ -65,7 +65,7 @@ func TestLoginLink(t *testing.T) {
 	// The password changes; the link still works.
 	cfg = d.config()
 	changed := "another long password"
-	if _, err := d.updateSettings(cfg, &changed); err != nil {
+	if _, err := d.updateSettings(cfg, &changed, nil); err != nil {
 		t.Fatal(err)
 	}
 	rec = get(link.Path, nil)

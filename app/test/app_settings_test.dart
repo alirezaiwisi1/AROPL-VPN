@@ -60,6 +60,8 @@ void main() {
     expect(s.autoConnect, isFalse);
     // The battery card has not been answered yet.
     expect(s.batteryPromptDone, isFalse);
+    // The home screen's smart control panel is the user's to turn on.
+    expect(s.smartPanel, isFalse);
   });
 
   test('saves and loads the choices', () async {
@@ -73,6 +75,7 @@ void main() {
       autostart: false,
       autoConnect: true,
       batteryPromptDone: true,
+      smartPanel: true,
     );
     // update saves in the background.
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -86,6 +89,7 @@ void main() {
     expect(again.autoConnect, isTrue);
     // Answered once, the battery card never comes back.
     expect(again.batteryPromptDone, isTrue);
+    expect(again.smartPanel, isTrue);
   });
 
   test('maps languages to routing regions', () {

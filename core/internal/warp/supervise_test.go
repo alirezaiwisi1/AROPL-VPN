@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -66,7 +67,7 @@ func superviseWay(t *testing.T, during func()) int32 {
 	e.ways.Store(&ways)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ways, 0, done)
+	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, ways, 0, done, 0, 0)
 	time.Sleep(100 * time.Millisecond)
 	during()
 	time.Sleep(time.Second) // the scan fails at 300 ms; the next way would start at once
@@ -101,14 +102,14 @@ func superviseLines(t *testing.T, before func(), d time.Duration) int {
 	e.ways.Store(&ways)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ways, 0, done)
+	go e.supervise(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, ways, 0, done, 0, 0)
 	before()
 	time.Sleep(d)
 	cancel()
 	<-done
 	n := 0
 	for _, l := range e.Info().Lines {
-		if strings.Contains(l, noGatewayLine) {
+		if isNoGateway(engineMessage(l[9:])) {
 			n++
 		}
 	}
@@ -248,23 +249,84 @@ func TestSuperviseLadderFromRemembered(t *testing.T) {
 		t.Fatalf("ladder:\n got %q\nwant %q", runs, want)
 	}
 	// Gool, off by default, swaps --masque alone.
-	if !SetGool(true) {
+	if !SetProtocol(ProtocolGool) {
 		t.Fatal("gool was on by default")
 	}
-	defer SetGool(false)
-	if a := engineArgs("127.0.0.1:1", evasion.Tunnel{}); strings.Join(a, " ") != "--gool --h2 --bind 127.0.0.1:1" {
+	defer SetProtocol(ProtocolMasque)
+	if a := engineArgs("127.0.0.1:1", evasion.Tunnel{}, Protocol()); strings.Join(a, " ") != "--gool --h2 --bind 127.0.0.1:1" {
 		t.Fatalf("gool args %q", a)
 	}
-	// Gool goes without the IPv6 way, its other ways in their places.
+	// Gool goes without the IPv6 way, its other ways in their places; a
+	// start on another protocol replaces the run on the old one.
 	if _, err := e.StartWith(dir, ""); err != nil {
 		t.Fatal(err)
 	}
+	if got := wayNames(e); got != "plain fragment sni chatgpt chatgpt-fragment" {
+		t.Fatalf("gool ways %q", got)
+	}
+	// WireGuard: no --h2, and only the ways that are not MASQUE's own.
+	SetProtocol(ProtocolWG)
+	if a := engineArgs("127.0.0.1:1", evasion.Tunnel{Args: []string{"-6"}}, Protocol()); strings.Join(a, " ") != "--wg --bind 127.0.0.1:1 -6" {
+		t.Fatalf("wg args %q", a)
+	}
+	if _, err := e.StartWith(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := wayNames(e); got != "plain ipv6" {
+		t.Fatalf("wg ways %q", got)
+	}
+}
+
+func wayNames(e *Engine) string {
 	var names []string
 	for _, w := range *e.ways.Load() {
 		names = append(names, w.Name)
 	}
-	if got := strings.Join(names, " "); got != "plain fragment sni chatgpt chatgpt-fragment" {
-		t.Fatalf("gool ways %q", got)
+	return strings.Join(names, " ")
+}
+
+// SetProtocol reports a change only, and an unknown name is MASQUE.
+func TestSetProtocol(t *testing.T) {
+	defer SetProtocol(ProtocolMasque)
+	if SetProtocol(ProtocolMasque) || SetProtocol("") {
+		t.Fatal("MASQUE, the default, was a change")
+	}
+	if !SetProtocol(ProtocolWG) || SetProtocol(ProtocolWG) || Protocol() != ProtocolWG {
+		t.Fatal("WireGuard was not set once")
+	}
+	if !SetProtocol("quic") || Protocol() != ProtocolMasque {
+		t.Fatalf("an unknown name gave %q", Protocol())
+	}
+}
+
+// Via takes MASQUE when WireGuard is chosen: the way through Mozilla
+// carries TCP alone. Probe keeps the protocol it was started with.
+func TestViaAndProbeProtocols(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetBinary(bin)
+	t.Setenv(fakeEngine, "no-gateway")
+	t.Cleanup(func() { SetBinary("") })
+	defer SetProtocol(ProtocolMasque)
+	SetProtocol(ProtocolWG)
+	via, probe := &Engine{}, &Engine{}
+	defer via.Stop()
+	defer probe.Stop()
+	if _, err := via.StartVia(t.TempDir(), "127.0.0.1:9"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := probe.StartProtocol(t.TempDir(), ProtocolGool); err != nil {
+		t.Fatal(err)
+	}
+	via.mu.Lock()
+	probe.mu.Lock()
+	vp, pp := via.proto, probe.proto
+	probe.mu.Unlock()
+	via.mu.Unlock()
+	if vp != ProtocolMasque || pp != ProtocolGool {
+		t.Fatalf("via %q probe %q", vp, pp)
 	}
 }
 
@@ -278,7 +340,7 @@ func TestRunEndsThoughAChildHoldsTheOutput(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		_, _ = (&Engine{}).run(ctx, bin, t.TempDir(), "127.0.0.1:1", evasion.Tunnel{Name: "plain"})
+		_, _ = (&Engine{}).run(ctx, bin, t.TempDir(), "127.0.0.1:1", ProtocolMasque, evasion.Tunnel{Name: "plain"}, 0, 0)
 		close(done)
 	}()
 	time.Sleep(300 * time.Millisecond)
@@ -287,5 +349,30 @@ func TestRunEndsThoughAChildHoldsTheOutput(t *testing.T) {
 	case <-done:
 	case <-time.After(engineExitWait + 3*time.Second):
 		t.Fatal("run still waits on the output a child keeps open")
+	}
+}
+
+// Probe never takes DefaultPort: a test's engine would leave Default,
+// starting beside it, to bind a port the probe already picked.
+func TestProbeLeavesTheDefaultPort(t *testing.T) {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", DefaultPort))
+	if err != nil {
+		t.Skipf("DefaultPort is taken here: %v", err)
+	}
+	_ = ln.Close()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetBinary(bin)
+	t.Setenv(fakeEngine, "no-gateway")
+	t.Cleanup(func() { SetBinary("") })
+	defer Probe.Stop()
+	addr, err := Probe.StartProtocol(t.TempDir(), ProtocolWG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addr == fmt.Sprintf("127.0.0.1:%d", DefaultPort) {
+		t.Fatalf("Probe took DefaultPort %s", addr)
 	}
 }

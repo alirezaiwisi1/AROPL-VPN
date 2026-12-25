@@ -212,8 +212,18 @@ type Daemon struct {
 	// program's system proxy, nil while this program's is in place.
 	systemProxyTaken atomic.Pointer[SystemProxyTaken]
 
-	mu  sync.Mutex
-	cfg config.Config
+	// settingsMu is held for the whole of a settings write: the settings are
+	// read, changed and saved under it, so a change made while another one
+	// runs waits for it instead of being lost. Order: settingsMu, then mu.
+	settingsMu sync.Mutex
+	mu         sync.Mutex
+	cfg        config.Config
+	// settingsRev counts the saves of the settings GET /api/settings shows
+	// (applySettings), under mu: a full save made on an older read is
+	// refused (errSettingsStale) instead of putting back what it read.
+	settingsRev uint64
+	// warpRouteRev changes when settings can change a WARP route; settingsRev also counts unrelated saves.
+	warpRouteRev uint64
 	// off keeps the proxy engine stopped (SetOn); Off sets it before Run.
 	off bool
 	// autoConnect is set while the system proxy waits for auto-connect's
@@ -475,6 +485,7 @@ func (d *Daemon) superviseEngine() {
 			d.mu.Unlock()
 			close(engineStopped)
 			engine.stop()
+			d.keepPass(engine)
 			d.noteEngineUsage(engine)
 			if stopping {
 				return
@@ -665,15 +676,14 @@ func (d *Daemon) NetworkChanged(up bool) {
 // networkChange acts on a network change, reported by the phone or seen by
 // watchNetwork.
 func (d *Daemon) networkChange(up bool) {
-	change := d.networkChanges.Add(1)
+	warpTransitionMu.Lock()
+	change := d.commitNetworkChangeLocked(up)
+	warpTransitionMu.Unlock()
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
 	d.forgetOperator() // another network: its operator is asked again
-	if !up {
-		warp.NoteNetworkLost()
-	}
 	if d.isOff() {
 		// WARP kept while the proxy is off (idleWarp) belonged to the
 		// network that is gone.
@@ -686,7 +696,7 @@ func (d *Daemon) networkChange(up bool) {
 	// transport may work again.
 	proxy.ForgetEdgeFailures()
 	resolver.Current().CloseIdle()
-	clearWarpFallback(d.config().Network)
+	d.clearWarpFallback(warpNetworkContext(context.Background(), change), d.config().Network)
 	// Another network may let Mozilla through directly again; one that
 	// needed WARP before goes through it at the next connection. Through
 	// WARP alone, WARP starts again on the new network, with the gateways
@@ -698,7 +708,7 @@ func (d *Daemon) networkChange(up bool) {
 	// to warpReadyWait before the direct try. A network that needs WARP
 	// gets it from the wake that follows a failed direct reconnect.
 	if !only && !always {
-		dropWarp(d.config().Network)
+		d.dropWarp(warpNetworkContext(context.Background(), change), d.config().Network)
 	}
 	engine := d.currentEngine()
 	if engine == nil {
@@ -732,6 +742,15 @@ func (d *Daemon) networkChange(up bool) {
 		return
 	}
 	go d.reconnectOnNewNetwork(engine, controller, change, always)
+}
+
+// commitNetworkChangeLocked invalidates wakes while warpTransitionMu is held.
+func (d *Daemon) commitNetworkChangeLocked(up bool) uint64 {
+	change := d.networkChanges.Add(1)
+	if !up {
+		warp.NoteNetworkLost()
+	}
+	return change
 }
 
 // networkWatchInterval is how often a computer's networks are read for a
@@ -791,21 +810,31 @@ var (
 // try would go to its closed port.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64, always bool) {
 	viaMozilla := false
+	wakeCtx := warpNetworkContext(context.Background(), change)
+	warpTransitionMu.Lock()
+	cfg, revision := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(wakeCtx) || always && !warpAlways(cfg.Network) {
+		warpTransitionMu.Unlock()
+		return
+	}
+	n := cfg.Network
+	if always {
+		endBesideLocked(n)
+	}
+	warpTransitionMu.Unlock()
 	if always {
 		// network.warp_path: mozilla, WARP through Mozilla at once; auto, the
 		// same where WARP got through only inside Mozilla here before (SIM),
 		// else the first connect's race from a stopped WARP (the modem):
 		// the old network's session and WARP say nothing about this one;
 		// direct, WARP starts again and Mozilla goes through it.
-		n := d.config().Network
-		endBeside(n)
 		switch {
 		case n.WarpPath == config.WarpPathMozilla:
 			viaMozilla = true
 		case warpPathAuto(n):
 			// The old network's WARP directly goes either way: kept while the
 			// session reconnects on SIM, its tunnel there was kept as SIM's way.
-			resetWarp(n, "the network changed", true)
+			d.resetWarp(warpNetworkContext(context.Background(), change), n, "the network changed", true)
 			if controller != nil && d.viaMozillaHere(context.Background()) {
 				logx.Info("network changed: WARP got through only inside Mozilla here before; reconnecting in place")
 				viaMozilla = true
@@ -818,22 +847,37 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			d.restartWarp(change)
 			if err := d.waitWarpFor(change, warpReadyWait); err != nil {
 				logx.Warn("WARP: no tunnel on the new network err=%s", logx.Err(err))
-			} else if d.networkChanges.Load() == change {
+			} else {
 				// Mozilla through WARP now: on the network before, Mozilla
 				// may have gone directly (warpActive unset).
-				warpActive.Store(true)
-				if err := configureAPIRelay(d.config().Network); err != nil {
-					logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
+				generation := warp.Default.Generation()
+				warpTransitionMu.Lock()
+				current, currentRevision := d.warpSettingsSnapshot()
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && sameWarpRoute(current.Network, n) &&
+					warpAlways(current.Network) && warp.Default.IsCurrentGeneration(generation) &&
+					warp.Default.RouteRevision() == revision && warp.Default.Ready() {
+					warpActive.Store(true)
+					if err := configureAPIRelay(current.Network); err != nil {
+						logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
+					}
+					logx.Info("WARP: tunnel on the new network; Mozilla through it")
 				}
-				logx.Info("WARP: tunnel on the new network; Mozilla through it")
+				warpTransitionMu.Unlock()
 			}
 		}
 		if viaMozilla {
 			// Mozilla directly, WARP through it once it has reconnected.
+			warpTransitionMu.Lock()
+			current, currentRevision := d.warpSettingsSnapshot()
+			if !d.warpWakeCurrentLocked(wakeCtx) || currentRevision != revision || !sameWarpRoute(current.Network, n) || !warpBesideAllowed(current.Network) {
+				warpTransitionMu.Unlock()
+				return
+			}
 			warpActive.Store(false)
-			if err := configureAPIRelay(d.config().Network); err != nil {
+			if err := configureAPIRelay(current.Network); err != nil {
 				logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
 			}
+			warpTransitionMu.Unlock()
 			always = false
 		}
 	}
@@ -852,9 +896,19 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		if err = reconnectSession(controller); err == nil {
 			logx.Info("reconnected to Mozilla on the new network")
 			if viaMozilla {
-				d.startBeside(false)
+				warpTransitionMu.Lock()
+				current, currentRevision := d.warpSettingsSnapshot()
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && sameWarpRoute(current.Network, n) && warpBesideAllowed(current.Network) {
+					d.startBesideAtLocked(false, revision)
+				}
+				warpTransitionMu.Unlock()
 			} else if !always {
-				d.warpNeededAt.Store(0) // this network lets Mozilla through
+				warpTransitionMu.Lock()
+				current, currentRevision := d.warpSettingsSnapshot()
+				if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && sameWarpRoute(current.Network, n) {
+					d.warpNeededAt.Store(0) // this network lets Mozilla through
+				}
+				warpTransitionMu.Unlock()
 			}
 			d.autoTest(engine, "network changed")
 			return
@@ -867,7 +921,12 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		// first connect that follows goes through WARP at once, as it does
 		// on a network that needed it, not directly for a second deadline.
 		if !always && warpWanted(d.config().Network) && time.Since(started) >= networkBlockedAfter {
-			d.directBlocked.Store(change + 1)
+			warpTransitionMu.Lock()
+			current, currentRevision := d.warpSettingsSnapshot()
+			if d.warpWakeCurrentLocked(wakeCtx) && currentRevision == revision && sameWarpRoute(current.Network, n) && warpWanted(current.Network) {
+				d.directBlocked.Store(change + 1)
+			}
+			warpTransitionMu.Unlock()
 			break
 		}
 	}
@@ -915,7 +974,12 @@ func (d *Daemon) waitWarpFor(change uint64, wait time.Duration) error {
 // whileNetwork is ctx, ended also once the network changes from change or
 // the daemon stops.
 func (d *Daemon) whileNetwork(ctx context.Context, change uint64) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancelContext := context.WithCancel(warpNetworkContext(ctx, change))
+	cancel := func() {
+		warpTransitionMu.Lock()
+		cancelContext()
+		warpTransitionMu.Unlock()
+	}
 	go func() {
 		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
@@ -1076,14 +1140,24 @@ func (d *Daemon) accountsChanged() error {
 	if err != nil {
 		return err
 	}
-	d.mu.Lock()
-	enabled, changed := ReconcileAccountOrder(&d.cfg, list)
-	cfg := d.cfg
-	d.mu.Unlock()
+	// The reconcile and the save are one settings write: another change
+	// landing between them would be saved over by the older copy here.
+	// The settings in memory change only once they are saved, so a failed
+	// save leaves memory and disk alike.
+	d.settingsMu.Lock()
+	cfg := d.config()
+	enabled, changed := ReconcileAccountOrder(&cfg, list)
+	var saveErr error
 	if changed {
-		if err := config.Save(d.paths.Config, cfg); err != nil {
-			return fmt.Errorf("saving account order: %w", err)
+		if saveErr = config.Save(d.paths.Config, cfg); saveErr == nil {
+			d.mu.Lock()
+			d.cfg = cfg
+			d.mu.Unlock()
 		}
+	}
+	d.settingsMu.Unlock()
+	if saveErr != nil {
+		return fmt.Errorf("saving account order: %w", saveErr)
 	}
 	if err := d.mgr.Reload(enabled); err != nil {
 		return err
@@ -1166,48 +1240,53 @@ func (d *Daemon) removeAccount(id string) error {
 }
 
 // setAccountOrder replaces the priority order; ids must name exactly the
-// stored accounts.
+// stored accounts. The check and the write are one settings write
+// (editSettings): another settings change waits for it, so the order is not
+// saved over a copy that change read before it, and it is not written over
+// by that change either. Nothing is changed when the ids do not check out.
 func (d *Daemon) setAccountOrder(ids []string) error {
-	d.mu.Lock()
-	current := make(map[string]config.AccountRef, len(d.cfg.Accounts.Order))
-	for _, ref := range d.cfg.Accounts.Order {
-		current[ref.ID] = ref
-	}
-	if len(ids) != len(current) {
-		d.mu.Unlock()
-		return errors.New("the order must list every account exactly once")
-	}
-	order := make([]config.AccountRef, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		ref, ok := current[id]
-		if !ok || seen[id] {
-			d.mu.Unlock()
+	err := d.editSettings(func(cfg *config.Config) error {
+		current := make(map[string]config.AccountRef, len(cfg.Accounts.Order))
+		for _, ref := range cfg.Accounts.Order {
+			current[ref.ID] = ref
+		}
+		if len(ids) != len(current) {
 			return errors.New("the order must list every account exactly once")
 		}
-		seen[id] = true
-		order = append(order, ref)
+		order := make([]config.AccountRef, 0, len(ids))
+		seen := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			ref, ok := current[id]
+			if !ok || seen[id] {
+				return errors.New("the order must list every account exactly once")
+			}
+			seen[id] = true
+			order = append(order, ref)
+		}
+		cfg.Accounts.Order = order
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	d.cfg.Accounts.Order = order
-	d.mu.Unlock()
 	return d.accountsChanged()
 }
 
-// setAccountEnabled takes an account in or out of rotation.
+// setAccountEnabled takes an account in or out of rotation. The edit and its
+// save are one settings write (editSettings), so a settings change landing at
+// the same time waits for it instead of saving over the older copy it read
+// before it.
 func (d *Daemon) setAccountEnabled(id string, enabled bool) error {
-	d.mu.Lock()
-	found := false
-	for i := range d.cfg.Accounts.Order {
-		if d.cfg.Accounts.Order[i].ID == id {
-			d.cfg.Accounts.Order[i].Enabled = enabled
-			found = true
+	err := d.editSettings(func(cfg *config.Config) error {
+		for i := range cfg.Accounts.Order {
+			if cfg.Accounts.Order[i].ID == id {
+				cfg.Accounts.Order[i].Enabled = enabled
+				return nil
+			}
 		}
-	}
-	d.mu.Unlock()
-	if !found {
 		return fmt.Errorf("unknown account %s", id)
-	}
-	if err := d.saveConfig(); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	return d.accountsChanged()
@@ -1268,8 +1347,28 @@ func (d *Daemon) refreshAccountUsage(id string, manual bool) error {
 	return d.store.SaveUsage(id, reading)
 }
 
-func (d *Daemon) saveConfig() error {
-	return config.Save(d.paths.Config, d.config())
+// editSettings changes the settings and saves them as one write: fn is given
+// a copy of the settings as they are, with the settings lock held, and what
+// it leaves is saved, then kept. Another settings change waits for it, so an
+// edit cannot be lost to a change landing under it and a change cannot be
+// saved over by the older copy the edit read before it. An error from fn, or
+// from the save, leaves the settings as they were, in memory as on disk.
+// It changes the account order only, which GET /api/settings does not show:
+// settingsRev stays.
+func (d *Daemon) editSettings(fn func(*config.Config) error) error {
+	d.settingsMu.Lock()
+	defer d.settingsMu.Unlock()
+	next := d.config()
+	if err := fn(&next); err != nil {
+		return err
+	}
+	if err := config.Save(d.paths.Config, next); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.cfg = next
+	d.mu.Unlock()
+	return nil
 }
 
 // settingsChange describes what an accepted settings update requires.
@@ -1278,10 +1377,51 @@ type settingsChange struct {
 	restartDashboard bool
 }
 
+// errSettingsStale refuses a full save made on settings read before
+// another save: it would put back what that save changed (a method picked
+// on the phone while the dashboard's form was open).
+var errSettingsStale = errors.New("the settings changed since they were read; read them again and make the change once more")
+
 // updateSettings validates and saves a new configuration, applies what can
 // change live, and reports what needs a restart. The account order is not
-// changed here.
-func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settingsChange, error) {
+// changed here. rev, when given, is the settingsRev next was read at.
+func (d *Daemon) updateSettings(next config.Config, newPassword *string, rev *uint64) (settingsChange, error) {
+	d.settingsMu.Lock()
+	defer d.settingsMu.Unlock()
+	if rev != nil && *rev != d.settingsRevision() {
+		return settingsChange{}, errSettingsStale
+	}
+	return d.applySettings(next, newPassword)
+}
+
+// settingsRevision is settingsRev.
+func (d *Daemon) settingsRevision() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.settingsRev
+}
+
+// changeSettings edits the settings in one step: fn is given the settings as
+// they are now, under the settings lock a save takes too, and what it gives
+// back is saved and applied as updateSettings does. Two changes at once wait
+// for one another, so neither is lost; an error from fn leaves the settings
+// as they were.
+func (d *Daemon) changeSettings(fn func(*config.Config) error, newPassword *string) (settingsChange, error) {
+	d.settingsMu.Lock()
+	defer d.settingsMu.Unlock()
+	next := d.config()
+	if err := fn(&next); err != nil {
+		return settingsChange{}, err
+	}
+	return d.applySettings(next, newPassword)
+}
+
+func proxyListenerChanged(a, b config.Proxy) bool {
+	return a.Listen != b.Listen || a.Username != b.Username || a.Password != b.Password || a.MaxConnections != b.MaxConnections || a.IdleSleep != b.IdleSleep
+}
+
+// applySettings is updateSettings's work, with the settings lock already held.
+func (d *Daemon) applySettings(next config.Config, newPassword *string) (settingsChange, error) {
 	d.mu.Lock()
 	prev := d.cfg
 	d.mu.Unlock()
@@ -1326,13 +1466,39 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	}
 	dnsChanged := !slices.Equal(next.DNS.Servers, prev.DNS.Servers) || next.DNS.FallbackToSystem != prev.DNS.FallbackToSystem
 	networkChanged := next.Network != prev.Network
+	warpRouteChanged := !sameWarpRoute(next.Network, prev.Network)
+	explicitWarpOnly := next.Network.WarpOnly && warp.Available()
 	if dnsChanged {
 		if err := configureDNS(next.DNS); err != nil {
 			return settingsChange{}, fmt.Errorf("invalid dns.servers: %w", err)
 		}
 	}
+	// Only an explicitly selected WarpOnly route makes upstream preferences
+	// dormant. A temporary fallback expires, so restart with the saved settings.
+	restartEngine := networkChanged || (next.Proxy != prev.Proxy && (!explicitWarpOnly || proxyListenerChanged(next.Proxy, prev.Proxy)))
+	transitionLocked := restartEngine
+	if transitionLocked {
+		warpTransitionMu.Lock()
+	}
+	defer func() {
+		if transitionLocked {
+			warpTransitionMu.Unlock()
+		}
+	}()
+	if restartEngine {
+		// Before the WARP engine changes under it: a wake of the engine
+		// this change replaces would see it stop ("the WARP engine is not
+		// running"), or start it on the old mode with the new protocol, and
+		// route the new engine's connections through it.
+		if e := d.currentEngine(); e != nil {
+			e.endWakesLocked()
+		}
+	}
 	if networkChanged {
 		if err := configureAPIRelay(next.Network); err != nil {
+			if restartEngine {
+				d.RequestRestart() // its wakes are ended
+			}
 			return settingsChange{}, fmt.Errorf("invalid network.api_relay: %w", err)
 		}
 	}
@@ -1344,21 +1510,43 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 		if dnsChanged {
 			_ = configureDNS(prev.DNS)
 		}
+		if restartEngine {
+			d.RequestRestart() // its wakes are ended
+		}
 		return settingsChange{}, err
 	}
 	if dnsChanged || networkChanged {
 		guardian.ClearTokenRouteCache()
 	}
+	var renewed *connectAttempt
 	d.mu.Lock()
 	d.cfg = next
+	d.settingsRev++
+	if restartEngine {
+		renewed = d.renewConnectAttemptLocked(next.Network)
+	}
+	if warpRouteChanged {
+		d.warpRouteRev++
+		warpRaceGen.Add(1)
+		warpRacing.Store(false)
+	}
 	d.mu.Unlock()
+	if warpRouteChanged {
+		// The new settings are committed; clear fallback under the same
+		// transition lock before any wake can publish the old route.
+		d.clearWarpFallbackLocked(context.Background(), next.Network)
+	}
+	if transitionLocked {
+		warpTransitionMu.Unlock()
+		transitionLocked = false
+	}
 	// Before the engine restarts on it; the location pings take it too.
 	proxy.SetUpstreamIPVersion(next.Proxy.IPVersion)
 
 	logx.Verbose.Store(next.Logging.Verbose || d.forceVerbose)
 	d.mgr.SetPolicy(accounts.Policy{ThresholdPercent: next.Accounts.SwitchThresholdPercent})
 	change := settingsChange{
-		restartEngine:    next.Proxy != prev.Proxy || next.Network != prev.Network,
+		restartEngine:    restartEngine,
 		restartDashboard: !d.privateDashboard && next.Dashboard.Listen != prev.Dashboard.Listen,
 	}
 	logx.Info("settings saved restart_proxy=%v restart_dashboard=%v", change.restartEngine, change.restartDashboard)
@@ -1376,6 +1564,9 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 			_ = removeFile(d.paths.Selection)
 		}
 		d.RequestRestart()
+	}
+	if renewed != nil {
+		d.startConnectAttempt(renewed)
 	}
 	return change, nil
 }

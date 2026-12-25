@@ -126,6 +126,16 @@ type StatusView struct {
 	// NetworkChangedAt is when the phone last reported a network change:
 	// a connection test before it says nothing about the connection now.
 	NetworkChangedAt time.Time `json:"network_changed_at,omitzero"`
+	// Method is the home panel's way the settings are set to, Route that
+	// way with the box's switches that are on (routeOf), and NetworkMethod
+	// the route that last connected on this network (method.go). Methods
+	// are the panel's ways this build has, MethodOptions the box's
+	// switches for Method: the app shows these and no others.
+	Method        string         `json:"method,omitempty"`
+	Route         string         `json:"route,omitempty"`
+	NetworkMethod string         `json:"network_method,omitempty"`
+	Methods       []methodChoice `json:"methods,omitempty"`
+	MethodOptions []methodChoice `json:"method_options,omitempty"`
 	// NoNetwork: the phone reported that no network is connected, so the
 	// app says so at once instead of waiting for a test to fail.
 	NoNetwork bool `json:"no_network,omitempty"`
@@ -204,6 +214,8 @@ func (s *dashboardServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 // screen.
 func (d *Daemon) StatusView() (StatusView, error) {
 	cfg := d.config()
+	// Read before d.mu: the network's name reads the system's routes.
+	networkMethod := workedMethod(d.paths.Methods, methodNetwork())
 	d.mu.Lock()
 	view := StatusView{State: d.state, LastTest: d.lastTest, DataDir: d.paths.Dir, Threshold: cfg.Accounts.SwitchThresholdPercent}
 	view.DNS = dnsDescription(cfg.DNS)
@@ -219,6 +231,12 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.NoNetwork = netstate.ReportedDown()
 	view.UpstreamProxy = cfg.Network.UpstreamProxyInUse()
 	view.Warp = warpStatus(cfg.Network)
+	view.Method, view.Route = methodOf(cfg), routeOf(cfg)
+	view.Methods, view.MethodOptions = methodChoices(cfg)
+	// A route an older build kept, or one this build cannot take, is none.
+	if _, ok := withRoute(cfg, networkMethod); ok {
+		view.NetworkMethod = networkMethod
+	}
 	if code := strings.ToUpper(cfg.Proxy.Country); len(code) == 2 {
 		view.SelectionName = d.countryNameLocked(code)
 	}
@@ -465,9 +483,12 @@ func (s *dashboardServer) handleSignInCancel(w http.ResponseWriter, r *http.Requ
 }
 
 type settingsView struct {
-	Config        config.Config `json:"config"`
-	LoginRequired bool          `json:"dashboard_login_required"`
-	DataDir       string        `json:"data_dir"`
+	Config config.Config `json:"config"`
+	// Revision is the settings' save count (Daemon.settingsRev), for PUT to
+	// send back: a PUT on an older one is refused with 409.
+	Revision      uint64 `json:"revision"`
+	LoginRequired bool   `json:"dashboard_login_required"`
+	DataDir       string `json:"data_dir"`
 	// ProgramDir is the program's folder (the desktop app's, when the core
 	// belongs to it).
 	ProgramDir string `json:"program_dir,omitempty"`
@@ -492,22 +513,31 @@ func (s *dashboardServer) handleTunPrograms(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *dashboardServer) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
-	cfg := s.d.config()
+	s.d.mu.Lock()
+	cfg, rev := s.d.cfg, s.d.settingsRev
+	s.d.mu.Unlock()
 	required := cfg.Dashboard.Username != "" || s.d.tokenOnly.Load()
 	cfg.Dashboard.PasswordHash = ""
 	cfg.Accounts.Order = nil
-	writeJSON(w, http.StatusOK, settingsView{Config: cfg, LoginRequired: required, DataDir: s.d.paths.Dir, ProgramDir: config.ProgramDir()})
+	writeJSON(w, http.StatusOK, settingsView{Config: cfg, Revision: rev, LoginRequired: required, DataDir: s.d.paths.Dir, ProgramDir: config.ProgramDir()})
 }
 
 func (s *dashboardServer) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Config            config.Config `json:"config"`
 		DashboardPassword *string       `json:"dashboard_password"`
+		// Revision is the one GET gave with the settings sent back; without
+		// it (an older app) the save is taken as before.
+		Revision *uint64 `json:"revision"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	change, err := s.d.updateSettings(in.Config, in.DashboardPassword)
+	change, err := s.d.updateSettings(in.Config, in.DashboardPassword, in.Revision)
+	if errors.Is(err, errSettingsStale) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -525,7 +555,10 @@ func (s *dashboardServer) handleSettingsPut(w http.ResponseWriter, r *http.Reque
 // handleSettingsReset puts the connection's settings back at their
 // defaults (config.ResetConnection) and applies them as a save does.
 func (s *dashboardServer) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
-	change, err := s.d.updateSettings(config.ResetConnection(s.d.config()), nil)
+	change, err := s.d.changeSettings(func(cfg *config.Config) error {
+		*cfg = config.ResetConnection(*cfg)
+		return nil
+	}, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -754,6 +787,29 @@ func (d *Daemon) autoTest(engine *proxyEngine, why string) {
 	d.runConnectionTest(engine, controller, why)
 }
 
+// keepTest records result, a test of engine, while engine is the one
+// running, and its public IP, which it returns. A passing one keeps, for
+// the network, the route engine runs on (what the home panel puts on there
+// next time): the settings may already be on another route, which engine
+// has not restarted on yet.
+func (d *Daemon) keepTest(engine *proxyEngine, result proxy.ConnectionTestResult) proxy.ExitProbeResult {
+	exit := result.Exit()
+	worked := ""
+	d.mu.Lock()
+	if d.engine == engine && !d.off {
+		d.lastTest = &result
+		if result.OK {
+			worked = routeOf(engine.cfg)
+		}
+		if exit.IP() != "" {
+			d.exit = &exit
+		}
+	}
+	d.mu.Unlock()
+	noteMethod(d.paths.Methods, methodNetwork(), worked)
+	return exit
+}
+
 // exitCheckTimeout and connectTimeout are config.ExitCheckTimeout and
 // config.ConnectTimeout; tests change them (0 skips the public IP check).
 var (
@@ -790,15 +846,7 @@ func (d *Daemon) runConnectionTest(engine *proxyEngine, controller *proxy.Contro
 	if !result.OK {
 		result.ErrorCode = checkedFailure(result.ErrorCode)
 	}
-	exit := result.Exit()
-	d.mu.Lock()
-	if d.engine == engine && !d.off {
-		d.lastTest = &result
-		if exit.IP() != "" {
-			d.exit = &exit
-		}
-	}
-	d.mu.Unlock()
+	exit := d.keepTest(engine, result)
 	if !result.OK {
 		logx.Warn("connection test failed reason=%s err=%s", why, result.Error)
 		return result
@@ -972,16 +1020,17 @@ func (d *Daemon) SetSystemProxy(mode string) error {
 		return errors.New("the TUN mode is not available here")
 	}
 	d.endAutoConnect()
-	cfg := d.config()
-	if cfg.SystemProxy.Mode == mode {
+	if d.config().SystemProxy.Mode == mode {
 		if mode == config.SystemProxySet {
 			d.systemProxyRetakes.Add(1)
 		}
 		return nil
 	}
 	d.systemProxyTaken.Store(nil)
-	cfg.SystemProxy.Mode = mode
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	if _, err := d.changeSettings(func(cfg *config.Config) error {
+		cfg.SystemProxy.Mode = mode
+		return nil
+	}, nil); err != nil {
 		return err
 	}
 	logx.Info("system proxy mode changed mode=%s", mode)
@@ -1006,19 +1055,24 @@ func (s *dashboardServer) handleSetLocation(w http.ResponseWriter, r *http.Reque
 
 // SetLocation stores proxy.country and restarts the engine when it changed.
 // A given-up connect's failure (connect_failure) was about the location
-// before, so another location clears it.
+// before, so another location clears it. What this call changed is decided
+// on the settings it is applied to, under the settings lock, not on a copy
+// read before them: a location another change set in the meantime counts.
 func (d *Daemon) SetLocation(country string) error {
-	prev := d.config()
-	cfg := prev
-	cfg.Proxy.Country = strings.TrimSpace(country)
-	if strings.EqualFold(cfg.Proxy.Country, serverlist.RecommendedCountryCode) {
-		cfg.Proxy.Country = ""
+	want := strings.TrimSpace(country)
+	if strings.EqualFold(want, serverlist.RecommendedCountryCode) {
+		want = ""
 	}
-	cfg.Proxy.Server = ""
-	if _, err := d.updateSettings(cfg, nil); err != nil {
+	changed := false
+	if _, err := d.changeSettings(func(cfg *config.Config) error {
+		changed = cfg.Proxy.Country != want || cfg.Proxy.Server != ""
+		cfg.Proxy.Country = want
+		cfg.Proxy.Server = ""
+		return nil
+	}, nil); err != nil {
 		return err
 	}
-	if cfg.Proxy != prev.Proxy {
+	if changed {
 		d.mu.Lock()
 		d.connectFailure = ""
 		d.mu.Unlock()

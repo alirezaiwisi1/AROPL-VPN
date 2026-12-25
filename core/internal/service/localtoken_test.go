@@ -152,7 +152,7 @@ func TestSetDashboardLogin(t *testing.T) {
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	forgotten := "forgotten password"
-	if _, err := d.updateSettings(cfg, &forgotten); err != nil {
+	if _, err := d.updateSettings(cfg, &forgotten, nil); err != nil {
 		t.Fatal(err)
 	}
 	c := newDashboardClient(t, d)

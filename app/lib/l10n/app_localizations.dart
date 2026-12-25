@@ -1965,6 +1965,12 @@ abstract class AppLocalizations {
   /// **'If Mozilla is blocked'**
   String get sectionBypass;
 
+  /// Settings: the name of the WARP section, which has the WARP box and the WireGuard box under it.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP and WireGuard'**
+  String get warpWireGuard;
+
   /// No description provided for @sharedRelay.
   ///
   /// In en, this message translates to:
@@ -3399,24 +3405,6 @@ abstract class AppLocalizations {
   /// **'WARP path'**
   String get warpPath;
 
-  /// Warning dialog title before turning WARP-only on.
-  ///
-  /// In en, this message translates to:
-  /// **'Use WARP only?'**
-  String get warpOnlyWarnTitle;
-
-  /// Warning dialog text before turning WARP-only on.
-  ///
-  /// In en, this message translates to:
-  /// **'Mozilla won\'t be used, and all connections will go through WARP. Are you sure?'**
-  String get warpOnlyWarn;
-
-  /// Warning dialog button that turns WARP-only on.
-  ///
-  /// In en, this message translates to:
-  /// **'Turn on'**
-  String get warpOnlyConfirm;
-
   /// A connection through WARP failed: WARP is not up yet, or refused it.
   ///
   /// In en, this message translates to:
@@ -3450,7 +3438,7 @@ abstract class AppLocalizations {
   /// No description provided for @warpModeAuto.
   ///
   /// In en, this message translates to:
-  /// **'Automatic'**
+  /// **'Auto'**
   String get warpModeAuto;
 
   /// No description provided for @warpModeAutoHint.
@@ -3504,13 +3492,13 @@ abstract class AppLocalizations {
   /// No description provided for @warpPathDirect.
   ///
   /// In en, this message translates to:
-  /// **'Direct'**
+  /// **'Mozilla through WARP'**
   String get warpPathDirect;
 
   /// No description provided for @warpPathMozilla.
   ///
   /// In en, this message translates to:
-  /// **'Through Mozilla'**
+  /// **'WARP through Mozilla'**
   String get warpPathMozilla;
 
   /// No description provided for @warpPathAutoHint.
@@ -3584,6 +3572,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Allow'**
   String get batteryNoticeAllow;
+
+  /// Connection settings: a box of its own. A fake ClientHello with another server name goes out before the real one on each connection to Mozilla (network.sni_spoof).
+  ///
+  /// In en, this message translates to:
+  /// **'Sni spoofing'**
+  String get sniSpoof;
+
+  /// No description provided for @sniSpoofHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Before each connection to Mozilla, a fake hello with a name your network lets through goes out first and is dropped on the way; Mozilla gets the real one. For HTTP/2 and HTTP/1.1, not through WARP.'**
+  String get sniSpoofHint;
+
+  /// No description provided for @sniSpoofName.
+  ///
+  /// In en, this message translates to:
+  /// **'Fake server name'**
+  String get sniSpoofName;
+
+  /// No description provided for @sniSpoofNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. chatgpt.com — empty = chatgpt.com'**
+  String get sniSpoofNameHint;
+
+  /// No description provided for @sniSpoofNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, not an IP address, without https://, a port or spaces.'**
+  String get sniSpoofNameInvalid;
+
+  /// WARP and WireGuard settings: the box under WARP's. WARP's engine reaches Cloudflare over WireGuard instead of MASQUE (network.warp_protocol wg).
+  ///
+  /// In en, this message translates to:
+  /// **'WireGuard'**
+  String get wireGuard;
+
+  /// No description provided for @wireGuardHint.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP over WireGuard (UDP) instead of MASQUE: some networks let it through where they block MASQUE. Not with the foreign WARP exit (gool).'**
+  String get wireGuardHint;
+
+  /// No description provided for @wireGuardUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Use WireGuard for WARP'**
+  String get wireGuardUse;
+
+  /// Button: send one request through WARP over WireGuard, as Test WARP does.
+  ///
+  /// In en, this message translates to:
+  /// **'Test WireGuard'**
+  String get wireGuardTest;
+
+  /// General settings switch: shows the quick control panel on the home screen, under the location card: the connection ways, and under them a box of switches for what goes through WARP.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick control panel'**
+  String get smartPanel;
+
+  /// Quick control panel: a way, Mozilla directly first and WARP when it does not answer (the defaults); its box picks the transport tried first and SNI spoofing. Short: one cell of four.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get methodAuto;
+
+  /// Quick control panel: a way, Mozilla reached directly (the switches in the box under it can chain it through WARP). Short: one cell of four.
+  ///
+  /// In en, this message translates to:
+  /// **'Mozilla direct'**
+  String get methodMozillaDirect;
+
+  /// No description provided for @methodMozillaDirectHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Connects to Mozilla directly. The switches below can chain it through WARP.'**
+  String get methodMozillaDirectHint;
+
+  /// Quick control panel: a way, everything through WARP over MASQUE, alone (network.warp_only) or inside Mozilla's tunnel (the box). Short: one cell of four.
+  ///
+  /// In en, this message translates to:
+  /// **'WARP direct'**
+  String get methodWarpOnly;
+
+  /// Quick control panel: a way, everything through WARP alone over WireGuard, never Mozilla. Short: one cell of four.
+  ///
+  /// In en, this message translates to:
+  /// **'WireGuard direct'**
+  String get methodWgOnly;
+
+  /// No description provided for @methodWgOnlyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Mozilla is skipped and everything goes through WARP over WireGuard.'**
+  String get methodWgOnlyHint;
+
+  /// Quick control panel, Mozilla direct's box: a switch, Mozilla reached through WARP over WireGuard from the start (network.warp_always, warp_path direct, warp_protocol wg).
+  ///
+  /// In en, this message translates to:
+  /// **'Mozilla through WireGuard'**
+  String get optionWarpChainWg;
+
+  /// Quick control panel, the box under it: under a WARP switch while the upstream proxy is on, which WARP does not go with.
+  ///
+  /// In en, this message translates to:
+  /// **'Not used while the upstream proxy is on.'**
+  String get optionIdle;
 }
 
 class _AppLocalizationsDelegate

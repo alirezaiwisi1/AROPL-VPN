@@ -30,6 +30,14 @@ type AccountPool struct {
 
 	mu    sync.Mutex
 	auths map[string]*runtimeAuth
+	// kept is the pass a stopped engine had (KeepPass), guarded by mu.
+	kept *keptPass
+}
+
+type keptPass struct {
+	endpoint string
+	auth     *runtimeAuth
+	pass     *guardian.ProxyPassInfo
 }
 
 func NewAccountPool(store *accounts.Store, mgr *accounts.Manager) *AccountPool {
@@ -84,6 +92,37 @@ func (p *AccountPool) ActiveName() string {
 		return acc.Name()
 	}
 	return ""
+}
+
+// KeepPass keeps the pass an engine stopped with, for the next engine's
+// first wake (TakePass): a settings change, such as a way picked in the
+// home panel, restarts the engine, and a new pass costs a Guardian round
+// (through a relay or WARP where Guardian is filtered) that a wake of the
+// same engine never pays (it reuses its pass).
+func (p *AccountPool) KeepPass(endpoint string, auth *runtimeAuth, pass *guardian.ProxyPassInfo) {
+	if auth == nil || pass == nil {
+		return
+	}
+	p.mu.Lock()
+	p.kept = &keptPass{endpoint: endpoint, auth: auth, pass: pass}
+	p.mu.Unlock()
+}
+
+// TakePass gives the kept pass once: when it is for endpoint and for the
+// account to use now (another one, or a pass with less than left of its
+// validity, gets a new pass from AcquirePass).
+func (p *AccountPool) TakePass(endpoint string, left time.Duration) (*runtimeAuth, *guardian.ProxyPassInfo, bool) {
+	p.mu.Lock()
+	kept := p.kept
+	p.kept = nil
+	p.mu.Unlock()
+	if kept == nil || kept.endpoint != endpoint || time.Until(kept.pass.ExpiresAt()) < left {
+		return nil, nil, false
+	}
+	if acc, err := p.mgr.Candidate(nil); err != nil || acc.ID != kept.auth.accountID {
+		return nil, nil, false
+	}
+	return kept.auth, kept.pass, true
 }
 
 // AcquirePass returns a usable ProxyPass from the active account or, when

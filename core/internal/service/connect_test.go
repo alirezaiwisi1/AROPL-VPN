@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/netcheck"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 )
@@ -40,6 +41,39 @@ func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
 	d.Connect()
 	if got := connectFailure(t, d); got != "" {
 		t.Fatalf("the old reason stays: %q", got)
+	}
+}
+
+func TestRouteChangeRenewsPendingConnectWindow(t *testing.T) {
+	withWarp(t)
+	d := newTestDaemon(t)
+	t.Cleanup(d.endConnect)
+	ctx, cancel := context.WithTimeout(context.Background(), connectWindow)
+	old := &connectAttempt{ctx: ctx, cancel: cancel}
+	d.mu.Lock()
+	d.connectAttempt = old
+	d.off = false
+	d.mu.Unlock()
+
+	method, _ := findMethod(methodWGOnly)
+	if _, err := d.changeSettings(func(cfg *config.Config) error {
+		method.set(cfg)
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if old.ctx.Err() != context.Canceled {
+		t.Fatalf("old route's attempt was not canceled: %v", old.ctx.Err())
+	}
+	d.mu.Lock()
+	next := d.connectAttempt
+	d.mu.Unlock()
+	if next == nil || next == old {
+		t.Fatal("the route change did not renew the pending connect")
+	}
+	deadline, ok := next.ctx.Deadline()
+	if !ok || time.Until(deadline) < connectWindowWarpOnly-time.Second {
+		t.Fatalf("the WARP-only route did not get its full connect window: remaining=%s", time.Until(deadline))
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/netip"
@@ -88,7 +89,12 @@ func (d *Daemon) applyRouting(cfg config.Routing) {
 		built, err := routing.New(routing.Config{Dir: d.paths.RoutingDir, Direct: cfg.Direct, Block: cfg.Block, Warp: cfg.Warp, ResolveDomains: cfg.ResolveDomains})
 		if err != nil {
 			problem = err.Error()
-			logx.Warn("routing is on but everything goes through the proxy until its lists load err=%s", problem)
+			if errors.Is(err, fs.ErrNotExist) {
+				// Turned on for the first time: the download below brings them.
+				logx.Info("routing is on; its lists are downloading, and until they load everything goes through the proxy")
+			} else {
+				logx.Warn("routing is on but everything goes through the proxy until its lists load err=%s", problem)
+			}
 		} else {
 			router = built
 			logx.Info("routing on: matching destinations go directly, the rest through Mozilla lists=%q", built.Summary)

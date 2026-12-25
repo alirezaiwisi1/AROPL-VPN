@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,94 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 	xproxy "golang.org/x/net/proxy"
 )
+
+type warpNetworkChangeKey struct{}
+type warpWakeGenerationKey struct{}
+type warpConnectAttemptKey struct{}
+type warpAttemptRaceGenerationKey struct{}
+type warpPublicationBarrierKey struct{}
+
+type warpWakeGeneration struct {
+	current *atomic.Uint64
+	value   uint64
+}
+
+type warpAttemptRaceGeneration struct {
+	current *atomic.Uint64
+	value   uint64
+}
+
+func warpNetworkContext(ctx context.Context, change uint64) context.Context {
+	return context.WithValue(ctx, warpNetworkChangeKey{}, change)
+}
+
+func warpWakeGenerationContext(ctx context.Context, current *atomic.Uint64) context.Context {
+	return context.WithValue(ctx, warpWakeGenerationKey{}, warpWakeGeneration{current: current, value: current.Load()})
+}
+
+func warpAttemptRaceContext(ctx context.Context, attempt *connectAttempt) context.Context {
+	if attempt == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, warpAttemptRaceGenerationKey{}, warpAttemptRaceGeneration{
+		current: &attempt.raceGeneration,
+		value:   attempt.raceGeneration.Load(),
+	})
+}
+
+// warpAttemptRaceSelectionContext detaches the route-scoped proof from the
+// wake while retaining the attempt token: success preserves it, timeout/cancel invalidates it.
+func warpAttemptRaceSelectionContext(ctx context.Context) context.Context {
+	selection := context.Background()
+	if race, ok := ctx.Value(warpAttemptRaceGenerationKey{}).(warpAttemptRaceGeneration); ok {
+		selection = context.WithValue(selection, warpAttemptRaceGenerationKey{}, race)
+	}
+	return selection
+}
+
+func warpPublicationBarrier(ctx context.Context) {
+	if barrier, ok := ctx.Value(warpPublicationBarrierKey{}).(func()); ok && barrier != nil {
+		barrier()
+	}
+}
+
+// warpWakeCurrentLocked requires warpTransitionMu; network changes and wake
+// stop invalidation and publication then share one order even before child
+// contexts observe cancellation.
+func (d *Daemon) warpWakeCurrentLocked(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	change, ok := ctx.Value(warpNetworkChangeKey{}).(uint64)
+	if ok && d.networkChanges.Load() != change {
+		return false
+	}
+	if wake, ok := ctx.Value(warpWakeGenerationKey{}).(warpWakeGeneration); ok {
+		if wake.current == nil || wake.current.Load() != wake.value {
+			return false
+		}
+	}
+	if race, ok := ctx.Value(warpAttemptRaceGenerationKey{}).(warpAttemptRaceGeneration); ok {
+		if race.current == nil || race.current.Load() != race.value {
+			return false
+		}
+	}
+	if attempt, ok := ctx.Value(warpConnectAttemptKey{}).(*connectAttempt); ok {
+		d.mu.Lock()
+		current := d.connectAttempt == attempt && attempt.ctx.Err() == nil
+		d.mu.Unlock()
+		if !current {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Daemon) warpWakeCurrent(ctx context.Context) bool {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	return d.warpWakeCurrentLocked(ctx)
+}
 
 // WARP as the way to Mozilla when Mozilla's servers do not answer directly
 // (network.warp_enabled, on by default). A connection is tried directly
@@ -108,6 +197,38 @@ func warpWanted(n config.Network) bool {
 	return n.WarpEnabled && n.UpstreamProxyInUse() == "" && warp.Available()
 }
 
+func warpBesideAllowed(n config.Network) bool {
+	return warpAlways(n) && (warpPathAuto(n) || n.WarpPath == config.WarpPathMozilla)
+}
+
+// warpSettingsSnapshot reads the route settings and revision as one snapshot.
+func (d *Daemon) warpSettingsSnapshot() (config.Config, uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.cfg, d.warpRouteRev
+}
+
+// sameWarpRoute compares settings that can change how WARP carries traffic.
+// API and shared relays affect control-plane requests, not the WARP route.
+func sameWarpRoute(a, b config.Network) bool {
+	if a.WarpEnabled != b.WarpEnabled || a.WarpOnly != b.WarpOnly || a.WarpAlways != b.WarpAlways ||
+		a.WarpPath != b.WarpPath || a.WarpProtocol != b.WarpProtocol || a.WarpGool != b.WarpGool ||
+		a.WarpSNI != b.WarpSNI || a.Edge != b.Edge || a.UpstreamProxyInUse() != b.UpstreamProxyInUse() {
+		return false
+	}
+	if a.UpstreamProxyInUse() == "" {
+		return true
+	}
+	return a.UpstreamProxyKind() == b.UpstreamProxyKind() &&
+		a.UpstreamProxyUsername == b.UpstreamProxyUsername && a.UpstreamProxyPassword == b.UpstreamProxyPassword
+}
+
+// warpRunCurrentLocked is called with warpTransitionMu held at publication.
+func (d *Daemon) warpRunCurrentLocked(e *warp.Engine, generation, revision uint64) (config.Config, bool) {
+	cfg, currentRevision := d.warpSettingsSnapshot()
+	return cfg, e != nil && e.IsCurrentGeneration(generation) && e.RouteRevision() == revision && currentRevision == revision
+}
+
 // warpAlways reports whether Mozilla is reached through WARP from the
 // start (network.warp_always).
 func warpAlways(n config.Network) bool { return n.WarpAlways && warpWanted(n) }
@@ -139,9 +260,19 @@ var (
 
 // expireWarpFallback lets "always through WARP" try Mozilla again once WARP
 // alone has stood in for warpFallbackRetry.
-func expireWarpFallback(n config.Network) {
-	if warpOnlyFallback.Load() && time.Since(time.Unix(0, warpOnlyFallbackAt.Load())) > warpFallbackRetry {
-		clearWarpFallback(n)
+func (d *Daemon) expireWarpFallback(ctx context.Context, n config.Network) {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	d.expireWarpFallbackLocked(ctx, n)
+}
+
+func (d *Daemon) expireWarpFallbackLocked(ctx context.Context, n config.Network) {
+	if !d.warpWakeCurrentLocked(ctx) {
+		return
+	}
+	cfg, _ := d.warpSettingsSnapshot()
+	if sameWarpRoute(cfg.Network, n) && warpOnlyFallback.Load() && time.Since(time.Unix(0, warpOnlyFallbackAt.Load())) > warpFallbackRetry {
+		d.clearWarpFallbackLocked(ctx, n)
 	}
 }
 
@@ -150,25 +281,68 @@ func expireWarpFallback(n config.Network) {
 var operatorLookAt atomic.Int64
 
 // clearWarpFallback lets "always through WARP" try Mozilla again.
-func clearWarpFallback(n config.Network) {
-	if warpOnlyFallback.Swap(false) {
-		if err := configureAPIRelay(n); err != nil {
-			logx.Warn("WARP: leaving WARP alone failed err=%s", logx.Err(err))
-		}
+func (d *Daemon) clearWarpFallback(ctx context.Context, n config.Network) {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	d.clearWarpFallbackLocked(ctx, n)
+}
+
+// clearWarpFallbackLocked requires warpTransitionMu and applies only to the
+// settings that are still current.
+func (d *Daemon) clearWarpFallbackLocked(ctx context.Context, n config.Network) {
+	if !d.warpWakeCurrentLocked(ctx) {
+		return
+	}
+	cfg, _ := d.warpSettingsSnapshot()
+	if !sameWarpRoute(cfg.Network, n) || !warpOnlyFallback.Swap(false) {
+		return
+	}
+	if !d.warpWakeCurrentLocked(ctx) {
+		warpOnlyFallback.Store(true)
+		return
+	}
+	current, _ := d.warpSettingsSnapshot()
+	if !sameWarpRoute(current.Network, n) {
+		warpOnlyFallback.Store(true)
+		return
+	}
+	if err := configureAPIRelay(current.Network); err != nil {
+		logx.Warn("WARP: leaving WARP alone failed err=%s", logx.Err(err))
 	}
 }
 
 // fallBackToWarpOnly switches "always through WARP", or Automatic once it
 // went to WARP, to WARP alone; false when it does not apply (WARP off, or
 // not up).
-func fallBackToWarpOnly(n config.Network) bool {
-	if !warpWanted(n) || !warpActive.Load() || warpOnlyFallback.Swap(true) {
+func (d *Daemon) fallBackToWarpOnly(ctx context.Context, n config.Network) bool {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	return d.fallBackToWarpOnlyLocked(ctx, n)
+}
+
+// fallBackToWarpOnlyLocked requires warpTransitionMu and validates settings
+// and cancellation again before changing the shared resolver route.
+func (d *Daemon) fallBackToWarpOnlyLocked(ctx context.Context, n config.Network) bool {
+	if !d.warpWakeCurrentLocked(ctx) {
+		return false
+	}
+	cfg, _ := d.warpSettingsSnapshot()
+	if !sameWarpRoute(cfg.Network, n) || !warpWanted(cfg.Network) || !warpActive.Load() || warpOnlyFallback.Load() {
+		return false
+	}
+	warpPublicationBarrier(ctx)
+	if warpOnlyFallback.Swap(true) {
 		return false
 	}
 	warpOnlyFallbackAt.Store(time.Now().UnixNano())
+	current, _ := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(ctx) || !sameWarpRoute(current.Network, n) {
+		warpOnlyFallback.Store(false)
+		return false
+	}
 	// In WARP alone now: done before connectWarpOnly, whose own call would
 	// otherwise see the switch and drop the WARP it has just brought up.
-	if err := configureAPIRelay(n); err != nil {
+	if err := configureAPIRelay(current.Network); err != nil {
 		logx.Warn("WARP: going to WARP alone failed err=%s", logx.Err(err))
 	}
 	return true
@@ -203,7 +377,9 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 		// while: it may be stuck in a search on a way that does not fit this
 		// network. It starts again from what worked on the network, as after
 		// a start.
-		resetWarp(n, "it has no tunnel", !warpAlways(n))
+		if err := d.resetWarpForWake(ctx, n, "it has no tunnel", !warpAlways(n)); err != nil {
+			return nil, err
+		}
 	}
 	if !warpWanted(n) || warpActive.Load() {
 		return connect(ctx)
@@ -248,7 +424,9 @@ func (d *Daemon) connectWithWarp(ctx context.Context, connect func(context.Conte
 				return c, err
 			}
 			logx.Warn("WARP: Mozilla did not connect through WARP on a network that needed it; trying directly err=%s", logx.Err(err))
-			dropWarp(n)
+			if err := d.dropWarpForWake(ctx, n); err != nil {
+				return nil, err
+			}
 		}
 		d.warpNeededAt.Store(0) // WARP broke here: try direct too
 		d.directBlocked.Store(0)
@@ -368,37 +546,93 @@ func (d *Daemon) useWarp(ctx context.Context, n config.Network, wait time.Durati
 	defer warpStarting.Store(false)
 	// startWarp would reuse WARP through Mozilla, and Mozilla would then go
 	// through WARP through Mozilla's old session.
-	endBeside(n)
-	if _, err := d.startWarp(ctx); err != nil {
+	warpTransitionMu.Lock()
+	if !d.warpWakeCurrentLocked(ctx) {
+		warpTransitionMu.Unlock()
+		return false
+	}
+	cfg, revision := d.warpSettingsSnapshot()
+	if !sameWarpRoute(cfg.Network, n) || !warpWanted(cfg.Network) {
+		warpTransitionMu.Unlock()
+		return false
+	}
+	endBesideLocked(cfg.Network)
+	warpTransitionMu.Unlock()
+	if _, err := d.startWarpAtRevision(ctx, revision); err != nil {
 		logx.Warn("WARP: %s", logx.Err(err))
 		return false
 	}
+	generation := warp.Default.Generation()
 	ready, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if err := warp.Default.WaitReady(ready); err != nil {
-		logx.Warn("WARP: the engine did not get a tunnel in time err=%s", logx.Err(err))
+		if ctx.Err() == nil {
+			logx.Warn("WARP: the engine did not get a tunnel in time err=%s", logx.Err(err))
+		}
 		return false
 	}
-	warpActive.Store(true)
-	// The settings now: they may have changed during the wait.
-	if err := configureAPIRelay(d.config().Network); err != nil {
-		logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
-		warpActive.Store(false)
+	if err := d.activateWarpForWake(ctx, n, revision, generation); err != nil {
+		if ctx.Err() == nil {
+			logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
+		}
 		return false
 	}
 	return true
 }
 
+// activateWarpForWake publishes routing only while this wake is still current.
+// Settings hold the same lock while canceling the old wake and applying routes.
+func (d *Daemon) activateWarpForWake(ctx context.Context, n config.Network, revision, generation uint64) error {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	if !d.warpWakeCurrentLocked(ctx) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("WARP wake network changed before activation")
+	}
+	cfg, currentRevision := d.warpSettingsSnapshot()
+	if !sameWarpRoute(cfg.Network, n) || currentRevision != revision || !warpWanted(cfg.Network) ||
+		!warp.Default.IsCurrentGeneration(generation) || warp.Default.RouteRevision() != revision {
+		return errors.New("WARP settings or engine changed before activation")
+	}
+	warpActive.Store(true)
+	if err := configureAPIRelay(cfg.Network); err != nil {
+		warpActive.Store(false)
+		return err
+	}
+	return nil
+}
+
 // dropWarp sends the connections directly again and stops the engine: on
 // another network, or when WARP is turned off.
-func dropWarp(n config.Network) {
+func (d *Daemon) dropWarp(ctx context.Context, n config.Network) {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	d.dropWarpLocked(ctx, n)
+}
+
+func (d *Daemon) dropWarpLocked(ctx context.Context, n config.Network) {
+	if !d.warpWakeCurrentLocked(ctx) {
+		return
+	}
+	cfg, _ := d.warpSettingsSnapshot()
+	if !sameWarpRoute(cfg.Network, n) {
+		return
+	}
 	if !warpActive.Swap(false) {
-		endBeside(n)
-		warp.Default.Stop()
+		endBesideLocked(cfg.Network)
+		if d.warpWakeCurrentLocked(ctx) {
+			warp.Default.Stop()
+		}
 		return
 	}
 	warp.Default.Stop()
-	if err := configureAPIRelay(n); err != nil {
+	current, _ := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(ctx) || !sameWarpRoute(current.Network, n) {
+		return
+	}
+	if err := configureAPIRelay(current.Network); err != nil {
 		logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
 	}
 	logx.Info("WARP: connections go directly again")
@@ -408,8 +642,18 @@ func dropWarp(n config.Network) {
 // directly until WARP is started again (the next connection decides).
 // Without direct they keep to the stopped engine's port, and fail until
 // then: WARP or nothing.
-func resetWarp(n config.Network, why string, direct bool) {
-	if warp.Default.Address() == "" && !warpActive.Load() {
+func (d *Daemon) resetWarp(ctx context.Context, n config.Network, why string, direct bool) {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	d.resetWarpLocked(ctx, n, why, direct)
+}
+
+func (d *Daemon) resetWarpLocked(ctx context.Context, n config.Network, why string, direct bool) {
+	if !d.warpWakeCurrentLocked(ctx) {
+		return
+	}
+	cfg, _ := d.warpSettingsSnapshot()
+	if !sameWarpRoute(cfg.Network, n) || (warp.Default.Address() == "" && !warpActive.Load()) {
 		return
 	}
 	logx.Info("WARP: stopping it; %s", why)
@@ -418,9 +662,57 @@ func resetWarp(n config.Network, why string, direct bool) {
 	if !direct {
 		return
 	}
-	if err := configureAPIRelay(n); err != nil {
+	current, _ := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(ctx) || !sameWarpRoute(current.Network, n) {
+		return
+	}
+	if err := configureAPIRelay(current.Network); err != nil {
 		logx.Warn("WARP: going back to direct connections failed err=%s", logx.Err(err))
 	}
+}
+
+func (d *Daemon) resetWarpForWake(ctx context.Context, n config.Network, why string, direct bool) error {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	if !d.warpWakeCurrentLocked(ctx) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("WARP wake network changed before reset")
+	}
+	if cfg, _ := d.warpSettingsSnapshot(); !sameWarpRoute(cfg.Network, n) {
+		return errors.New("WARP settings changed before reset")
+	}
+	d.resetWarpLocked(ctx, n, why, direct)
+	if !d.warpWakeCurrentLocked(ctx) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("WARP wake network changed during reset")
+	}
+	return nil
+}
+
+func (d *Daemon) dropWarpForWake(ctx context.Context, n config.Network) error {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	if !d.warpWakeCurrentLocked(ctx) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("WARP wake network changed before drop")
+	}
+	if cfg, _ := d.warpSettingsSnapshot(); !sameWarpRoute(cfg.Network, n) {
+		return errors.New("WARP settings changed before drop")
+	}
+	d.dropWarpLocked(ctx, n)
+	if !d.warpWakeCurrentLocked(ctx) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("WARP wake network changed during drop")
+	}
+	return nil
 }
 
 // idleWarp runs when the proxy is turned off: WARP's tunnel is kept for
@@ -470,7 +762,7 @@ func (d *Daemon) endIdleWarp(gen uint64, why string) {
 		return
 	}
 	d.warpIdle.Add(1)
-	resetWarp(d.config().Network, why, true)
+	d.resetWarp(context.Background(), d.config().Network, why, true)
 }
 
 // operatorLookup is how long the operator lookup may take.
@@ -646,10 +938,45 @@ type warpTestResult struct {
 
 // handleWarpTest sends one request through the WARP engine, starting it for
 // the test when it does not run, and stopping it again afterwards when it
-// is not carrying the connections.
+// is not carrying the connections. {"protocol":"wg"} (the WireGuard test)
+// tests WireGuard however WARP runs now (testWarpProtocol); no body, or an
+// empty protocol (the WARP test), tests WARP as it runs, or over MASQUE
+// when it runs over WireGuard.
 func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Protocol string `json:"protocol"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	if in.Protocol != "" && in.Protocol != warp.ProtocolWG {
+		writeError(w, http.StatusBadRequest, "protocol must be wg or empty")
+		return
+	}
 	if !warp.Available() {
 		writeError(w, http.StatusConflict, "the WARP engine is not part of this build")
+		return
+	}
+	// What runs now: the engine beside Mozilla while there is one (WARP
+	// through Mozilla is never WireGuard; WARP directly, when it won the
+	// race, may be), else the protocol the engine runs or starts with.
+	runsWG := warp.Protocol() == warp.ProtocolWG
+	if beside() {
+		runsWG = besideEngine.Load().RunProtocol() == warp.ProtocolWG
+	}
+	if wantWG := in.Protocol == warp.ProtocolWG; wantWG != runsWG {
+		// The WireGuard test while WARP runs over MASQUE, or the WARP test
+		// while it runs over WireGuard: a test engine of its own on the
+		// protocol asked for, so the test tests that and the running one
+		// carries on.
+		proto := warp.ProtocolMasque
+		if wantWG {
+			proto = warp.ProtocolWG
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), min(warpReadyWait, warpTestWait))
+		defer cancel()
+		writeJSON(w, http.StatusOK, s.d.testWarpProtocol(ctx, proto))
 		return
 	}
 	if beside() {
@@ -669,7 +996,7 @@ func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request)
 	}
 	// The engine stays a while for another test, then goes when it does
 	// not carry the connections.
-	defer warpIdleStop()
+	defer warpIdleStop(s.d)
 	if err := warp.Default.WaitReady(ctx); err != nil {
 		writeJSON(w, http.StatusOK, warpTestResult{Error: "WARP did not connect in time"})
 		return
@@ -680,6 +1007,32 @@ func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request)
 // warpTestWait is the longest the WARP page's test takes, under the app's
 // wait for its answer.
 const warpTestWait = 2 * time.Minute
+
+// probeMu makes the tests of testWarpProtocol one at a time: they share
+// warp.Probe, which the first to end would stop under the other.
+var probeMu sync.Mutex
+
+// testWarpProtocol is the WARP test on proto with warp.Probe, an engine
+// for the test alone, stopped once it answers.
+func (d *Daemon) testWarpProtocol(ctx context.Context, proto string) warpTestResult {
+	probeMu.Lock()
+	defer probeMu.Unlock()
+	if ctx.Err() != nil {
+		// Its time ran out waiting for the test before it.
+		return warpTestResult{Error: "WARP did not connect in time"}
+	}
+	// A registration ahead of time writes the same folder.
+	d.stopWarpProvision()
+	addr, err := warp.Probe.StartProtocol(warpDir(), proto)
+	if err != nil {
+		return warpTestResult{Error: err.Error()}
+	}
+	defer warp.Probe.Stop()
+	if err := warp.Probe.WaitReady(ctx); err != nil {
+		return warpTestResult{Error: "WARP did not connect in time"}
+	}
+	return testWarp(ctx, addr)
+}
 
 // testWarp fetches Cloudflare's trace through the engine's SOCKS5 port.
 func testWarp(ctx context.Context, socks string) warpTestResult {
@@ -852,38 +1205,55 @@ func waitWarpTunnel(ctx context.Context, engine *warp.Engine, hold time.Duration
 
 // warpTestLinger is how long the engine a test started stays for the next
 // test: starting it again takes several seconds.
-const warpTestLinger = 2 * time.Minute
+var warpTestLinger = 2 * time.Minute
 
 var warpIdle struct {
-	mu    sync.Mutex
-	timer *time.Timer
+	mu         sync.Mutex
+	timer      *time.Timer
+	generation uint64 // guarded by warpTransitionMu
 }
 
 // warpIdleStop stops the engine warpTestLinger from now, unless WARP then
 // carries the connections; another call starts the wait again.
-func warpIdleStop() {
+func warpIdleStop(d *Daemon) {
+	warpTransitionMu.Lock()
+	warpIdle.generation++
+	idleGeneration := warpIdle.generation
+	engineGeneration, revision := warp.Default.Generation(), warp.Default.RouteRevision()
 	warpIdle.mu.Lock()
-	defer warpIdle.mu.Unlock()
 	if warpIdle.timer != nil {
 		warpIdle.timer.Stop()
 	}
 	warpIdle.timer = time.AfterFunc(warpTestLinger, func() {
+		warpTransitionMu.Lock()
+		defer warpTransitionMu.Unlock()
+		if warpIdle.generation != idleGeneration {
+			return
+		}
+		if _, current := d.warpRunCurrentLocked(warp.Default, engineGeneration, revision); !current {
+			return
+		}
 		// Nor while it carries the calls beside Mozilla (it won the race), or
 		// still races for them (a race lasts up to warpReadyWait).
 		if !warpActive.Load() && !warpStarting.Load() && !warpRacing.Load() && !(beside() && besideEngine.Load() == warp.Default) {
 			warp.Default.Stop()
 		}
 	})
+	warpIdle.mu.Unlock()
+	warpTransitionMu.Unlock()
 }
 
 // stopWarpIdle drops warpIdleStop's wait: the process hosts the next start
 // too (the phone), which must not lose its engine to it.
 func stopWarpIdle() {
+	warpTransitionMu.Lock()
+	warpIdle.generation++
 	warpIdle.mu.Lock()
-	defer warpIdle.mu.Unlock()
 	if warpIdle.timer != nil {
 		warpIdle.timer.Stop()
 	}
+	warpIdle.mu.Unlock()
+	warpTransitionMu.Unlock()
 }
 
 // handleWarpClear forgets the WARP engine's log lines.
@@ -897,15 +1267,36 @@ func (s *dashboardServer) handleWarpClear(w http.ResponseWriter, r *http.Request
 // network's operator by the profile (evasion.Networks.Start), which may
 // put what worked there before in front.
 func (d *Daemon) startWarp(ctx context.Context) (string, error) {
-	if addr := warp.Default.Address(); addr != "" {
-		return addr, nil
-	}
+	_, revision := d.warpSettingsSnapshot()
+	return d.startWarpAtRevision(ctx, revision)
+}
+
+func (d *Daemon) startWarpAtRevision(ctx context.Context, revision uint64) (string, error) {
 	way := evasion.NetworkMemory().Start(warpDir(), d.operator(ctx).key)
+	if err := ctx.Err(); err != nil {
+		// Its connect was given up (the mode changed): no engine for it.
+		return "", err
+	}
 	// A preparation ahead of time gives way: the engine registers by
 	// itself when it has to. Just before the start, as one may begin
 	// during the operator lookup.
 	d.stopWarpProvision()
-	return warp.Default.StartWith(warpDir(), way)
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	if !d.warpWakeCurrentLocked(ctx) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return "", errors.New("WARP wake network changed before start")
+	}
+	_, currentRevision := d.warpSettingsSnapshot()
+	if currentRevision != revision {
+		return "", errors.New("WARP settings changed before start")
+	}
+	if addr := warp.Default.Address(); addr != "" && warp.Default.RouteRevision() == revision {
+		return addr, nil
+	}
+	return warp.Default.StartWithRevision(warpDir(), way, revision)
 }
 
 // warpReady runs each time a WARP engine has a tunnel (warp.SetOnReady):
@@ -914,16 +1305,48 @@ func (d *Daemon) startWarp(ctx context.Context) (string, error) {
 // (a lost tunnel, a new network) does not stay on screen. With Mozilla
 // through WARP, only a failed test is run again. WARP through Mozilla
 // (warp.Via) is kept for the network only when it is taken (besideOn).
-func (d *Daemon) warpReady(e *warp.Engine) {
+func (d *Daemon) warpReady(e *warp.Engine, generation, revision uint64) {
+	if e == warp.Probe {
+		// A test's engine: what worked for it is not how WARP runs here.
+		return
+	}
 	if e == warp.Via {
 		// A race picks the winner itself (settleRace).
-		if !warpActive.Load() && !warpRacing.Load() && warpAlways(d.config().Network) {
-			d.besideOn(warp.Via)
+		warpTransitionMu.Lock()
+		cfg, current := d.warpRunCurrentLocked(e, generation, revision)
+		networkGeneration := d.networkChanges.Load()
+		eligible := current && warpBesideAllowed(cfg.Network) && !warpActive.Load() && !warpRacing.Load() && e.Ready()
+		warpTransitionMu.Unlock()
+		if !eligible {
+			return
 		}
+		key := d.operator(context.Background()).key
+		warpTransitionMu.Lock()
+		cfg, current = d.warpRunCurrentLocked(e, generation, revision)
+		if current && networkGeneration == d.networkChanges.Load() && warpBesideAllowed(cfg.Network) &&
+			!warpActive.Load() && !warpRacing.Load() && e.Ready() {
+			d.besideOnLocked(e, key)
+		}
+		warpTransitionMu.Unlock()
+		return
+	}
+	warpTransitionMu.Lock()
+	cfg, current := d.warpRunCurrentLocked(e, generation, revision)
+	networkGeneration := d.networkChanges.Load()
+	warpTransitionMu.Unlock()
+	if !current {
+		return
+	}
+	key := d.operator(context.Background()).key
+	warpTransitionMu.Lock()
+	cfg, current = d.warpRunCurrentLocked(e, generation, revision)
+	if !current || networkGeneration != d.networkChanges.Load() {
+		warpTransitionMu.Unlock()
 		return
 	}
 	// The network now, not the one it started on: it may have changed since.
-	evasion.NetworkMemory().Ready(warpDir(), d.operator(context.Background()).key, warp.Default.Way())
+	evasion.NetworkMemory().Ready(warpDir(), key, e.Way())
+	warpTransitionMu.Unlock()
 	if !warpActive.Load() {
 		return
 	}
@@ -931,7 +1354,7 @@ func (d *Daemon) warpReady(e *warp.Engine) {
 	if engine == nil {
 		return
 	}
-	if !warpOnly(d.config().Network) {
+	if !warpOnly(cfg.Network) {
 		d.mu.Lock()
 		failed := d.lastTest != nil && !d.lastTest.OK
 		d.mu.Unlock()
@@ -946,24 +1369,26 @@ func (d *Daemon) warpReady(e *warp.Engine) {
 // Mozilla (network.warp_only): WARP comes up, and every tunnel opens
 // through it.
 func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
-	n := d.config().Network
+	settings, revision := d.warpSettingsSnapshot()
+	n := settings.Network
 	warpStarting.Store(true)
 	defer warpStarting.Store(false)
 	if warp.Default.Address() != "" && warp.Default.NotReadyFor() > warpResetGrace {
 		// Running without a tunnel (see connectWithWarp): from the start.
-		resetWarp(n, "it has no tunnel", false)
+		if err := d.resetWarpForWake(ctx, n, "it has no tunnel", false); err != nil {
+			return nil, err
+		}
 	}
-	if _, err := d.startWarp(ctx); err != nil {
+	if _, err := d.startWarpAtRevision(ctx, revision); err != nil {
 		return nil, err
 	}
+	generation := warp.Default.Generation()
 	wait, cancel := context.WithTimeout(ctx, warpLadderWait())
 	defer cancel()
 	if err := warp.Default.WaitReady(wait); err != nil {
 		return nil, fmt.Errorf("WARP did not connect: %w", err)
 	}
-	warpActive.Store(true)
-	if err := configureAPIRelay(d.config().Network); err != nil {
-		warpActive.Store(false) // as useWarp: no controller runs on it
+	if err := d.activateWarpForWake(ctx, n, revision, generation); err != nil {
 		return nil, err
 	}
 	server := proxy.Candidate{Addr: "warp", CountryName: "WARP"}
@@ -991,19 +1416,34 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 func (d *Daemon) restartWarp(change uint64) {
 	d.warpRestart.Lock()
 	defer d.warpRestart.Unlock()
-	if d.networkChanges.Load() != change {
+	ctx := warpNetworkContext(context.Background(), change)
+	warpTransitionMu.Lock()
+	if !d.warpWakeCurrentLocked(ctx) {
+		warpTransitionMu.Unlock()
+		return
+	}
+	cfg, revision := d.warpSettingsSnapshot()
+	if !warpAlways(cfg.Network) && !warpOnly(cfg.Network) {
+		warpTransitionMu.Unlock()
 		return
 	}
 	logx.Info("WARP: starting again on the new network")
 	warp.Default.Stop()
-	ctx, cancel := context.WithTimeout(context.Background(), warpReadyWait)
-	defer cancel()
-	if _, err := d.startWarp(ctx); err != nil {
+	warpTransitionMu.Unlock()
+	if _, err := d.startWarpAtRevision(ctx, revision); err != nil {
 		logx.Warn("WARP: starting again on the new network failed err=%s", logx.Err(err))
 		return
 	}
-	n := d.config().Network
-	if err := configureAPIRelay(n); err != nil {
+	generation := warp.Default.Generation()
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	current, currentRevision := d.warpSettingsSnapshot()
+	if !d.warpWakeCurrentLocked(ctx) || currentRevision != revision ||
+		(!warpAlways(current.Network) && !warpOnly(current.Network)) ||
+		!warp.Default.IsCurrentGeneration(generation) || warp.Default.RouteRevision() != revision {
+		return
+	}
+	if err := configureAPIRelay(current.Network); err != nil {
 		logx.Warn("WARP: routing through it failed err=%s", logx.Err(err))
 	}
 }

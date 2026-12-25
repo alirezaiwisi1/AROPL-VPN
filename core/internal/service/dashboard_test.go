@@ -193,7 +193,7 @@ func TestDashboardLoginProtectsAPI(t *testing.T) {
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	password := "correct horse"
-	if _, err := d.updateSettings(cfg, &password); err != nil {
+	if _, err := d.updateSettings(cfg, &password, nil); err != nil {
 		t.Fatal(err)
 	}
 	c := newDashboardClient(t, d)
@@ -604,7 +604,7 @@ func TestDashboardSessionsLastAndEnd(t *testing.T) {
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	password := "correct horse"
-	if _, err := d.updateSettings(cfg, &password); err != nil {
+	if _, err := d.updateSettings(cfg, &password, nil); err != nil {
 		t.Fatal(err)
 	}
 	login := func(c *dashboardClient) {
@@ -647,7 +647,7 @@ func TestDashboardSessionsLastAndEnd(t *testing.T) {
 	// A new password signs everyone out.
 	login(c)
 	password = "battery staple"
-	if _, err := d.updateSettings(d.config(), &password); err != nil {
+	if _, err := d.updateSettings(d.config(), &password, nil); err != nil {
 		t.Fatal(err)
 	}
 	if status(c) != http.StatusUnauthorized {
@@ -768,7 +768,7 @@ func TestDashboardLoginChecksOneAtATime(t *testing.T) {
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	password := "correct horse"
-	if _, err := d.updateSettings(cfg, &password); err != nil {
+	if _, err := d.updateSettings(cfg, &password, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := newDashboardServer(d)
@@ -790,7 +790,7 @@ func TestDashboardSessionCookieIsSecureBehindHTTPS(t *testing.T) {
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	password := "correct horse"
-	if _, err := d.updateSettings(cfg, &password); err != nil {
+	if _, err := d.updateSettings(cfg, &password, nil); err != nil {
 		t.Fatal(err)
 	}
 	h := newDashboardServer(d).handler()
@@ -823,7 +823,7 @@ func TestDashboardLogoutKeepsNoMadeUpCookie(t *testing.T) {
 	cfg := d.config()
 	cfg.Dashboard.Username = "admin"
 	password := "correct horse"
-	if _, err := d.updateSettings(cfg, &password); err != nil {
+	if _, err := d.updateSettings(cfg, &password, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := newDashboardServer(d)

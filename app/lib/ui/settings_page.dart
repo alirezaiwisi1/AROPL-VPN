@@ -111,7 +111,7 @@ List<(String, List<SettingsEntry>)> settingsGroups(
   (
     l.sectionBypass,
     [
-      (SettingsSection.warp, Icons.cloud_outlined, l.warp),
+      (SettingsSection.warp, Icons.cloud_outlined, l.warpWireGuard),
       (SettingsSection.relay, Icons.cloud_sync_outlined, l.apiRelay),
       (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
       (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
@@ -175,6 +175,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.general, l.sectionGeneral),
   (SettingsSection.general, l.showAppModeSwitch),
   (SettingsSection.general, l.showPublicIp),
+  (SettingsSection.general, l.smartPanel),
   (SettingsSection.general, l.speedInNotification),
   (SettingsSection.general, l.startOnBoot),
   (SettingsSection.general, l.theme),
@@ -185,6 +186,8 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.connection, l.proxyLogin),
   (SettingsSection.connection, l.proxyPort),
   (SettingsSection.connection, l.sectionConnection),
+  (SettingsSection.connection, l.sniSpoof),
+  (SettingsSection.connection, l.sniSpoofName),
   (SettingsSection.connection, l.transport),
   (SettingsSection.connection, l.tunMtu),
   (SettingsSection.relay, l.apiRelay),
@@ -197,6 +200,8 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.warp, l.warpMode),
   (SettingsSection.warp, l.warpPath),
   (SettingsSection.warp, l.warpGool),
+  (SettingsSection.warp, l.wireGuard),
+  (SettingsSection.warp, l.wireGuardUse),
   (SettingsSection.routing, l.blockAds),
   (SettingsSection.routing, l.blockRules),
   (SettingsSection.routing, l.bypassApps),
@@ -483,7 +488,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         sections.any((e) => e.$1 == entry.$1) &&
                         settingOnThisPlatform(l, entry.$2) &&
                         !shown.any(
-                          (g) => g.$2.any((e) => e.$1 == entry.$1 && e.$3 == entry.$2),
+                          (g) => g.$2.any(
+                            (e) => e.$1 == entry.$1 && e.$3 == entry.$2,
+                          ),
                         ))
                       entry,
                 ];
@@ -670,6 +677,15 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: (v) => s.update(showPublicIp: v),
           ),
         ),
+        // The connection method picker on the home screen.
+        _Row(
+          icon: Icons.dashboard_customize_outlined,
+          label: l.smartPanel,
+          child: Switch(
+            value: s.smartPanel,
+            onChanged: (v) => s.update(smartPanel: v),
+          ),
+        ),
         if (Platform.isAndroid)
           _Row(
             icon: Icons.apps_rounded,
@@ -834,6 +850,12 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
+        // network.sni_spoof: a fake ClientHello before the real one. The
+        // decoy needs Linux sockets, so only Android and Linux have it.
+        if (Platform.isAndroid || Platform.isLinux) ...[
+          const SizedBox(height: 16),
+          _sniSpoof(l),
+        ],
         const SizedBox(height: 16),
         // Where apps on this device (and the network) connect.
         Panel(
@@ -918,6 +940,45 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     );
   }
+
+  /// SNI spoofing for the connections to Mozilla, with the fake name.
+  Widget _sniSpoof(AppLocalizations l) => Panel(
+    title: l.sniSpoof,
+    icon: Icons.theater_comedy_outlined,
+    trailing: Semantics(
+      label: l.sniSpoof,
+      child: Switch(
+        value: _bool(['network', 'sni_spoof']),
+        onChanged: _saving
+            ? null
+            : (on) => _save({
+                ['network', 'sni_spoof']: on,
+              }),
+      ),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l.sniSpoofHint, style: Theme.of(context).textTheme.bodyMedium),
+        const SizedBox(height: 12),
+        _TextSetting(
+          label: l.sniSpoofName,
+          hint: l.sniSpoofNameHint,
+          value: _str(['network', 'sni_spoof_name']),
+          // An IP is no server name: TLS would send none.
+          validator: (v) =>
+              v.trim().isEmpty ||
+                  (validSni(v.trim()) &&
+                      InternetAddress.tryParse(v.trim()) == null)
+              ? null
+              : l.sniSpoofNameInvalid,
+          onSave: (v) => _save({
+            ['network', 'sni_spoof_name']: v.trim(),
+          }),
+        ),
+      ],
+    ),
+  );
 
   /// Getting past a network that filters Mozilla: the user's own relay
   /// for the sign-in, accounts, and server list (network.api_relay). The
@@ -1029,7 +1090,7 @@ class _SettingsPageState extends State<SettingsPage> {
         : _bool(['network', 'warp_always'])
         ? 'always'
         : 'auto';
-    return Panel(
+    final warpPanel = Panel(
       title: l.warp,
       icon: Icons.cloud_outlined,
       child: Column(
@@ -1089,8 +1150,10 @@ class _SettingsPageState extends State<SettingsPage> {
               value: _bool(['network', 'warp_gool']),
               onChanged: _saving || !available || mode == 'off'
                   ? null
+                  // Gool's outer hop is MASQUE: it does not go with WireGuard.
                   : (on) => _save({
                       ['network', 'warp_gool']: on,
+                      if (on) ['network', 'warp_protocol']: '',
                     }),
             ),
           ),
@@ -1100,38 +1163,49 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+    // network.warp_protocol: WARP over WireGuard, with its own test.
+    final wireGuard = _str(['network', 'warp_protocol']) == 'wg';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        warpPanel,
+        const SizedBox(height: 16),
+        Panel(
+          title: l.wireGuard,
+          icon: Icons.vpn_key_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                l.wireGuardHint,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 8),
+              _Row(
+                icon: Icons.swap_horiz_rounded,
+                label: l.wireGuardUse,
+                child: Switch(
+                  value: wireGuard,
+                  onChanged: _saving || !available || mode == 'off'
+                      ? null
+                      : (on) => _save({
+                          ['network', 'warp_protocol']: on ? 'wg' : '',
+                          if (on) ['network', 'warp_gool']: false,
+                        }),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (available && mode != 'off')
+                WarpTestButton(core: _core, protocol: 'wg'),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
-  /// Saves a WARP mode; WARP alone, which leaves Mozilla out, after a
-  /// confirmation.
+  /// Saves a WARP mode.
   Future<void> _setWarpMode(String mode) async {
-    if (mode == 'only') {
-      final l = AppLocalizations.of(context);
-      // A question, not a setting: not in the settings search.
-      final question = l.warpOnlyWarnTitle;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          icon: Icon(
-            Icons.warning_amber_rounded,
-            color: Theme.of(context).colorScheme.error,
-          ),
-          title: Text(question),
-          content: Text(l.warpOnlyWarn),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(l.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(l.warpOnlyConfirm),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-    }
     await _save({
       ['network', 'warp_enabled']: mode != 'off',
       ['network', 'warp_always']: mode == 'always',
@@ -2834,9 +2908,8 @@ class _UpstreamTestCard extends StatelessWidget {
         ? l.upstreamProxyInvalid
         : l.upstreamProxyNoAnswer;
     // The protocols' own names, the same in every language.
-    final kinds = [
-      for (final k in test.kinds) k == 'http' ? 'HTTP' : 'SOCKS5',
-    ].join(' · ');
+    final kinds = [for (final k in test.kinds) k == 'http' ? 'HTTP' : 'SOCKS5']
+        .join(' · ');
     final facts = <(IconData, String)>[
       if (kinds.isNotEmpty) (Icons.lan_outlined, kinds),
       if (test.ip.isNotEmpty) (Icons.public_rounded, ltr(test.ip)),
@@ -2900,7 +2973,11 @@ class _UpstreamTestCard extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(icon, size: 14, color: scheme.onSurfaceVariant),
+                            Icon(
+                              icon,
+                              size: 14,
+                              color: scheme.onSurfaceVariant,
+                            ),
                             const SizedBox(width: 4),
                             Text(text, style: theme.textTheme.bodySmall),
                           ],

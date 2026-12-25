@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +61,35 @@ type proxyEngine struct {
 	// the first wake replaces with the real one.
 	selected        proxy.Candidate
 	selectionSource string
+	// wakes ends when the engine is being replaced (endWakes): a wake still
+	// running on it then stops before it touches what every engine shares
+	// (the WARP engine, warpActive, the resolver's route).
+	wakesOnce          sync.Once
+	wakes              context.Context
+	endWake            context.CancelFunc
+	warpWakeGeneration atomic.Uint64
+}
+
+// wakeContext is the context every wake of e runs under.
+func (e *proxyEngine) wakeContext() context.Context {
+	e.wakesOnce.Do(func() { e.wakes, e.endWake = context.WithCancel(context.Background()) })
+	return e.wakes
+}
+
+// endWakes ends e's wakes, running or to come: a settings change replaces
+// e, and changes the WARP engine before the restart stops e.
+func (e *proxyEngine) endWakes() {
+	warpTransitionMu.Lock()
+	defer warpTransitionMu.Unlock()
+	e.endWakesLocked()
+}
+
+// endWakesLocked requires warpTransitionMu so cancellation and WARP publication
+// have one order.
+func (e *proxyEngine) endWakesLocked() {
+	e.wakeContext()
+	e.warpWakeGeneration.Add(1)
+	e.endWake()
 }
 
 // selection returns the engine's location and how it was chosen.
@@ -191,11 +221,19 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 
 	listed := make(chan []serverlist.Country, 1)
 	go func() { listed <- d.refreshLocations(cfg) }()
-	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
-	cancel()
-	if err != nil {
-		return nil, err
+	// The engine before this one (a restart for a picked way) left its pass:
+	// connecting is then as quick as a wake, with no Guardian round.
+	auth, pass, kept := d.pool.TakePass(e.upstream.Guardian, passReuseLeft)
+	if kept {
+		logx.Info("reusing the Mozilla pass of the proxy before the restart proxy_pass_exp=%s", pass.ExpiresAt().Format(time.RFC3339))
+	} else {
+		passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+		var err error
+		auth, pass, err = d.pool.AcquirePass(passCtx, e.upstream.Guardian)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
 	}
 	// The pass is here: with a list from before (saved or fetched earlier)
 	// the connection need not wait for the new one, which still replaces
@@ -497,7 +535,19 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 
 // stop closes the listener and the upstream sessions; open tunnels end.
 // A wake that finishes afterwards closes its controller (runController).
+// keepPass gives the pool the pass e connected with as e stops
+// (AccountPool.KeepPass); none while a wake runs, which owns upstream.
+func (d *Daemon) keepPass(e *proxyEngine) {
+	if !e.idle.wakeMu.TryLock() {
+		return
+	}
+	endpoint, auth, pass := e.upstream.Guardian, e.upstream.Auth, e.upstream.Pass
+	e.idle.wakeMu.Unlock()
+	d.pool.KeepPass(endpoint, auth, pass)
+}
+
 func (e *proxyEngine) stop() {
+	e.endWakes()
 	if e.listener != nil {
 		_ = e.listener.Close()
 	}

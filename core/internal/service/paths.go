@@ -47,6 +47,9 @@ type DataPaths struct {
 	Usage string
 	// Edges keeps the spare edges the last scan found (edges.go).
 	Edges string
+	// Methods keeps the connection method that last connected on each
+	// network (method.go).
+	Methods string
 }
 
 // ResolveDataPaths returns the data folder (next to the executable unless
@@ -79,6 +82,7 @@ func ResolveDataPaths(override string) (DataPaths, error) {
 		ServerList: filepath.Join(dir, serverListName),
 		Usage:      filepath.Join(dir, usageFileName),
 		Edges:      filepath.Join(dir, edgesFileName),
+		Methods:    filepath.Join(dir, methodsFileName),
 	}, nil
 }
 

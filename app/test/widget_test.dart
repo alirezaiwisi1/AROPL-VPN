@@ -76,6 +76,26 @@ class FakeApi implements CoreApi {
   /// Times the app asked for set while set.
   int retakes = 0;
 
+  /// The quick control panel's route, the one remembered for the network,
+  /// and each POST /api/method (a way, a route, or `option=on`).
+  String route = '';
+  String networkMethod = '';
+  final methodCalls = <String>[];
+
+  @override
+  Future<void> setMethod(String method) async {
+    methodCalls.add(method);
+    route = method;
+    // The proxy restarts on it: not confirmed until a test passes.
+    connectPending = true;
+  }
+
+  @override
+  Future<void> setMethodOption(String option, bool on) async {
+    methodCalls.add('$option=$on');
+    connectPending = true;
+  }
+
   /// The TUN mode is offered (Windows), and the status's `tun`.
   bool tunSupported = false;
   Map<String, Object?>? tun;
@@ -140,6 +160,29 @@ class FakeApi implements CoreApi {
     if (tunSupported && tun != null) 'tun': tun,
     if (noNetwork) 'no_network': true,
     if (upstreamProxy.isNotEmpty) 'upstream_proxy': upstreamProxy,
+    if (route.isNotEmpty) ...{
+      'method': route.split('+').first,
+      'route': route,
+      'network_method': networkMethod,
+      'methods': [
+        for (final w in ['auto', 'mozilla', 'warp-only', 'wg-only'])
+          {
+            'id': w,
+            'on': w == route.split('+').first,
+            'alone': w.endsWith('-only'),
+          },
+      ],
+      // The core's box for each way (method.go, routeOptions).
+      'method_options': [
+        for (final o in switch (route.split('+').first) {
+          'auto' => ['h1', 'h2', 'h3', 'sni'],
+          'mozilla' => ['warp-chain', 'warp-chain-wg'],
+          'warp-only' => ['warp-via-mozilla', 'gool'],
+          _ => const <String>[],
+        })
+          {'id': o, 'on': route.split('+').contains(o)},
+      ],
+    },
     'proxy': recommended
         ? {
             'listen': '127.0.0.1:10810',
@@ -391,9 +434,24 @@ class FakeApi implements CoreApi {
   Future<Map<String, Object?>> settings() async =>
       jsonDecode(jsonEncode(config)) as Map<String, Object?>;
 
+  /// Counts the saves, as the core's revision does.
+  int revision = 0;
+
   @override
-  Future<void> saveSettings(Map<String, Object?> config) async =>
-      this.config = config;
+  Future<({Map<String, Object?> config, int? revision})> settingsAt() async =>
+      (config: await settings(), revision: revision);
+
+  @override
+  Future<void> saveSettings(
+    Map<String, Object?> config, {
+    int? revision,
+  }) async {
+    if (revision != null && revision != this.revision) {
+      throw const CoreApiException(409, 'the settings changed');
+    }
+    this.revision++;
+    this.config = config;
+  }
 
   String? relayTestAddress;
   Stream<RelayTestEvent> relayEvents = const Stream.empty();
@@ -463,6 +521,31 @@ Finder button(String text) => find.ancestor(
   of: find.text(text),
   matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
 );
+
+/// The quick control panel's rule for its four names: each is one unbroken
+/// line (nothing wrapped over a second one), all four share one row, and the
+/// last one's last letter is inside [width] px (a scaled-down name, never a
+/// cut or a wrapped one).
+void expectOneRow(WidgetTester tester, List<String> labels, {double? width}) {
+  final tops = <double>[];
+  var right = 0.0;
+  for (final label in labels) {
+    final text = tester.widget<Text>(find.text(label));
+    expect(text.maxLines, 1, reason: '$label may not wrap');
+    expect(text.softWrap, isFalse, reason: '$label may not wrap');
+    final rect = tester.getRect(find.text(label));
+    tops.add(rect.top);
+    right = rect.right;
+  }
+  expect(
+    tops.reduce((a, b) => a > b ? a : b) - tops.reduce((a, b) => a < b ? a : b),
+    lessThan(1.5),
+    reason: 'a name dropped to a second line or row',
+  );
+  if (width != null) {
+    expect(right, lessThanOrEqualTo(width), reason: 'the last letter is cut');
+  }
+}
 
 void main() {
   _connectingRingTests();
@@ -1029,6 +1112,173 @@ void main() {
     core.dispose();
   });
 
+  // One tap on another way connects it: the network's remembered route
+  // (the one on before the tap, not confirmed again yet) is not put back.
+  testWidgets('the quick control panel switches the way in one tap', (
+    tester,
+  ) async {
+    stillMotion(tester);
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeApi()
+      ..route = 'auto+h2'
+      ..networkMethod = 'auto+h2';
+    final core = CoreController(
+      () async => api,
+      pollInterval: const Duration(hours: 1),
+    );
+    await tester.pumpWidget(
+      VpnApp(core: core, settings: AppSettings()..smartPanel = true),
+    );
+    core.start();
+    await tester.pumpAndSettle();
+
+    // The four ways in one row, in the core's order, and Auto's box.
+    final ways = ['Auto', 'Mozilla', 'WARP', 'WireGuard'];
+    final xs = [for (final w in ways) tester.getCenter(find.text(w)).dx];
+    final ys = {for (final w in ways) tester.getCenter(find.text(w)).dy};
+    expect(xs, [...xs]..sort());
+    expect(ys, hasLength(1));
+    // English names, "direct" gone, one line each (see expectOneRow).
+    expect(find.text('Mozilla direct'), findsNothing);
+    expectOneRow(tester, ways);
+    const boxes = {
+      'auto': [
+        'HTTP/1.1 (TLS)',
+        'HTTP/2 (TCP)',
+        'HTTP/3 (QUIC)',
+        'Sni spoofing',
+      ],
+      'mozilla': ['Mozilla through WARP', 'Mozilla through WireGuard'],
+      'warp-only': ['WARP through Mozilla', 'Foreign WARP exit (gool)'],
+      'wg-only': <String>[],
+    };
+    void expectBox(String way) {
+      for (final MapEntry(:key, :value) in boxes.entries) {
+        for (final name in value) {
+          expect(find.text(name), key == way ? findsOneWidget : findsNothing);
+        }
+      }
+    }
+
+    expectBox('auto');
+    expect(find.text('Connection method'), findsNothing);
+
+    // Each way in one tap, nothing put back and nothing asked first: no
+    // question stands between a tap and its way (WARP and WireGuard too).
+    Future<void> pick(String name) async {
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      await core.refresh();
+      await tester.pumpAndSettle();
+    }
+
+    await pick('Mozilla');
+    expect(api.route, 'mozilla');
+    expectBox('mozilla');
+    await pick('WARP');
+    expect(api.route, 'warp-only');
+    expectBox('warp-only');
+    await pick('WireGuard');
+    expect(api.route, 'wg-only');
+    expectBox('wg-only');
+    await pick('Auto');
+    expect(api.route, 'auto');
+    expectBox('auto');
+    expect(api.methodCalls, ['mozilla', 'warp-only', 'wg-only', 'auto']);
+
+    // A narrow 360 px phone: the four cells still fit in one row, each name
+    // scaled down to stay one line (an overflow or a wrap fails here).
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpAndSettle();
+    expect({
+      for (final w in ways) tester.getCenter(find.text(w)).dy,
+    }, hasLength(1));
+    expectOneRow(tester, ways, width: 360);
+
+    await tester.pumpWidget(const SizedBox());
+    core.dispose();
+  });
+
+  // The same panel on a Persian phone: the names stay English (Auto,
+  // Mozilla, WARP, WireGuard), one line each in one row on a 360 px
+  // screen, and a tap still connects in one tap.
+  testWidgets('the panel keeps English names on a Persian phone', (
+    tester,
+  ) async {
+    stillMotion(tester);
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeApi()..route = 'auto+h1';
+    final core = CoreController(
+      () async => api,
+      pollInterval: const Duration(hours: 1),
+    );
+    await tester.pumpWidget(
+      VpnApp(
+        core: core,
+        settings: AppSettings()
+          ..smartPanel = true
+          ..language = 'fa',
+      ),
+    );
+    core.start();
+    await tester.pumpAndSettle();
+
+    // The app really is in Persian, and the panel's names are not.
+    expect(find.text('متصل'), findsOneWidget);
+    const ways = ['Auto', 'Mozilla', 'WARP', 'WireGuard'];
+    for (final w in ways) {
+      expect(find.text(w), findsOneWidget, reason: w);
+    }
+    expectOneRow(tester, ways, width: 360);
+    for (final translated in ['خودکار', 'موزیلا مستقیم', 'WARP مستقیم']) {
+      expect(find.text(translated), findsNothing, reason: translated);
+    }
+    // Auto's box, its switches named in English too.
+    for (final name in [
+      'HTTP/1.1 (TLS)',
+      'HTTP/2 (TCP)',
+      'HTTP/3 (QUIC)',
+      'Sni spoofing',
+    ]) {
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
+
+    // One tap on WARP alone: picked and connected in that tap, with no
+    // question first.
+    await tester.tap(find.text('WARP'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await core.refresh();
+    await tester.pumpAndSettle();
+    expect(api.methodCalls, ['warp-only']);
+    expect(find.text('WARP through Mozilla'), findsOneWidget);
+
+    // One tap on WireGuard: connected, and its box is empty (no box at all).
+    await tester.tap(find.text('WireGuard'));
+    await tester.pumpAndSettle();
+    await core.refresh();
+    await tester.pumpAndSettle();
+    expect(api.methodCalls, ['warp-only', 'wg-only']);
+    expect(find.text('WARP through Mozilla'), findsNothing);
+    expect(find.text('Foreign WARP exit (gool)'), findsNothing);
+
+    // One tap back on Auto, its box back.
+    await tester.tap(find.text('Auto'));
+    await tester.pumpAndSettle();
+    await core.refresh();
+    await tester.pumpAndSettle();
+    expect(api.methodCalls, ['warp-only', 'wg-only', 'auto']);
+    expect(find.text('HTTP/1.1 (TLS)'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    core.dispose();
+  });
+
   testWidgets(
     'Android first-run routing saves the detected country and keeps English',
     (tester) async {
@@ -1543,7 +1793,7 @@ void main() {
         'Routing',
         'DNS',
         'If Mozilla is blocked',
-        'WARP',
+        'WARP and WireGuard',
         'Relay server',
         'TLS fragmentation',
         'Upstream proxy',
@@ -1703,7 +1953,7 @@ void main() {
     expect(texts(0), 'General, General, Connection, Routing, DNS');
     expect(
       texts(1),
-      'If Mozilla is blocked, WARP, Relay server, TLS fragmentation, '
+      'If Mozilla is blocked, WARP and WireGuard, Relay server, TLS fragmentation, '
       'Upstream proxy',
     );
     expect(texts(2), 'App, Data usage, Logs, Advanced, Reset settings');
@@ -2684,6 +2934,8 @@ void main() {
     expect(find.text('Sleep when idle after'), findsOneWidget);
 
     // Changing the proxy port starts from the current one, not from "taken".
+    await tester.ensureVisible(find.text('Proxy port'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Proxy port'));
     await tester.pumpAndSettle();
     expect(find.textContaining('is taken'), findsNothing);
@@ -2695,11 +2947,13 @@ void main() {
     await tester.pumpAndSettle();
 
     // The proxy login: one form, both fields saved together.
+    await tester.ensureVisible(find.text('Proxy login'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Proxy login'));
     await tester.pumpAndSettle();
-    // Its form's Save: after the MTU's in the connection section, before
-    // the Worker's at the end of the page.
-    final save = find.widgetWithText(FilledButton, 'Save').at(1);
+    // Its form's Save: after the MTU's and the SNI spoofing name's in the
+    // connection section, before the Worker's at the end of the page.
+    final save = find.widgetWithText(FilledButton, 'Save').at(2);
     await tester.enterText(
       find.widgetWithText(TextField, 'Proxy username'),
       'user',

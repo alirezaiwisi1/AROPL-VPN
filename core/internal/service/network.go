@@ -15,12 +15,14 @@ import (
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
 	"github.com/armanlife/arman-vpn-client/core/internal/controlplane"
+	"github.com/armanlife/arman-vpn-client/core/internal/egress"
 	"github.com/armanlife/arman-vpn-client/core/internal/evasion"
 	"github.com/armanlife/arman-vpn-client/core/internal/guardian"
 	"github.com/armanlife/arman-vpn-client/core/internal/hellosplit"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/proxy"
 	"github.com/armanlife/arman-vpn-client/core/internal/resolver"
+	"github.com/armanlife/arman-vpn-client/core/internal/tlsdecoy"
 	"github.com/armanlife/arman-vpn-client/core/internal/warp"
 )
 
@@ -75,10 +77,27 @@ var lastWarpOnly, lastWarpAlways atomic.Bool
 // come from one call.
 var apiRelayMu sync.Mutex
 
+// warpTransitionMu serializes WARP wake side effects with saved route changes.
+// A canceled wake cannot publish its old route after applySettings commits.
+var warpTransitionMu sync.Mutex
+
+// warpProtocol is the protocol the WARP engine runs for n: gool when
+// network.warp_gool is on, else network.warp_protocol.
+func warpProtocol(n config.Network) string {
+	switch {
+	case n.WarpGool:
+		return warp.ProtocolGool
+	case n.WarpProtocol == config.WarpProtocolWG:
+		return warp.ProtocolWG
+	}
+	return warp.ProtocolMasque
+}
+
 func configureAPIRelay(n config.Network) error {
 	apiRelayMu.Lock()
 	defer apiRelayMu.Unlock()
 	hellosplit.Set(n.HelloSplit)
+	tlsdecoy.Set(tlsDecoyConfig(n))
 	if err := proxy.SetEdge(n.Edge); err != nil {
 		return fmt.Errorf("network.edge: %w", err)
 	}
@@ -93,9 +112,10 @@ func configureAPIRelay(n config.Network) error {
 		// at once when the direct connection does not get through.
 		warpActive.Store(false)
 	}
-	if gool, sni := warp.SetGool(n.WarpGool), evasion.SetCustomSNI(n.WarpSNI); gool || sni {
+	if proto, sni := warp.SetProtocol(warpProtocol(n)), evasion.SetCustomSNI(n.WarpSNI); proto || sni {
 		// A running engine keeps its arguments and ways: the next
-		// connection starts it again with gool or without, and with the
+		// connection starts it again on the new protocol (a MASQUE engine
+		// left running beside WireGuard would keep carrying), and with the
 		// user's server name or without.
 		warpActive.Store(false)
 		warp.Default.Stop()
@@ -105,10 +125,12 @@ func configureAPIRelay(n config.Network) error {
 		warpActive.Store(false)
 		warp.Default.Stop()
 	}
-	if !warpAlways(n) {
+	if !warpAlways(n) || warpOnly(n) || n.WarpPath == config.WarpPathDirect {
 		// WARP through Mozilla is "always"'s alone, with a tunnel or still
-		// searching for one.
+		// searching for one; never beside WARP alone, which the WARP way
+		// (warp_always kept from before) or a stand-in for Mozilla is.
 		warpBeside.Store(false)
+		besideEngine.Store(nil)
 		warp.Via.Stop()
 	}
 	proxyKind, proxyAddress, username, password, viaWarp := warpRoute(n)
@@ -213,6 +235,10 @@ func configureAPIRelay(n config.Network) error {
 	apiRelayTransport = transport
 	logx.Info("control plane API requests sent directly, and through relay=%s ech=%s when that fails", relay.Host, ech)
 	return nil
+}
+
+func tlsDecoyConfig(n config.Network) tlsdecoy.Config {
+	return tlsdecoy.Config{On: n.SNISpoof, Name: n.SNISpoofName, TTL: n.SNISpoofTTL, Control: egress.Control}
 }
 
 const (

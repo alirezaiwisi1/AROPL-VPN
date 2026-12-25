@@ -124,26 +124,104 @@ class _TickingApi implements CoreApi {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// A core whose settings a way picked in the panel changes between the
+/// app's read and its save, once: the save on the older revision is refused.
+class _PickedMeanwhileApi implements CoreApi {
+  Map<String, Object?> config = {
+    'network': <String, Object?>{'warp_always': false, 'warp_path': ''},
+  };
+  int revision = 0, saves = 0;
+  bool pickPending = true;
+
+  @override
+  Future<({Map<String, Object?> config, int? revision})> settingsAt() async {
+    final read = (
+      config: {
+        'network': Map<String, Object?>.of(
+          config['network']! as Map<String, Object?>,
+        ),
+      },
+      revision: revision,
+    );
+    if (pickPending) {
+      pickPending = false;
+      (config['network']! as Map<String, Object?>)['warp_path'] = 'mozilla';
+      revision++;
+    }
+    return read;
+  }
+
+  @override
+  Future<void> saveSettings(
+    Map<String, Object?> config, {
+    int? revision,
+  }) async {
+    saves++;
+    if (revision != this.revision) {
+      throw const CoreApiException(409, 'the settings changed');
+    }
+    this.config = config;
+    this.revision++;
+  }
+
+  @override
+  Future<CoreStatus> status() async => CoreStatus.fromJson({
+    'state': {'phase': 'off'},
+  });
+
+  @override
+  Future<AccountList> accounts() async => AccountList.fromJson({});
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
-  test('a poll that changes only the traffic redraws only the traffic', () async {
-    final api = _TickingApi();
+  // The Telegram call switch saves the whole settings it read: a way picked
+  // meanwhile must stay, its edit made on the settings read again.
+  test('a settings edit does not save over a change made meanwhile', () async {
+    final api = _PickedMeanwhileApi();
     final core = CoreController(
       () async => api,
       pollInterval: const Duration(hours: 1),
     );
-    var redraws = 0;
-    core.addListener(() => redraws++);
     await core.refresh();
-    expect(redraws, 1);
-    await core.refresh();
-    await core.refresh();
-    expect(redraws, 1);
-    expect(core.traffic.value?.up, 3);
-    api.message = 'Proxy restarting';
-    await core.refresh();
-    expect(redraws, 2);
+    await core.editSettings((config) {
+      (config['network']! as Map<String, Object?>)['warp_always'] = true;
+    });
+    expect(api.config['network'], {
+      'warp_always': true,
+      'warp_path': 'mozilla',
+    });
+    expect(api.saves, 2);
     core.dispose();
   });
+
+  test(
+    'a poll that changes only the traffic redraws only the traffic',
+    () async {
+      final api = _TickingApi();
+      final core = CoreController(
+        () async => api,
+        pollInterval: const Duration(hours: 1),
+      );
+      var redraws = 0;
+      core.addListener(() => redraws++);
+      await core.refresh();
+      expect(redraws, 1);
+      await core.refresh();
+      await core.refresh();
+      expect(redraws, 1);
+      expect(core.traffic.value?.up, 3);
+      api.message = 'Proxy restarting';
+      await core.refresh();
+      expect(redraws, 2);
+      core.dispose();
+    },
+  );
 
   group('the delay is measured again', () {
     Future<int> measured(
@@ -259,13 +337,10 @@ void main() {
   testWidgets('stopping polling cancels a pending quick retry', (tester) async {
     var connects = 0;
     var notifications = 0;
-    final core = CoreController(
-      () async {
-        connects++;
-        throw const CoreUnavailable(CoreProblem.starting, 'core starting');
-      },
-      pollInterval: const Duration(hours: 1),
-    );
+    final core = CoreController(() async {
+      connects++;
+      throw const CoreUnavailable(CoreProblem.starting, 'core starting');
+    }, pollInterval: const Duration(hours: 1));
     core.addListener(() => notifications++);
 
     core.start();

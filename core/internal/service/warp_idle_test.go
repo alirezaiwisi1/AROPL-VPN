@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,24 +19,38 @@ import (
 
 // fakeWarp makes this test binary stand in for the WARP engine: "ready"
 // has a tunnel and keeps it; "drop" loses it a moment later; "plain" and
-// "via" have one only directly or only through Mozilla.
+// "via" have one only directly or only through Mozilla; "wg" only with
+// WireGuard, "masque" only without it.
 const fakeWarp = "ARMAN_VPN_TEST_FAKE_WARP"
+const fakeWarpGate = "ARMAN_VPN_TEST_FAKE_WARP_GATE"
 
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakeWarp); mode != "" {
-		bind, via := "", false
+		bind, via, wg := "", false, false
 		for i, a := range os.Args[:len(os.Args)-1] {
 			switch a {
 			case "--bind":
 				bind = os.Args[i+1]
 			case "--upstream":
 				via = true
+			case "--wg":
+				wg = true
 			}
 		}
 		// "plain": a tunnel only directly; "via": only through Mozilla.
-		if mode == "plain" && via || mode == "via" && !via {
+		if mode == "plain" && via || mode == "via" && !via || mode == "via-gated" && !via || mode == "wg" && !wg || mode == "masque" && wg {
 			time.Sleep(time.Minute)
 			os.Exit(0)
+		}
+		if mode == "via-gated" {
+			if gate := os.Getenv(fakeWarpGate); gate != "" {
+				for {
+					if _, err := os.Stat(gate); err == nil {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
 		}
 		fmt.Println("[2026-12-02T12:00:00Z INFO  aether::socks] [+] socks5 server listening on " + bind)
 		if mode == "drop" {
@@ -161,7 +178,9 @@ func TestWarpWithoutTunnelStartsAgain(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled = true
+	d.mu.Unlock()
 	var throughWarp bool
 	_, err := d.connectWithWarp(context.Background(), func(context.Context) (*proxy.Controller, error) {
 		throughWarp = warpActive.Load()
@@ -229,7 +248,9 @@ func TestWarpPrewarmFinishingAfterADirectConnectionStops(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
 	warp.Default.Stop()
 	warpActive.Store(false)
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled = true
+	d.mu.Unlock()
 	dir := t.TempDir()
 	release, finished := make(chan struct{}), make(chan struct{})
 	oldHead, oldPrewarm := warpHeadStart, prewarmWarp
@@ -265,8 +286,10 @@ func warpOff(t *testing.T) *Daemon {
 	d := startFakeWarp(t, "ready", time.Minute)
 	warp.Default.Stop()
 	warpActive.Store(false)
-	t.Cleanup(func() { warp.SetGool(false) })
+	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque) })
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled = true
+	d.mu.Unlock()
 	return d
 }
 
@@ -301,13 +324,17 @@ func TestWarpNeededSurvivesGoolToggle(t *testing.T) {
 	d := warpOff(t)
 	here := d.operator(context.Background()).key
 	d.noteWarpNeeded(here)
-	warp.SetGool(false)
+	warp.SetProtocol(warp.ProtocolMasque)
+	d.mu.Lock()
 	n := d.cfg.Network
 	n.WarpGool = true
+	d.mu.Unlock()
 	if err := configureAPIRelay(n); err != nil {
 		t.Fatal(err)
 	}
+	d.mu.Lock()
 	d.cfg.Network = n
+	d.mu.Unlock()
 	var calls int
 	_, err := d.connectWithWarp(context.Background(), func(ctx context.Context) (*proxy.Controller, error) {
 		calls++
@@ -368,17 +395,20 @@ func TestWarpNeededFailsOverToDirect(t *testing.T) {
 // to WARP alone, keeps WARP carrying it, and tries Mozilla again once
 // warpFallbackRetry has passed.
 func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
-	startFakeWarp(t, "ready", time.Minute)
+	d := startFakeWarp(t, "ready", time.Minute)
 	t.Cleanup(func() { warpOnlyFallback.Store(false) })
 	n := config.Network{WarpEnabled: true, WarpAlways: true}
+	d.mu.Lock()
+	d.cfg.Network = n
+	d.mu.Unlock()
 	if err := configureAPIRelay(n); err != nil {
 		t.Fatal(err)
 	}
-	if fallBackToWarpOnly(n) {
+	if d.fallBackToWarpOnly(context.Background(), n) {
 		t.Fatal("fell back while WARP did not carry the connections")
 	}
 	warpActive.Store(true) // the "always" connection went through WARP
-	if !fallBackToWarpOnly(n) || !warpOnly(n) {
+	if !d.fallBackToWarpOnly(context.Background(), n) || !warpOnly(n) {
 		t.Fatal("did not fall back to WARP alone")
 	}
 	warpActive.Store(true) // as connectWarpOnly does
@@ -388,12 +418,12 @@ func TestWarpAlwaysFallsBackToWarpOnly(t *testing.T) {
 	if !warpOnly(config.Network{WarpEnabled: true}) || warpOnly(config.Network{}) {
 		t.Fatal("the fallback did not apply on Automatic, or applied with WARP off")
 	}
-	expireWarpFallback(n)
+	d.expireWarpFallback(context.Background(), n)
 	if !warpOnly(n) {
 		t.Fatal("WARP alone ended before warpFallbackRetry")
 	}
 	warpOnlyFallbackAt.Store(time.Now().Add(-warpFallbackRetry - time.Second).UnixNano())
-	expireWarpFallback(n)
+	d.expireWarpFallback(context.Background(), n)
 	if warpOnly(n) || warpActive.Load() {
 		t.Fatal("still on WARP alone after warpFallbackRetry")
 	}
@@ -406,7 +436,9 @@ func TestWarpAlwaysNeverDirect(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
 	warp.Default.Stop()
 	warpActive.Store(false)
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways, d.cfg.Network.WarpPath = true, true, config.WarpPathDirect
+	d.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // WARP cannot get a tunnel
 	_, err := d.connectWithWarp(ctx, func(context.Context) (*proxy.Controller, error) {
@@ -423,8 +455,11 @@ func TestWarpAlwaysNeverDirect(t *testing.T) {
 // warpAlwaysMozillaWait so WARP alone takes over when Mozilla is slow.
 func TestWarpAlwaysTriesOnlyThroughWarp(t *testing.T) {
 	d := warpOff(t)
+	d.mu.Lock()
 	d.cfg.Network.WarpAlways, d.cfg.Network.WarpPath = true, config.WarpPathDirect
-	if err := configureAPIRelay(d.cfg.Network); err != nil { // as a save does
+	n := d.cfg.Network
+	d.mu.Unlock()
+	if err := configureAPIRelay(n); err != nil { // as a save does
 		t.Fatal(err)
 	}
 	old := warpAlwaysMozillaWait
@@ -448,7 +483,9 @@ func TestWarpAlwaysTriesOnlyThroughWarp(t *testing.T) {
 // leads nowhere still does not.
 func TestTunnelAllowsAnyPortThroughWarpAlone(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
+	d.mu.Lock()
 	d.cfg.Network.WarpOnly = true
+	d.mu.Unlock()
 	if !d.TunnelAllows("chat.example", "5222") {
 		t.Fatal("port 5222 refused through WARP alone")
 	}
@@ -465,7 +502,9 @@ func TestTunnelAllowsAnyPortThroughWarpAlone(t *testing.T) {
 // new network) is left to it: a connection does not start it again.
 func TestWarpNotResetWithinGrace(t *testing.T) {
 	d := startFakeWarp(t, "drop", time.Minute)
+	d.mu.Lock()
 	d.cfg.Network.WarpEnabled, d.cfg.Network.WarpAlways = true, true
+	d.mu.Unlock()
 	time.Sleep(600 * time.Millisecond) // the tunnel is lost
 	if warp.Default.Ready() {
 		t.Fatal("the fake tunnel was not lost")
@@ -500,7 +539,7 @@ func TestBlockedDirectlyConnectsThroughWarpFirst(t *testing.T) {
 // same settings again leave a running engine alone.
 func TestWarpSNISavedWithGool(t *testing.T) {
 	d := startFakeWarp(t, "ready", time.Minute)
-	t.Cleanup(func() { warp.SetGool(false); evasion.SetCustomSNI("") })
+	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque); evasion.SetCustomSNI("") })
 	n := d.cfg.Network
 	n.WarpGool, n.WarpSNI = true, "chatgpt.com"
 	if err := configureAPIRelay(n); err != nil {
@@ -541,10 +580,10 @@ func TestWarpStatusAlways(t *testing.T) {
 // WARP alone waits for the ways its engine really tries: gool goes without
 // the IPv6 one, so it waits one way less.
 func TestWarpLadderWaitCountsTheEngineWays(t *testing.T) {
-	t.Cleanup(func() { warp.SetGool(false) })
-	warp.SetGool(false)
+	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque) })
+	warp.SetProtocol(warp.ProtocolMasque)
 	plain := warpLadderWait()
-	warp.SetGool(true)
+	warp.SetProtocol(warp.ProtocolGool)
 	if got, want := warpLadderWait(), plain*5/6; got != want {
 		t.Fatalf("gool waits %s, want %s (plain %s)", got, want, plain)
 	}
@@ -576,18 +615,21 @@ func TestConnectSplitFallsBackToChain(t *testing.T) {
 // Automatic that went to WARP, with Mozilla not answering through it, goes
 // on WARP alone too, instead of failing.
 func TestAutomaticFallsBackToWarpOnly(t *testing.T) {
-	startFakeWarp(t, "ready", time.Minute)
+	d := startFakeWarp(t, "ready", time.Minute)
 	t.Cleanup(func() { warpOnlyFallback.Store(false) })
 	n := config.Network{WarpEnabled: true}
+	d.mu.Lock()
+	d.cfg.Network = n
+	d.mu.Unlock()
 	warpActive.Store(false)
 	if err := configureAPIRelay(n); err != nil {
 		t.Fatal(err)
 	}
-	if fallBackToWarpOnly(n) {
+	if d.fallBackToWarpOnly(context.Background(), n) {
 		t.Fatal("fell back while Mozilla went directly")
 	}
 	warpActive.Store(true)
-	if !fallBackToWarpOnly(n) || !warpOnly(n) {
+	if !d.fallBackToWarpOnly(context.Background(), n) || !warpOnly(n) {
 		t.Fatal("Automatic did not fall back to WARP alone")
 	}
 }
@@ -603,5 +645,383 @@ func TestWarpNeededKeptOnUnknownNetwork(t *testing.T) {
 	d.networkChange(true)
 	if d.warpNeededRecently("") {
 		t.Fatal("the next network inherited WARP needed")
+	}
+}
+
+// The WireGuard test, while WARP runs on MASQUE, starts an engine of its
+// own with --wg and stops it after, leaving the running one as it is; a
+// protocol it does not know is refused.
+func TestWireGuardTestLeavesTheRunningEngine(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	oldWait := warpReadyWait
+	warpReadyWait = 3 * time.Second
+	t.Cleanup(func() { warpReadyWait = oldWait; warp.Probe.Stop() })
+	running := warp.Default.Address()
+	t.Setenv(fakeWarp, "wg") // a tunnel for an engine started with --wg alone
+	s := &dashboardServer{d: d}
+	rec := httptest.NewRecorder()
+	s.handleWarpTest(rec, httptest.NewRequest(http.MethodPost, "/api/warp/test", strings.NewReader(`{"protocol":"wg"}`)))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "did not connect in time") {
+		t.Fatalf("answer %d %s", rec.Code, rec.Body.String())
+	}
+	if warp.Default.Address() != running || !warp.Default.Ready() {
+		t.Fatal("the WireGuard test changed the running engine")
+	}
+	if warp.Probe.Address() != "" {
+		t.Fatal("the test's engine kept running")
+	}
+	rec = httptest.NewRecorder()
+	s.handleWarpTest(rec, httptest.NewRequest(http.MethodPost, "/api/warp/test", strings.NewReader(`{"protocol":"quic"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown protocol answered %d", rec.Code)
+	}
+}
+
+// A saved switch to WireGuard stops the MASQUE engine that runs (it would
+// keep carrying on MASQUE), and saving the same settings again leaves the
+// engine started on WireGuard running.
+func TestWireGuardSaveStopsTheMasqueEngine(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	t.Cleanup(func() { warp.SetProtocol(warp.ProtocolMasque) })
+	n := d.cfg.Network
+	n.WarpProtocol = config.WarpProtocolWG
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if warp.Default.Address() != "" || warpActive.Load() {
+		t.Fatal("the MASQUE engine kept running")
+	}
+	if _, err := warp.Default.StartWith(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	if warp.Default.Address() == "" || warp.Protocol() != warp.ProtocolWG {
+		t.Fatalf("unchanged settings stopped the engine, protocol %q", warp.Protocol())
+	}
+}
+
+// The WARP test tests WARP: while WARP runs over WireGuard it gets an engine
+// of its own over MASQUE (the WireGuard box has its own test), and the
+// running engine is left as it is. Before, it tested the WireGuard engine,
+// so on a network that cuts WireGuard both tests failed alike.
+func TestWarpTestTestsWarpWhileWireGuardRuns(t *testing.T) {
+	d := newTestDaemon(t)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeWarp, "masque") // the WireGuard engine never gets a tunnel
+	warp.SetBinary(bin)
+	oldWait := warpReadyWait
+	warpReadyWait = 3 * time.Second
+	t.Cleanup(func() {
+		warpReadyWait = oldWait
+		warp.Default.Stop()
+		warp.Probe.Stop()
+		warp.SetBinary("")
+		warp.SetProtocol(warp.ProtocolMasque)
+	})
+	warp.SetProtocol(warp.ProtocolWG)
+	if _, err := warp.Default.StartWith(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	s := &dashboardServer{d: d}
+	rec := httptest.NewRecorder()
+	s.handleWarpTest(rec, httptest.NewRequest(http.MethodPost, "/api/warp/test", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "did not connect in time") {
+		t.Fatalf("answer %d %s", rec.Code, rec.Body.String())
+	}
+	if warp.Default.RunProtocol() != warp.ProtocolWG || warp.Probe.Address() != "" {
+		t.Fatalf("the WARP test left the engines as Default=%q Probe=%q", warp.Default.RunProtocol(), warp.Probe.Address())
+	}
+}
+
+func TestWarpTestIdleStopSurvivesUnrelatedSettingsSave(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	oldLinger := warpTestLinger
+	warpTestLinger = time.Second
+	t.Cleanup(func() {
+		warpTestLinger = oldLinger
+		stopWarpIdle()
+	})
+	warpActive.Store(false)
+	_, revision := d.warpSettingsSnapshot()
+	warpIdleStop(d)
+	if _, err := d.changeSettings(func(c *config.Config) error {
+		c.Logging.Verbose = !c.Logging.Verbose
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, current := d.warpSettingsSnapshot(); current != revision {
+		t.Fatalf("unrelated save changed WARP route revision from %d to %d", revision, current)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && warp.Default.Address() != "" {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if warp.Default.Address() != "" {
+		t.Fatal("the idle WARP test engine was not stopped after the settings save")
+	}
+}
+
+// A panel pick while a WARP-alone connect waits for its tunnel ends that
+// connect quietly: it belonged to the engine the pick replaces. Before, the
+// pick stopped the WARP engine under it, the old engine logged "WARP did not
+// connect: the WARP engine is not running" and kept trying, and a late
+// tunnel of its own then routed the new engine's connections through WARP
+// (phone log 1.0.38+295: "connected through WARP alone" after Automatic+h1
+// was picked).
+func TestSettingsChangeEndsTheReplacedEnginesWake(t *testing.T) {
+	d := newTestDaemon(t)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(fakeWarp, "via") // the engine started directly never gets a tunnel
+	warp.SetBinary(bin)
+	t.Cleanup(func() {
+		warp.Default.Stop()
+		warp.SetBinary("")
+		warpActive.Store(false)
+		warp.SetProtocol(warp.ProtocolMasque)
+		_ = configureAPIRelay(config.Default().Network)
+	})
+	pick := func(id string) {
+		t.Helper()
+		m, _ := findMethod(id)
+		if _, err := d.changeSettings(func(c *config.Config) error { m.set(c); return nil }, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pick(methodWGOnly)
+	e := &proxyEngine{cfg: d.config()}
+	d.mu.Lock()
+	d.engine = e
+	d.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- d.wake(e, wakeForClient) }()
+	if !waitWarp(true, 10*time.Second) {
+		t.Fatal("the WARP-alone connect did not start the engine")
+	}
+	pick(methodWarpOnly) // WARP over MASQUE: the restart brings a new engine for it
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("the replaced engine's connect ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the replaced engine's connect kept waiting")
+	}
+	if _, _, err := e.wakeFailure(); err != nil {
+		t.Fatalf("the replaced engine recorded a failure: %v", err)
+	}
+	if err := d.wake(e, wakeForClient); !errors.Is(err, errProxyNotRunning) {
+		t.Fatalf("the replaced engine connected again: %v", err)
+	}
+	if warp.Default.Address() != "" || warpActive.Load() {
+		t.Fatal("the replaced engine's connect left WARP running or routing")
+	}
+}
+
+func TestWarpOnlyListenerSettingsRestartEngine(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*config.Config)
+	}{
+		{"listen", func(c *config.Config) { c.Proxy.Listen = "127.0.0.1:1081" }},
+		{"authentication", func(c *config.Config) {
+			c.Proxy.Username, c.Proxy.Password = "user", "password"
+		}},
+		{"max connections", func(c *config.Config) { c.Proxy.MaxConnections = 100 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTestDaemon(t)
+			d.mu.Lock()
+			d.cfg.Network.WarpOnly = true
+			d.cfg.Network.WarpEnabled = true
+			d.mu.Unlock()
+			_, revision := d.warpSettingsSnapshot()
+			change, err := d.changeSettings(func(c *config.Config) error {
+				tc.change(c)
+				return nil
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !change.restartEngine {
+				t.Fatal("active listener setting did not restart the WarpOnly engine")
+			}
+			if _, current := d.warpSettingsSnapshot(); current != revision {
+				t.Fatalf("listener setting changed WARP route revision from %d to %d", revision, current)
+			}
+		})
+	}
+}
+
+func TestWarpOnlyIdleSleepChangeRestartsEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	d.mu.Lock()
+	d.cfg.Network.WarpOnly, d.cfg.Network.WarpEnabled = true, true
+	d.cfg.Proxy.IdleSleep = 0
+	d.mu.Unlock()
+	_, revision := d.warpSettingsSnapshot()
+	change, err := d.changeSettings(func(c *config.Config) error {
+		c.Proxy.IdleSleep = config.Duration(time.Minute)
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !change.restartEngine {
+		t.Fatal("enabling the WarpOnly idle monitor did not restart the engine")
+	}
+	if got := d.config().Proxy.IdleSleep.Duration(); got != time.Minute {
+		t.Fatalf("saved IdleSleep is %s, want %s", got, time.Minute)
+	}
+	if _, current := d.warpSettingsSnapshot(); current != revision {
+		t.Fatalf("IdleSleep change changed WARP route revision from %d to %d", revision, current)
+	}
+}
+
+func TestProxyPreferenceSaveDoesNotRestartWarpOnly(t *testing.T) {
+	d := newTestDaemon(t)
+	oldBinary, _ := warp.Binary()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	warp.SetBinary(bin)
+	t.Cleanup(func() { warp.SetBinary(oldBinary) })
+	if !warp.Available() {
+		t.Fatal("test WARP binary is unavailable")
+	}
+	d.mu.Lock()
+	d.cfg.Network.WarpOnly = true
+	d.cfg.Network.WarpEnabled = true
+	d.mu.Unlock()
+	_, revision := d.warpSettingsSnapshot()
+	change, err := d.changeSettings(func(c *config.Config) error {
+		c.Proxy.Country = "US"
+		c.Proxy.Transport = "h1"
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if change.restartEngine {
+		t.Fatal("saving Mozilla location/transport restarted the WARP-only engine")
+	}
+	if got := d.config().Proxy; got.Country != "US" || got.Transport != "h1" {
+		t.Fatalf("proxy preferences were not saved: country=%q transport=%q", got.Country, got.Transport)
+	}
+	if _, current := d.warpSettingsSnapshot(); current != revision {
+		t.Fatalf("dormant proxy preferences changed WARP route revision from %d to %d", revision, current)
+	}
+	select {
+	case <-d.restart:
+		t.Fatal("effective WarpOnly preference save requested an engine restart")
+	default:
+	}
+}
+
+func TestProxyPreferenceSaveDuringWarpFallbackUsesUpdatedPreferencesAfterExpiry(t *testing.T) {
+	d := startFakeWarp(t, "ready", time.Minute)
+	oldFallback, oldFallbackAt := warpOnlyFallback.Load(), warpOnlyFallbackAt.Load()
+	warpOnlyFallback.Store(false)
+	t.Cleanup(func() {
+		warpOnlyFallback.Store(oldFallback)
+		warpOnlyFallbackAt.Store(oldFallbackAt)
+	})
+	addTestAccount(t, d, "warp-fallback-preferences")
+	select {
+	case <-d.restart:
+	default:
+	}
+
+	n := config.Network{WarpEnabled: true, WarpAlways: true}
+	d.mu.Lock()
+	d.cfg.Network = n
+	d.mu.Unlock()
+	if err := configureAPIRelay(n); err != nil {
+		t.Fatal(err)
+	}
+	warpActive.Store(true)
+	if !d.fallBackToWarpOnly(context.Background(), n) || !warpOnlyFallback.Load() {
+		t.Fatal("temporary WARP-only fallback did not activate")
+	}
+
+	change, err := d.changeSettings(func(c *config.Config) error {
+		c.Proxy.Country = "US"
+		c.Proxy.Transport = "h1"
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !change.restartEngine {
+		t.Fatal("preference save during temporary fallback did not request an engine restart")
+	}
+	if got := d.config().Proxy; got.Country != "US" || got.Transport != "h1" {
+		t.Fatalf("preferences were not saved: country=%q transport=%q", got.Country, got.Transport)
+	}
+	if !warpOnlyFallback.Load() {
+		t.Fatal("preference-only save unexpectedly cleared the temporary fallback")
+	}
+	select {
+	case <-d.restart:
+	default:
+		t.Fatal("temporary-fallback preference save did not request a restart")
+	}
+
+	warpOnlyFallbackAt.Store(time.Now().Add(-warpFallbackRetry - time.Second).UnixNano())
+	d.expireWarpFallback(context.Background(), n)
+	if warpOnlyFallback.Load() {
+		t.Fatal("temporary fallback did not expire")
+	}
+
+	restarted, err := d.startEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.stop()
+	if got := restarted.cfg.Proxy; got.Country != "US" || got.Transport != "h1" || restarted.transport != "h1" {
+		t.Fatalf("replacement engine did not use saved preferences: country=%q transport=%q engine_transport=%q", got.Country, got.Transport, restarted.transport)
+	}
+}
+
+func TestProxyPreferenceSaveRestartsWhenWarpUnavailable(t *testing.T) {
+	d := newTestDaemon(t)
+	oldBinary, _ := warp.Binary()
+	warp.SetBinary(t.TempDir()) // A directory is not an executable WARP engine.
+	t.Cleanup(func() { warp.SetBinary(oldBinary) })
+	if warp.Available() {
+		t.Fatal("test WARP binary should be unavailable")
+	}
+	d.mu.Lock()
+	d.cfg.Network.WarpOnly = true
+	d.cfg.Network.WarpEnabled = true
+	d.mu.Unlock()
+	change, err := d.changeSettings(func(c *config.Config) error {
+		c.Proxy.Country = "US"
+		c.Proxy.Transport = "h1"
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !change.restartEngine {
+		t.Fatal("country/transport save did not restart the normal engine when WARP was unavailable")
+	}
+	if got := d.config().Proxy; got.Country != "US" || got.Transport != "h1" {
+		t.Fatalf("proxy preferences were not saved: country=%q transport=%q", got.Country, got.Transport)
+	}
+	select {
+	case <-d.restart:
+	default:
+		t.Fatal("WARP-unavailable preference save did not request an engine restart")
 	}
 }

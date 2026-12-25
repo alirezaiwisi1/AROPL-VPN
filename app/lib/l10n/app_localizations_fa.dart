@@ -1057,6 +1057,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get sectionBypass => 'اگر موزیلا مسدود است';
 
   @override
+  String get warpWireGuard => 'WARP و WireGuard';
+
+  @override
   String get sharedRelay => 'رله اشتراکی';
 
   @override
@@ -1906,16 +1909,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get warpPath => 'مسیر WARP';
 
   @override
-  String get warpOnlyWarnTitle => 'فقط WARP روشن شود؟';
-
-  @override
-  String get warpOnlyWarn =>
-      'از موزیلا استفاده نمی‌شود و همه کانکشن‌ها از WARP می‌روند. مطمئن هستید؟';
-
-  @override
-  String get warpOnlyConfirm => 'روشن شود';
-
-  @override
   String get failWarp => 'WARP در حال پیدا کردن راه اتصال است. لطفا صبر کنید.';
 
   @override
@@ -1960,10 +1953,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get warpPathAuto => 'خودکار (مسابقه)';
 
   @override
-  String get warpPathDirect => 'مستقیم';
+  String get warpPathDirect => 'موزیلا از طریق WARP';
 
   @override
-  String get warpPathMozilla => 'از داخل Mozilla';
+  String get warpPathMozilla => 'WARP از طریق موزیلا';
 
   @override
   String get warpPathAutoHint =>
@@ -2006,4 +1999,63 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get batteryNoticeAllow => 'اجازه دادن';
+
+  @override
+  String get sniSpoof => 'جعل SNI';
+
+  @override
+  String get sniSpoofHint =>
+      'پیش از هر اتصال به موزیلا، یک hello جعلی با نامی که اینترنت شما اجازه می‌دهد فرستاده می‌شود و در راه از بین می‌رود؛ موزیلا hello واقعی را می‌گیرد. برای HTTP/2 و HTTP/1.1، نه از طریق WARP.';
+
+  @override
+  String get sniSpoofName => 'نام سرور جعلی';
+
+  @override
+  String get sniSpoofNameHint => 'مثلا chatgpt.com — خالی = chatgpt.com';
+
+  @override
+  String get sniSpoofNameInvalid =>
+      'باید یک نام میزبان مثل chatgpt.com باشد: حروف، رقم، نقطه و خط تیره، نه آدرس IP، بدون https://، پورت یا فاصله.';
+
+  @override
+  String get wireGuard => 'WireGuard';
+
+  @override
+  String get wireGuardHint =>
+      'WARP با WireGuard (UDP) به جای MASQUE: بعضی اینترنت‌ها آن را عبور می‌دهند در حالی که MASQUE را می‌بندند. با خروجی خارجی WARP (gool) کار نمی‌کند.';
+
+  @override
+  String get wireGuardUse => 'استفاده از WireGuard برای WARP';
+
+  @override
+  String get wireGuardTest => 'تست WireGuard';
+
+  @override
+  String get smartPanel => 'پنل کنترل سریع';
+
+  @override
+  String get methodAuto => 'خودکار';
+
+  @override
+  String get methodMozillaDirect => 'موزیلا مستقیم';
+
+  @override
+  String get methodMozillaDirectHint =>
+      'مستقیم به موزیلا وصل می‌شود. کلیدهای زیر می‌توانند آن را از طریق WARP ببرند.';
+
+  @override
+  String get methodWarpOnly => 'WARP مستقیم';
+
+  @override
+  String get methodWgOnly => 'WireGuard مستقیم';
+
+  @override
+  String get methodWgOnlyHint =>
+      'موزیلا کنار می‌رود و همه چیز از WARP با WireGuard می‌رود.';
+
+  @override
+  String get optionWarpChainWg => 'موزیلا از طریق WireGuard';
+
+  @override
+  String get optionIdle => 'تا پروکسی بالادستی روشن است استفاده نمی‌شود.';
 }

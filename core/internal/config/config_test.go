@@ -712,3 +712,62 @@ func TestWarpPath(t *testing.T) {
 		t.Fatal("warp_path quic accepted")
 	}
 }
+
+// network.warp_protocol is masque (or nothing) or wg, and wg does not go
+// with gool, whose outer hop is MASQUE.
+func TestValidateWarpProtocol(t *testing.T) {
+	for _, c := range []struct {
+		proto string
+		gool  bool
+		ok    bool
+	}{{"", false, true}, {"masque", true, true}, {"wg", false, true}, {"wg", true, false}, {"gool", false, false}, {"quic", false, false}} {
+		cfg := Default()
+		cfg.Network.WarpProtocol, cfg.Network.WarpGool = c.proto, c.gool
+		err := cfg.Validate()
+		if (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "network.warp_") {
+			t.Errorf("%+v: %v names no warp setting", c, err)
+		}
+	}
+}
+
+// network.sni_spoof_name is empty or a host name, never an IP: TLS sends no
+// server name for one, so a filter would see nothing to let through.
+func TestValidateSNISpoofName(t *testing.T) {
+	for _, name := range []string{"", "chatgpt.com", "www.chess.com"} {
+		cfg := Default()
+		cfg.Network.SNISpoof, cfg.Network.SNISpoofName = true, name
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	for _, name := range []string{"1.1.1.1", "chatgpt.com:443", "https://chatgpt.com", "chat gpt.com"} {
+		cfg := Default()
+		cfg.Network.SNISpoofName = name
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "network.sni_spoof_name") {
+			t.Errorf("%q: got %v, want a network.sni_spoof_name error", name, err)
+		}
+	}
+	if d := Default().Network; d.SNISpoof || d.WarpProtocol != "" {
+		t.Fatalf("defaults: sni_spoof=%t warp_protocol=%q", d.SNISpoof, d.WarpProtocol)
+	}
+}
+
+func TestValidateSNISpoofTTL(t *testing.T) {
+	for _, ttl := range []int{0, 1, 255} {
+		cfg := Default()
+		cfg.Network.SNISpoofTTL = ttl
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("TTL %d: %v", ttl, err)
+		}
+	}
+	for _, ttl := range []int{-1, 256} {
+		cfg := Default()
+		cfg.Network.SNISpoofTTL = ttl
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "network.sni_spoof_ttl") {
+			t.Errorf("TTL %d: got %v, want a network.sni_spoof_ttl error", ttl, err)
+		}
+	}
+}

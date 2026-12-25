@@ -41,6 +41,11 @@ class AppSettings extends ChangeNotifier {
   /// and it takes the room the location and quota cards want.
   bool showAppModeSwitch = false;
 
+  /// The quick control panel on the home screen, under the location: the
+  /// connection's way and, in a box under it, its WARP switches, picked by
+  /// hand. Off by default.
+  bool smartPanel = false;
+
   /// How a new account signs in (the accounts page's row).
   SignInMethod signInMethod = SignInMethod.api;
 
@@ -223,6 +228,7 @@ class AppSettings extends ChangeNotifier {
         s.firstRun = j['welcome_done'] != true;
         s.showPublicIp = j['show_public_ip'] == true;
         s.showAppModeSwitch = j['show_app_mode_switch'] == true;
+        s.smartPanel = j['smart_panel'] == true;
         s.signInMethod =
             SignInMethod.values.asNameMap()[j['signin_method']] ??
             s.signInMethod;
@@ -283,6 +289,7 @@ class AppSettings extends ChangeNotifier {
     bool? firstRun,
     bool? showPublicIp,
     bool? showAppModeSwitch,
+    bool? smartPanel,
     DateTime? lowQuotaDismissedAt,
     String? dismissedUpdate,
     DateTime? dismissedUpdateAt,
@@ -311,6 +318,7 @@ class AppSettings extends ChangeNotifier {
     this.autoConnect = autoConnect ?? this.autoConnect;
     this.showPublicIp = showPublicIp ?? this.showPublicIp;
     this.showAppModeSwitch = showAppModeSwitch ?? this.showAppModeSwitch;
+    this.smartPanel = smartPanel ?? this.smartPanel;
     this.lowQuotaDismissedAt = lowQuotaDismissedAt ?? this.lowQuotaDismissedAt;
     this.dismissedUpdate = dismissedUpdate ?? this.dismissedUpdate;
     this.dismissedUpdateAt = dismissedUpdateAt ?? this.dismissedUpdateAt;
@@ -351,6 +359,7 @@ class AppSettings extends ChangeNotifier {
           'welcome_done': !firstRun,
           'show_public_ip': showPublicIp,
           'show_app_mode_switch': showAppModeSwitch,
+          'smart_panel': smartPanel,
           'low_quota_dismissed_at': lowQuotaDismissedAt?.toIso8601String(),
           'dismissed_update': dismissedUpdate,
           'dismissed_update_at': dismissedUpdateAt?.toIso8601String(),

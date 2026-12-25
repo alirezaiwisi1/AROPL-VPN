@@ -47,17 +47,26 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      title: ${{ steps.version.outputs.title }}
     steps:
       - uses: actions/checkout@v7
       - id: version
         name: Version
         run: |
           v="$(sed -n 's/^version:[[:space:]]*\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' app/pubspec.yaml)"
+          # The build number: 1.0.38+291 is build 291.
+          b="$(sed -n 's/^version:[[:space:]]*[0-9]*\.[0-9]*\.[0-9]*+\([0-9]*\).*/\1/p' app/pubspec.yaml)"
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$v" ]]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match app/pubspec.yaml ($v)"
+          # A test build's tag is v<version>-b<build>, and its release is
+          # titled with the build.
+          title="AROPL VPN $v"
+          if [[ "$GITHUB_REF_NAME" == "v$v-b$b" && -n "$b" ]]; then
+            title="AROPL VPN $v+$b"
+          elif [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$v" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME is not v$v or v$v-b$b (app/pubspec.yaml)"
             exit 1
           fi
+          echo "title=$title" >> "$GITHUB_OUTPUT"
       # The apps read .github/updates.json from the default branch as soon
       # as it is pushed (app/lib/app_info.dart): the version each system's
       # app offers, as a version alone (apps before the platforms form) and
@@ -125,6 +134,31 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
+
+  # The WARP engine's real tests (core/internal/warp/real_test.go and
+  # core/internal/service/real_warp_test.go): Aether itself gets tunnels from
+  # Cloudflare over MASQUE, WireGuard and gool, and the WARP page's tests and
+  # the panel's WARP-alone picks carry a request through them. They need the
+  # internet and Cloudflare's answer, so their failure does not fail the
+  # build; the other jobs do not wait for them.
+  warp-real:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: WARP engine
+        uses: ./.github/actions/warp-engine
+        with:
+          platforms: linux-x86_64.tar.gz=linux-x64
+      - name: Real WARP tests
+        working-directory: core
+        env:
+          ARMAN_VPN_REAL_WARP: ${{ github.workspace }}/third_party/aether/linux-x64/aether
+        run: go test -count=1 -v -run '^TestReal' ./internal/warp/ ./internal/service/
 
   android:
     needs: test
@@ -329,5 +363,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
-            --title "AROPL VPN ${{ needs.test.outputs.version }}" \
+            --title "${{ needs.test.outputs.title }}" \
             --notes-file notes.md

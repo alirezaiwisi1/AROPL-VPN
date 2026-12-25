@@ -171,6 +171,11 @@ func runLazyDaemon(t *testing.T) (*Daemon, *lazyFixture) {
 	t.Cleanup(func() {
 		d.Shutdown()
 		<-done
+		// An automatic test still running reads globals (netcheck.Check) the
+		// next test replaces: it ends first.
+		for end := time.Now().Add(5 * time.Second); d.autoTesting.Load() && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
 	})
 	waitMessage(t, d, PhaseRunning, "Proxy running")
 	return d, f
@@ -499,6 +504,11 @@ func TestHTTP3FallsBackToHTTP2(t *testing.T) {
 	t.Cleanup(func() {
 		d.Shutdown()
 		<-done
+		// An automatic test still running reads globals (netcheck.Check) the
+		// next test replaces: it ends first.
+		for end := time.Now().Add(5 * time.Second); d.autoTesting.Load() && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
 	})
 	waitMessage(t, d, PhaseRunning, "Proxy running")
 	view, _ := d.StatusView()

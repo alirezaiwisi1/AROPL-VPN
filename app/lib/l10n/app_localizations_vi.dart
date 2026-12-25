@@ -1065,6 +1065,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get sectionBypass => 'Nếu Mozilla bị chặn';
 
   @override
+  String get warpWireGuard => 'WARP và WireGuard';
+
+  @override
   String get sharedRelay => 'Chuyển tiếp dùng chung';
 
   @override
@@ -1921,16 +1924,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get warpPath => 'Đường kết nối';
 
   @override
-  String get warpOnlyWarnTitle => 'Chỉ dùng WARP?';
-
-  @override
-  String get warpOnlyWarn =>
-      'Mozilla sẽ không được dùng và mọi kết nối sẽ đi qua WARP. Bạn chắc chứ?';
-
-  @override
-  String get warpOnlyConfirm => 'Bật';
-
-  @override
   String get failWarp => 'WARP đang tìm đường kết nối. Vui lòng chờ.';
 
   @override
@@ -1975,10 +1968,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get warpPathAuto => 'Automatic (race)';
 
   @override
-  String get warpPathDirect => 'Direct';
+  String get warpPathDirect => 'Mozilla through WARP';
 
   @override
-  String get warpPathMozilla => 'Through Mozilla';
+  String get warpPathMozilla => 'WARP through Mozilla';
 
   @override
   String get warpPathAutoHint =>
@@ -2021,4 +2014,63 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get batteryNoticeAllow => 'Allow';
+
+  @override
+  String get sniSpoof => 'Sni spoofing';
+
+  @override
+  String get sniSpoofHint =>
+      'Before each connection to Mozilla, a fake hello with a name your network lets through goes out first and is dropped on the way; Mozilla gets the real one. For HTTP/2 and HTTP/1.1, not through WARP.';
+
+  @override
+  String get sniSpoofName => 'Fake server name';
+
+  @override
+  String get sniSpoofNameHint => 'e.g. chatgpt.com — empty = chatgpt.com';
+
+  @override
+  String get sniSpoofNameInvalid =>
+      'Must be a host name such as chatgpt.com: letters, digits, dots and hyphens, not an IP address, without https://, a port or spaces.';
+
+  @override
+  String get wireGuard => 'WireGuard';
+
+  @override
+  String get wireGuardHint =>
+      'WARP over WireGuard (UDP) instead of MASQUE: some networks let it through where they block MASQUE. Not with the foreign WARP exit (gool).';
+
+  @override
+  String get wireGuardUse => 'Use WireGuard for WARP';
+
+  @override
+  String get wireGuardTest => 'Test WireGuard';
+
+  @override
+  String get smartPanel => 'Quick control panel';
+
+  @override
+  String get methodAuto => 'Auto';
+
+  @override
+  String get methodMozillaDirect => 'Mozilla direct';
+
+  @override
+  String get methodMozillaDirectHint =>
+      'Connects to Mozilla directly. The switches below can chain it through WARP.';
+
+  @override
+  String get methodWarpOnly => 'WARP direct';
+
+  @override
+  String get methodWgOnly => 'WireGuard direct';
+
+  @override
+  String get methodWgOnlyHint =>
+      'Mozilla is skipped and everything goes through WARP over WireGuard.';
+
+  @override
+  String get optionWarpChainWg => 'Mozilla through WireGuard';
+
+  @override
+  String get optionIdle => 'Not used while the upstream proxy is on.';
 }
