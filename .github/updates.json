@@ -1,10 +1,10 @@
 {
-  "android": "1.0.38",
+  "android": "1.0.39",
   "linux": "1.0.26",
   "macos": "1.0.26",
   "windows": "1.0.26",
   "platforms": {
-    "android": { "version": "1.0.38" },
+    "android": { "version": "1.0.39" },
     "linux": {
       "version": "1.0.36",
       "release_url": "https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/tag/v1.0.36",
