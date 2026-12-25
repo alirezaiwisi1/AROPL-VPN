@@ -1,12 +1,10 @@
 {
-  "android": "1.0.38",
+  "android": "1.0.39",
   "linux": "1.0.26",
   "macos": "1.0.26",
   "windows": "1.0.26",
   "platforms": {
-    "android": {
-      "version": "1.0.38"
-    },
+    "android": { "version": "1.0.39" },
     "linux": {
       "version": "1.0.36",
       "release_url": "https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/tag/v1.0.36",
@@ -14,12 +12,8 @@
       "checksums_file": "SHA256SUMS.txt",
       "signature_file": "SHA256SUMS.txt.sig",
       "downloads": {
-        "amd64": {
-          "file": "AROPL-VPN-1.0.36-Linux-amd64.tar.gz"
-        },
-        "arm64": {
-          "file": "AROPL-VPN-1.0.36-Linux-arm64.tar.gz"
-        }
+        "amd64": { "file": "AROPL-VPN-1.0.36-Linux-amd64.tar.gz" },
+        "arm64": { "file": "AROPL-VPN-1.0.36-Linux-arm64.tar.gz" }
       }
     },
     "macos": {
@@ -29,12 +23,8 @@
       "checksums_file": "SHA256SUMS.txt",
       "signature_file": "SHA256SUMS.txt.sig",
       "downloads": {
-        "archive": {
-          "file": "AROPL-VPN-1.0.36-macOS.tar.gz"
-        },
-        "installer": {
-          "file": "AROPL-VPN-1.0.36-macOS.dmg"
-        }
+        "archive": { "file": "AROPL-VPN-1.0.36-macOS.tar.gz" },
+        "installer": { "file": "AROPL-VPN-1.0.36-macOS.dmg" }
       }
     },
     "windows": {
@@ -44,12 +34,8 @@
       "checksums_file": "SHA256SUMS.txt",
       "signature_file": "SHA256SUMS.txt.sig",
       "downloads": {
-        "archive-x64": {
-          "file": "AROPL-VPN-1.0.36-Windows-x64.zip"
-        },
-        "installer-x64": {
-          "file": "AROPL-VPN-1.0.36-Windows-Setup-x64.exe"
-        }
+        "archive-x64": { "file": "AROPL-VPN-1.0.36-Windows-x64.zip" },
+        "installer-x64": { "file": "AROPL-VPN-1.0.36-Windows-Setup-x64.exe" }
       }
     }
   },
@@ -60,18 +46,10 @@
       "checksums_file": "SHA256SUMS.txt",
       "signature_file": "SHA256SUMS.txt.sig",
       "downloads": {
-        "universal": {
-          "file": "AROPL-VPN-1.0.39-Android-universal.apk"
-        },
-        "arm64-v8a": {
-          "file": "AROPL-VPN-1.0.39-Android-arm64-v8a.apk"
-        },
-        "armeabi-v7a": {
-          "file": "AROPL-VPN-1.0.39-Android-armeabi-v7a.apk"
-        },
-        "x86_64": {
-          "file": "AROPL-VPN-1.0.39-Android-x86_64.apk"
-        }
+        "universal": { "file": "AROPL-VPN-1.0.39-Android-universal.apk" },
+        "arm64-v8a": { "file": "AROPL-VPN-1.0.39-Android-arm64-v8a.apk" },
+        "armeabi-v7a": { "file": "AROPL-VPN-1.0.39-Android-armeabi-v7a.apk" },
+        "x86_64": { "file": "AROPL-VPN-1.0.39-Android-x86_64.apk" }
       }
     },
     "1.0.38": {
@@ -80,18 +58,10 @@
       "checksums_file": "SHA256SUMS.txt",
       "signature_file": "SHA256SUMS.txt.sig",
       "downloads": {
-        "universal": {
-          "file": "AROPL-VPN-1.0.38-Android-universal.apk"
-        },
-        "arm64-v8a": {
-          "file": "AROPL-VPN-1.0.38-Android-arm64-v8a.apk"
-        },
-        "armeabi-v7a": {
-          "file": "AROPL-VPN-1.0.38-Android-armeabi-v7a.apk"
-        },
-        "x86_64": {
-          "file": "AROPL-VPN-1.0.38-Android-x86_64.apk"
-        }
+        "universal": { "file": "AROPL-VPN-1.0.38-Android-universal.apk" },
+        "arm64-v8a": { "file": "AROPL-VPN-1.0.38-Android-arm64-v8a.apk" },
+        "armeabi-v7a": { "file": "AROPL-VPN-1.0.38-Android-armeabi-v7a.apk" },
+        "x86_64": { "file": "AROPL-VPN-1.0.38-Android-x86_64.apk" }
       }
     },
     "1.0.37": {
@@ -100,18 +70,10 @@
       "checksums_file": "SHA256SUMS.txt",
       "signature_file": "SHA256SUMS.txt.sig",
       "downloads": {
-        "universal": {
-          "file": "AROPL-VPN-1.0.37-Android-universal.apk"
-        },
-        "arm64-v8a": {
-          "file": "AROPL-VPN-1.0.37-Android-arm64-v8a.apk"
-        },
-        "armeabi-v7a": {
-          "file": "AROPL-VPN-1.0.37-Android-armeabi-v7a.apk"
-        },
-        "x86_64": {
-          "file": "AROPL-VPN-1.0.37-Android-x86_64.apk"
-        }
+        "universal": { "file": "AROPL-VPN-1.0.37-Android-universal.apk" },
+        "arm64-v8a": { "file": "AROPL-VPN-1.0.37-Android-arm64-v8a.apk" },
+        "armeabi-v7a": { "file": "AROPL-VPN-1.0.37-Android-armeabi-v7a.apk" },
+        "x86_64": { "file": "AROPL-VPN-1.0.37-Android-x86_64.apk" }
       }
     },
     "1.0.36": {
@@ -120,18 +82,10 @@
       "checksums_file": "SHA256SUMS.txt",
       "signature_file": "SHA256SUMS.txt.sig",
       "downloads": {
-        "universal": {
-          "file": "AROPL-VPN-1.0.36-Android-universal.apk"
-        },
-        "arm64-v8a": {
-          "file": "AROPL-VPN-1.0.36-Android-arm64-v8a.apk"
-        },
-        "armeabi-v7a": {
-          "file": "AROPL-VPN-1.0.36-Android-armeabi-v7a.apk"
-        },
-        "x86_64": {
-          "file": "AROPL-VPN-1.0.36-Android-x86_64.apk"
-        }
+        "universal": { "file": "AROPL-VPN-1.0.36-Android-universal.apk" },
+        "arm64-v8a": { "file": "AROPL-VPN-1.0.36-Android-arm64-v8a.apk" },
+        "armeabi-v7a": { "file": "AROPL-VPN-1.0.36-Android-armeabi-v7a.apk" },
+        "x86_64": { "file": "AROPL-VPN-1.0.36-Android-x86_64.apk" }
       }
     }
   }
