@@ -70,7 +70,7 @@
 <tr><th>系统</th><th>下载</th></tr>
 </thead>
 <tbody>
-<tr><td>Android</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-universal.apk"><img src="https://img.shields.io/badge/APK-Universal-1a7f37?logo=android&logoColor=white" alt="APK Universal"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/APK-ARMv8-2da44e?logo=android&logoColor=white" alt="APK ARMv8"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-armeabi-v7a.apk"><img src="https://img.shields.io/badge/APK-ARMv7-4ac26b?logo=android&logoColor=white" alt="APK ARMv7"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-x86_64.apk"><img src="https://img.shields.io/badge/APK-x64-6fdd8b?logo=android&logoColor=white" alt="APK x64"></a></td></tr>
+<tr><td>Android</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/APK-arm64--v8a-2da44e?logo=android&logoColor=white" alt="APK arm64-v8a"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-armeabi-v7a.apk"><img src="https://img.shields.io/badge/APK-armeabi--v7a-4ac26b?logo=android&logoColor=white" alt="APK armeabi-v7a"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-x86_64.apk"><img src="https://img.shields.io/badge/APK-x86__64-6fdd8b?logo=android&logoColor=white" alt="APK x86_64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-universal.apk"><img src="https://img.shields.io/badge/APK-Universal-1a7f37?logo=android&logoColor=white" alt="APK Universal"></a></td></tr>
 <tr><td>Android TV</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN/releases/latest/download/AROPL-VPN-Android-universal.apk"><img src="https://img.shields.io/badge/APK-Universal-1a7f37?logo=android&logoColor=white" alt="APK Universal"></a></td></tr>
 <tr><td>Windows</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/AROPL-VPN-Windows-Setup-x64.exe"><img src="https://img.shields.io/badge/Setup-x64-0550ae?logo=windows&logoColor=white" alt="Setup x64"></a><br><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/AROPL-VPN-Windows-x64.zip"><img src="https://img.shields.io/badge/Portable-x64-0969da" alt="Portable x64"></a></td></tr>
 <tr><td>macOS</td><td><a href="https://github.com/alirezaiwisi1/AROPL-VPN-Desktop/releases/latest/download/AROPL-VPN-macOS.dmg"><img src="https://img.shields.io/badge/DMG-Universal-24292f?logo=apple&logoColor=white" alt="DMG Universal"></a></td></tr>
@@ -81,7 +81,7 @@
 
 **该下载哪个文件？**
 
-- **Android：** 不确定的话，选 **Universal**，所有手机都能安装。**ARMv8** 适用于大多数现代手机，体积更小。
+- **Android：** **arm64-v8a** 适用于几乎所有现代手机（推荐）；**armeabi-v7a** 适用于旧的 32 位手机；**x86_64** 适用于模拟器和 Chromebook。不确定的话，选 **Universal**，所有设备都能用。安装了某个处理器专用版本后，请在应用内更新或使用同一处理器的 APK；Universal 无法覆盖安装它。
 - **Windows：** **Setup** 是普通安装程序；**Portable** 无需安装，可在任意文件夹运行。
 - **Linux：** **App** 用于 Linux 桌面（有图形界面）；**Core** 用于服务器（无图形界面，带网页面板）。
 

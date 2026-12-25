@@ -348,7 +348,8 @@ jobs:
             exit 1
           fi
           go run ./tools/sign ../release/SHA256SUMS.txt
-      # The notes are the README's download table only, linking to the
+      # The notes are the README's download table and its Android line
+      # (scripts/release-notes.sh), linking to the
       # newest release's files (releases/latest/download), so an old
       # release's table also fetches the newest.
       # The release is made a draft: the signed files are final, and it is
